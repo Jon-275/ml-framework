@@ -1,5 +1,14 @@
 name: Verify ML Framework
-on: [push, pull_request]
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Superseded PR revisions may stop. Verify each merge to main independently.
+concurrency:
+  group: verify-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 jobs:
