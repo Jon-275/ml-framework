@@ -1,0 +1,129 @@
+{
+  "version": 1,
+  "tasks": [
+    {
+      "id": "m1",
+      "title": "Protect model activation and verify installations (A01-A06)",
+      "tier": 1,
+      "files": [
+        "tests/**",
+        "docs/**",
+        "README.md",
+        "pyproject.toml",
+        "uv.lock",
+        "packages/ml_*/tests/**",
+        "examples/**",
+        "models/**",
+        "packages/ml_contracts/**",
+        "packages/ml_adapters/**",
+        "packages/ml_delivery/**",
+        "packages/ml_framework/**",
+        "packages/ml_http/**",
+        "scripts/**"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q -m \"not network\" tests/test_m1_activation_and_install.py",
+      "depends_on": [],
+      "timeout": 3600
+    },
+    {
+      "id": "m2",
+      "title": "Validate and freeze user data (B01-B05)",
+      "tier": 1,
+      "files": [
+        "tests/**",
+        "docs/**",
+        "README.md",
+        "pyproject.toml",
+        "uv.lock",
+        "packages/ml_*/tests/**",
+        "examples/**",
+        "models/**",
+        "packages/ml_contracts/**",
+        "packages/ml_adapters/**",
+        "packages/ml_delivery/**",
+        "scripts/export_schemas.py"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q -m \"not network\" tests/test_m2_data_roundtrip.py",
+      "depends_on": [
+        "m1"
+      ],
+      "timeout": 3600
+    },
+    {
+      "id": "m3",
+      "title": "Reproduce evaluation and compare against a frozen baseline (C01-C04)",
+      "tier": 1,
+      "files": [
+        "tests/**",
+        "docs/**",
+        "README.md",
+        "pyproject.toml",
+        "uv.lock",
+        "packages/ml_*/tests/**",
+        "examples/**",
+        "models/**",
+        "packages/ml_contracts/**",
+        "packages/ml_adapters/**",
+        "packages/ml_delivery/**",
+        "packages/ml_framework/**",
+        "packages/ml_http/**",
+        "scripts/export_schemas.py"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q -m \"not network\" tests/test_m3_evaluation_parity.py",
+      "depends_on": [
+        "m2"
+      ],
+      "timeout": 3600
+    },
+    {
+      "id": "m4",
+      "title": "Verify output, authority and recovery (D01-D05)",
+      "tier": 1,
+      "files": [
+        "tests/**",
+        "docs/**",
+        "README.md",
+        "pyproject.toml",
+        "uv.lock",
+        "packages/ml_*/tests/**",
+        "examples/**",
+        "models/**",
+        "packages/ml_contracts/**",
+        "packages/ml_adapters/**",
+        "packages/ml_delivery/**",
+        "packages/ml_framework/**",
+        "packages/ml_http/**",
+        "scripts/export_schemas.py"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q -m \"not network\" tests/test_m4_delivery_recovery.py",
+      "depends_on": [
+        "m3"
+      ],
+      "timeout": 3600
+    },
+    {
+      "id": "m5",
+      "title": "Trace the decision brief and run the demand pilot (E01-E03)",
+      "tier": 1,
+      "files": [
+        "tests/**",
+        "docs/**",
+        "README.md",
+        "pyproject.toml",
+        "uv.lock",
+        "packages/ml_*/tests/**",
+        "examples/**",
+        "models/**",
+        "packages/ml_contracts/**",
+        "packages/ml_adapters/**",
+        "packages/ml_delivery/**",
+        "scripts/**"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q -m \"not network\" tests/test_m5_demand_brief.py",
+      "depends_on": [
+        "m4"
+      ],
+      "timeout": 3600
+    }
+  ]
+}
