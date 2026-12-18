@@ -1,0 +1,187 @@
+"""Compatibility, observation identity and transaction boundaries for matched comparisons."""
+
+import json
+from contextlib import closing
+from datetime import UTC, datetime, timedelta, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from zoneinfo import ZoneInfo
+
+import pandas as pd
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+from ml_contracts.sqlite import connect_sqlite
+from ml_delivery import assessment as audit
+
+DEMO = "eca989ae037fd44be17a0d73303b9ceb09d41d6003d2e1fe3ddbd644ec35e482"
+
+
+def test_engine_handles_existing_delivery_inputs() -> None:
+    from ml_framework import assessment as engine
+
+    for name in ("Member", "Plan", "Prediction", "Assessment", "compare", "example"):
+        assert getattr(audit, name) is getattr(engine, name)
+    plan, rows = audit.example()
+    assert engine.compare(plan, rows[::-1]).digest() == DEMO
+    wrong = rows[0].model_copy(update={"actual": float("nan")})
+    for panel in (rows[:-1], (*rows, rows[0]), (wrong, *rows[1:])):
+        with pytest.raises(ValueError):
+            engine.compare(plan, panel)
+
+
+def test_original_draw_sequence_and_loss_arithmetic() -> None:
+    plan, rows = audit.example()
+    m = plan.population[0]
+    members = tuple(
+        m.model_copy(
+            update={
+                "entity": f"u{i % 7}",
+                "key": f"k{i}",
+                "outcome_at": m.outcome_at + timedelta(seconds=i),
+            }
+        )
+        for i in range(31)
+    )
+    panel = tuple(
+        rows[i % 12].model_copy(update={"key": f"k{i}", "candidate": (i % 19) / 18})
+        for i in range(31)
+    )
+    result = audit.compare(plan.model_copy(update={"population": members, "draws": 501}), panel)
+    # Captured independently from v0.1.1 before the move. Seven uneven histories.
+    assert result.digest() == "2ce611d449d94471cb9e9e7b93bffcfecffc26b7b479de9c092e90b05a558abd"
+
+
+def test_equal_entity_weight_can_reverse_the_sign() -> None:
+    plan, _ = audit.example()
+    m = plan.population[0]
+    members = tuple(
+        m.model_copy(
+            update={
+                "entity": f"u{min(i, 10)}",
+                "key": f"k{i}",
+                "outcome_at": m.outcome_at + timedelta(seconds=i),
+            }
+        )
+        for i in range(110)
+    )
+    panel = tuple(
+        audit.Prediction(
+            key=m.key, actual=0.0, candidate=2.0 if i < 10 else 0.0, reference=float(i >= 10)
+        )
+        for i, m in enumerate(members)
+    )
+    result = audit.compare(
+        plan.model_copy(
+            update={
+                "population": members,
+                "metric": "mae",
+                "unit": "usd",
+                "required_groups": ("all", "absent"),
+            }
+        ),
+        panel,
+    )
+    assert result.units == 11 and result.rows == 110
+    assert result.gain == pytest.approx(-19 / 11) and result.lower_95 == -2
+    assert ("absent", 0) in result.groups
+    assert result.blockers == ("insufficient group absent", "gain not established")
+
+
+def test_alias_rejected_even_under_other_offset_and_group(tmp_path: Path) -> None:
+    plan, rows = audit.example()
+    a, b, *rest = plan.population
+    duplicate = a.model_copy(
+        update={
+            "key": b.key,
+            "group": "other",
+            "cutoff": a.cutoff.astimezone(timezone(timedelta(hours=-5))),
+        }
+    )
+    invalid = plan.model_copy(update={"population": (a, duplicate, *rest)})
+    with pytest.raises(ValueError, match="duplicate entity"):
+        audit.compare(invalid, rows)
+    with pytest.raises(ValueError, match="duplicate entity"):
+        audit.freeze(tmp_path, invalid)
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(
+    "field", ["training_end", "evaluation_time", "cutoff", "available", "outcome_at", "mature_at"]
+)
+def test_no_truncation_at_boundary(field: str) -> None:
+    plan, _ = audit.example()
+    data = json.loads(plan.model_dump_json())
+    obj = data if field in data else data["population"][0]
+    obj[field] = obj[field].replace("Z", ".0000001Z")
+    with pytest.raises(ValueError):
+        audit.Plan.model_validate_json(json.dumps(data))
+
+
+def test_nanosecond_objects_are_rejected() -> None:
+    m = audit.example()[0].population[0]
+    with pytest.raises(ValueError):
+        audit.Member.model_validate(
+            m.model_copy(update={"available": pd.Timestamp(m.cutoff) + pd.Timedelta(1, "ns")})
+        )
+
+
+def test_dst_and_freeze_retry(tmp_path: Path) -> None:
+    plan, rows = audit.example()
+    early = datetime(2025, 11, 2, 1, 30, tzinfo=ZoneInfo("America/New_York"))
+    late = early.replace(fold=1)
+    m = plan.population[0].model_copy(
+        update={
+            "available": early,
+            "cutoff": late,
+            "outcome_at": late + timedelta(days=1),
+            "mature_at": late + timedelta(days=2),
+        }
+    )
+    valid = plan.model_copy(
+        update={
+            "population": (m, *plan.population[1:]),
+            "evaluation_time": datetime(2026, 1, 1, tzinfo=UTC),
+        }
+    )
+    key = audit.freeze(tmp_path, valid)
+    assert audit.freeze(tmp_path, valid) == key
+    assert audit.evaluate(tmp_path, key, rows) == audit.compare(valid, rows)
+    bad = m.model_copy(update={"available": late, "cutoff": early})
+    with pytest.raises(ValueError, match="future data"):
+        audit.Plan.model_validate(
+            valid.model_copy(update={"population": (bad, *plan.population[1:])})
+        )
+
+
+@settings(max_examples=5, deadline=None)
+@given(st.lists(st.booleans(), min_size=1, max_size=4))
+def test_uncommitted_failures_and_legacy_index_upgrade(sequence: list[bool]) -> None:
+    with TemporaryDirectory() as folder:
+        root = Path(folder)
+        plan, rows = audit.example()
+        key = audit.freeze(root, plan)
+        path = root / "assessments" / "audit.sqlite"
+        with closing(connect_sqlite(path)) as db, db:
+            db.execute(
+                "CREATE TABLE claims(member TEXT PRIMARY KEY, plan TEXT NOT NULL, result TEXT)"
+            )
+            db.execute("INSERT INTO claims VALUES ('old','previous','untouched')")
+        for duplicate in sequence:
+            invalid = (*rows, rows[0]) if duplicate else rows[:-1]
+            with pytest.raises(ValueError, match="entire frozen"):
+                audit.evaluate(root, key, invalid)
+            with closing(connect_sqlite(path, read_only=True)) as db:
+                assert db.execute("SELECT * FROM claims").fetchall() == [
+                    ("old", "previous", "untouched")
+                ]
+        result = audit.evaluate(root, key, rows)
+        assert audit.inspect_result(root, DEMO) == result
+        with closing(connect_sqlite(path, read_only=True)) as db:
+            assert db.execute("SELECT count(*) FROM claims WHERE result=?", (DEMO,)).fetchone() == (
+                12,
+            )
+            assert db.execute("SELECT result FROM claims WHERE member='old'").fetchone() == (
+                "untouched",
+            )
+            assert db.execute("PRAGMA index_info(claims_by_plan)").fetchall() == [(0, 1, "plan")]
