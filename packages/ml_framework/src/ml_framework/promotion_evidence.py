@@ -1,8 +1,8 @@
 """The scores and the paired-bootstrap gain behind a promotion decision (decision D3).
 
 Both models are scored on the same panel, so the gain is estimated by a paired
-bootstrap: each resample draws the panel's units (rows, or series for a
-forecast) with replacement and recomputes the gain on that draw. The one-sided
+bootstrap. Each draw samples entities, independent rows or forecast series
+with replacement and recomputes the gain. The one-sided
 ``1 - alpha`` lower bound is the ``alpha`` quantile of the resampled gains.
 The random seed is derived from the evidence being compared, so the same
 comparison always reaches the same decision.
@@ -10,13 +10,16 @@ comparison always reaches the same decision.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 import numpy as np
+import pandas as pd
 from ml_contracts import GainEstimate, PromotionPolicy, canonical_digest
 from ml_contracts.promotion import DEFAULT_ALPHA, DEFAULT_BOOTSTRAP_RESAMPLES, Metric
 from numpy.typing import NDArray
 from pydantic import JsonValue
+
+from .data import row_key
 
 FloatArray = NDArray[np.float64]
 
@@ -81,6 +84,7 @@ def _lower_bound(
     resamples: int,
     alpha: float,
     seed: int,
+    record_usable: Callable[[int], None] | None = None,
 ) -> float:
     """The ``alpha`` quantile of ``statistic`` over paired bootstrap resamples of ``units``.
 
@@ -97,6 +101,8 @@ def _lower_bound(
         left -= size
     gains = np.concatenate(draws)
     gains = gains[np.isfinite(gains)]
+    if record_usable is not None:
+        record_usable(int(gains.size))
     if gains.size == 0:
         return float("nan")
     return float(np.quantile(gains, alpha))
@@ -141,54 +147,127 @@ def _settings(policy: PromotionPolicy) -> tuple[float, int]:
     )
 
 
+def entity_keys(frame: pd.DataFrame, columns: Sequence[str]) -> tuple[str, ...] | None:
+    """Encode complete entity keys in panel order, or assume independent rows if undeclared."""
+    if not columns:
+        return None
+    if not frame.columns.is_unique or not set(columns).issubset(frame.columns):
+        raise ValueError("missing or ambiguous entity columns")
+    identifiers = frame[list(columns)]
+    if identifiers.isna().any().any():
+        raise ValueError("null entity key")
+    keys = []
+    for parts in identifiers.itertuples(index=False, name=None):
+        if any(isinstance(value, str) and not value.strip() for value in parts):
+            raise ValueError("blank entity key")
+        keys.append(row_key(parts))
+    return tuple(keys)
+
+
+def _ranking_statistic(
+    metric: str, y: FloatArray, values: FloatArray
+) -> Callable[[NDArray[np.int64]], float]:
+    """Bin tied scores once, then weight each row by its entity's multiplicity in a draw."""
+    _, bins = np.unique(values, return_inverse=True)
+    positive = y == 1
+    negative = ~positive
+    size = int(bins.max()) + 1
+
+    def evaluate(weights: NDArray[np.int64]) -> float:
+        """Compute the ranking metric without expanding a long history multiple times."""
+        pos = np.bincount(bins[positive], weights=weights[positive], minlength=size)
+        neg = np.bincount(bins[negative], weights=weights[negative], minlength=size)
+        if not pos.sum() or not neg.sum():
+            return float("nan")
+        if metric == "roc_auc":
+            # Each positive wins against lower negatives and ties half of its own bin.
+            return float((pos * (neg.cumsum() - neg / 2)).sum() / (pos.sum() * neg.sum()))
+        # At each descending threshold, weight precision by the increment in recall.
+        positives = pos[::-1]
+        totals = (positives + neg[::-1]).cumsum()
+        present = positives > 0
+        precision = positives.cumsum()[present] / totals[present]
+        return float((precision * positives[present]).sum() / pos.sum())
+
+    return evaluate
+
+
 def tabular_gain(
     policy: PromotionPolicy,
     y: FloatArray,
     candidate: FloatArray,
     reference: FloatArray,
     seed_material: JsonValue,
+    *,
+    entities: Sequence[str] | None = None,
+    record_usable: Callable[[int], None] | None = None,
 ) -> GainEstimate | None:
-    """The candidate's gain over the reference on one tabular panel, with its lower bound.
+    """Estimate the row-weighted gain by resampling paired observations as whole entities.
 
-    ``candidate`` and ``reference`` are probabilities (classification) or
-    predictions (regression) for the same rows as ``y``. Events are the rarer
-    class's count for a classifier and the rows for a regressor. ``None``
-    when the gain cannot be computed (see :func:`_estimate`).
+    Each class counts distinct entities with that label. Mixed histories can support both
+    classes. Regression counts all distinct entities. Omitting entity keys assumes rows
+    are independent. Fewer than two units gives no evidence.
     """
+    if y.ndim != 1 or candidate.shape != y.shape or reference.shape != y.shape:
+        raise ValueError("tabular observations and predictions must align")
+    n = len(y)
+    if entities is not None:
+        if (
+            isinstance(entities, str)
+            or len(entities) != n
+            or any(not isinstance(key, str) or not key.strip() for key in entities)
+        ):
+            raise ValueError("expected one nonempty entity key per observation")
+        # First appearance preserves the existing draws for unique entities.
+        positions: dict[str, int] = {}
+        groups = np.fromiter(
+            (positions.setdefault(key, len(positions)) for key in entities), dtype=np.int64, count=n
+        )
+        units = len(positions)
+    else:
+        groups = np.arange(n, dtype=np.int64)
+        units = n
+    if units < 2:
+        return None
+    events = units
+    if policy.task == "classification":
+        if not np.isin(y, (0, 1)).all():
+            raise ValueError("expected binary observations")
+        events = min(len(np.unique(groups[y == label])) for label in (0, 1))
+        if events == 0:
+            return None
     alpha, resamples = _settings(policy)
     metric = policy.metric
-    n = len(y)
     statistic: Callable[[NDArray[np.int64]], FloatArray]
     if metric in ("roc_auc", "average_precision"):
+        cand = _ranking_statistic(metric, y, candidate)
+        ref = _ranking_statistic(metric, y, reference)
 
         def statistic(index: NDArray[np.int64]) -> FloatArray:
-            """The difference in the ranking metric on each resample."""
-            return np.array(
-                [
-                    score(metric, y[rows], candidate[rows])
-                    - score(metric, y[rows], reference[rows])
-                    if 0 < y[rows].sum() < len(rows)
-                    else np.nan
-                    for rows in index
-                ],
-                dtype=np.float64,
-            )
+            """Difference between ranking scores with identical entity multiplicities."""
+            gains = np.empty(len(index), dtype=np.float64)
+            for i, draw in enumerate(index):
+                weights = np.bincount(draw, minlength=units)[groups]
+                gains[i] = cand(weights) - ref(weights)
+            return gains
 
         gain = score(metric, y, candidate) - score(metric, y, reference)
     else:
         improvement = row_losses(metric, y, reference) - row_losses(metric, y, candidate)
+        totals = np.bincount(groups, weights=improvement)
+        counts = np.bincount(groups)
 
         def statistic(index: NDArray[np.int64]) -> FloatArray:
-            """The mean loss reduction on each resample."""
-            return np.asarray(improvement[index].mean(axis=1), dtype=np.float64)
+            """Weight each sampled history by its full observation count."""
+            return np.asarray(
+                totals[index].sum(axis=1) / counts[index].sum(axis=1), dtype=np.float64
+            )
 
         gain = float(improvement.mean())
-    positives = int(y.sum()) if policy.task == "classification" else n
-    events = min(positives, n - positives) if policy.task == "classification" else n
     if not np.isfinite(gain):
-        return None  # no score on the full panel (one class only): nothing to bound
-    lower = _lower_bound(n, statistic, resamples, alpha, _seed(seed_material))
-    return _estimate(metric, events, n, gain, lower, alpha, resamples)
+        return None
+    lower = _lower_bound(units, statistic, resamples, alpha, _seed(seed_material), record_usable)
+    return _estimate(metric, events, units, gain, lower, alpha, resamples)
 
 
 def forecast_gain(
