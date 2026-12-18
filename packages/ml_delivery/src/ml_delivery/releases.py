@@ -146,6 +146,30 @@ def _verified_run(
     return result, frame
 
 
+def freeze_reference(
+    workspace: Path, model: ModelContract, policy: PromotionPolicy, run_id: str
+) -> ModelContract:
+    """Copy a reviewed draft with its verified reference pinned for a separate local run.
+
+    This selects the exact baseline bytes. It never promotes the draft or grants
+    production authority. Review the returned model before training a new candidate.
+    """
+    model = ModelContract.model_validate_json(model.model_dump_json())
+    policy = PromotionPolicy.model_validate_json(policy.model_dump_json())
+    if model.lifecycle != "draft" or model.promotion_policy_ref != policy.policy_id:
+        raise ValueError("Freeze a draft with an explicit matching promotion policy.")
+    with model_job_lock(workspace), coordinator_lock(workspace):
+        result, _ = _verified_run(workspace, model, policy, run_id)
+        assert result.baseline is not None
+        return ModelContract.model_validate(
+            {
+                **model.model_dump(),
+                "lifecycle": "development",
+                "baseline_artifact_ref": "sha256:" + result.baseline.artifact_sha256,
+            }
+        )
+
+
 def _tabular_evidence(
     workspace: Path,
     model: ModelContract,
@@ -321,6 +345,8 @@ def promote_run(
         registry = ReleaseRegistry(workspace / "control.sqlite")
         if fence is not None:
             registry.check_fence(fence)  # fail fast; apply re-checks in its transaction
+        if policy.mode == "automatic" and policy.schema_version == "0.2.0":
+            model.activation_baseline()
         result, frame = _verified_run(workspace, model, policy, run_id)
         # A factory plug-in run is rebuilt on every attempt, so its result (its
         # evaluation time, at least) differs between attempts. Its promotion is
@@ -370,7 +396,20 @@ def promote_run(
                 )
             return previous
         active = registry.active(model.model_id)
-        incumbent = registry.release(active.release_id) if active else None
+        incumbent = (
+            registry.authorized_release(model.model_id, active.release_id) if active else None
+        )
+        if policy.mode == "automatic" and policy.schema_version == "0.2.0":
+            assert result.baseline is not None
+            expected = (
+                incumbent.model.activation_baseline()
+                if incumbent
+                else result.baseline.artifact_sha256
+            )
+            if model.activation_baseline() != expected:
+                raise ValueError(
+                    "Activation blocked. Frozen baseline does not match the reference."
+                )
         if incumbent and (
             incumbent.model.dataset.digest() != model.dataset.digest()
             or incumbent.model.algorithm.task != model.algorithm.task
@@ -469,7 +508,9 @@ def promote_run(
             candidate=release,
             reference_evaluation=reference,
         )
-        return registry.apply(receipt, binding, active, fence=fence)
+        return registry._commit(
+            receipt, binding, active, fence=fence, policy=policy, recomputed=True
+        )
 
 
 def rollback(
@@ -499,7 +540,7 @@ def rollback(
         current = registry.active(model_id)
         if current is None or current.predecessor_id is None:
             raise ValueError("active model has no predecessor to restore")
-        previous = registry.release(current.predecessor_id)
+        previous = registry.authorized_release(model_id, current.predecessor_id)
         ArtifactStore(workspace / "artifacts").verify(previous.artifact_sha256)
         # Loadability is checked before changing the active reference.
         ArtifactStore(workspace / "artifacts").load_object_trusted(previous.artifact_sha256)

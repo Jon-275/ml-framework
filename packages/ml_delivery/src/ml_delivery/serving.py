@@ -91,11 +91,12 @@ def score_active(
                     release_id=current[1],
                     predecessor_id=current[2],
                 )
+            release = registry.authorized_release(model_id, active.release_id, conn=conn)
+            if not pin:
                 conn.execute(
                     "INSERT INTO scoring_pins VALUES (?,?,?)",
                     [run_id, input_binding, active.model_dump_json()],
                 )
-        release = registry.release(active.release_id)
         model = release.model
         if model.dataset.digest() != manifest.spec.digest():
             raise ValueError("scoring snapshot schema does not match active model")
