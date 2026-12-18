@@ -13,7 +13,7 @@ from typing import Literal
 
 import numpy as np
 from ml_adapters.artifacts import ArtifactStore
-from ml_adapters.control import RunJournal, coordinator_lock, model_job_lock
+from ml_adapters.control import coordinator_lock, model_job_lock
 from ml_adapters.predictions import PredictionStore
 from ml_adapters.snapshots import SnapshotStore
 from ml_contracts import (
@@ -27,7 +27,6 @@ from ml_contracts import (
     canonical_digest,
 )
 from ml_contracts.base import Digest, Identifier
-from ml_contracts.errors import withheld_error
 from ml_framework import algorithm_catalog
 from ml_framework.algorithms import probabilities
 from ml_framework.data import table_digest
@@ -35,13 +34,9 @@ from ml_framework.outputs import prediction_digest
 from ml_framework.training import fit_binary, score_binary
 from pydantic import JsonValue
 
+from .execution import Execution
+from .execution import RunIdentity as RunIdentity
 from .promotion_evidence import score, tabular_gain
-
-
-class RunIdentity(Contract):
-    run_id: Identifier
-    snapshot_id: Identifier
-
 
 #: Why a run's result must not be reused.
 NotReusable = Literal["factory_plugin"]
@@ -219,24 +214,22 @@ def run_experiment(
         if manifest.spec.digest() != contract.dataset.digest():
             raise ValueError("snapshot dataset contract does not match model")
         runtime = runtime_digest()
-        binding = canonical_digest(
+        artifacts = ArtifactStore(workspace / "artifacts")
+        predictions = PredictionStore(workspace / "analytics.duckdb")
+        not_reusable: NotReusable | None = "factory_plugin" if factory_built(contract) else None
+        execution = Execution(
+            workspace,
+            identity,
             {
                 "model": contract.digest(),
                 "policy": policy.digest(),
                 "snapshot": manifest.digest(),
                 "runtime": runtime,
-            }
-        )
-        journal = RunJournal(workspace / "control.sqlite")
-        artifacts = ArtifactStore(workspace / "artifacts")
-        predictions = PredictionStore(workspace / "analytics.duckdb")
-        not_reusable: NotReusable | None = "factory_plugin" if factory_built(contract) else None
-        start = journal.begin(
-            identity.run_id,
-            binding,
+            },
             reusable=not_reusable is None
             or promoted(workspace, contract.model_id, identity.run_id),
         )
+        start = execution.start
         if start.cached_json is not None:
             cached = RunResult.model_validate_json(start.cached_json)
             artifacts.verify(cached.artifact_sha256)
@@ -248,7 +241,7 @@ def run_experiment(
             ):
                 raise ValueError("completed run output no longer matches recorded evidence")
             return cached
-        try:
+        with execution:
             fitted = fit_binary(frame, contract)
             model_digest = artifacts.save(fitted.model)
             baseline_digest = artifacts.save(fitted.baseline)
@@ -366,10 +359,7 @@ def run_experiment(
                 decision=decision,
                 not_reusable=not_reusable,
             )
-            journal.finish(identity.run_id, start.attempt, result.model_dump_json())
+            execution.finish(result.model_dump_json())
             if not_reusable is not None:
                 record_fresh_factory_run(workspace, identity.run_id, model_digest)
             return result
-        except BaseException as error:
-            journal.fail(identity.run_id, start.attempt, withheld_error(error))
-            raise

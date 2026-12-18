@@ -205,6 +205,14 @@ def forecast_gain(
     scored forecast rows.
     """
     alpha, resamples = _settings(policy)
+    if (
+        candidate_errors.ndim != 1
+        or candidate_errors.shape != reference_errors.shape
+        or rows < len(candidate_errors)
+    ):
+        raise ValueError("forecast evidence must have aligned series and valid row counts")
+    if len(candidate_errors) < 2:
+        return None
     improvement = np.asarray(reference_errors - candidate_errors, dtype=np.float64)
 
     def statistic(index: NDArray[np.int64]) -> FloatArray:

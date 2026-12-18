@@ -405,6 +405,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
     add_intake_commands(sub)
+    for name, summary in (
+        ("freeze-plan", "save an immutable audit plan"),
+        ("evaluate", "evaluate a sealed panel once"),
+        ("inspect", "check a saved assessment and its plan"),
+    ):
+        cmd = sub.add_parser(name, help=summary)
+        if name == "freeze-plan":
+            cmd.add_argument("--input", type=Path, required=True, help="audit plan JSON file")
+        elif name == "evaluate":
+            cmd.add_argument("--plan", required=True, help="digest from freeze-plan")
+            cmd.add_argument(
+                "--panel", type=Path, required=True, help="matched audit predictions JSON"
+            )
+        else:
+            cmd.add_argument("--candidate", required=True, help="result digest from evaluate")
     _add_run_commands(sub)
     add_commands(sub)
     return parser
@@ -564,6 +579,10 @@ def _dispatch(args: argparse.Namespace) -> None:
     """Run the command in ``args`` and print its JSON result on stdout."""
     if args.command in INTAKE_COMMANDS:
         execute_intake(args)
+    elif args.command in ("freeze-plan", "evaluate", "inspect"):
+        from .assessment import audit_command
+
+        print(json.dumps(audit_command(args), indent=2))
     elif args.command in AUTOMATION_COMMANDS:
         execute(args)
     elif args.command in ("prepare-public", "public-demo"):
