@@ -44,6 +44,8 @@ from pydantic import BaseModel, ValidationError
 from .automation_cli import COMMANDS as AUTOMATION_COMMANDS
 from .automation_cli import add_commands, execute
 from .demo import DEMO_ROWS, demo_model, demo_policy, prepare_demo
+from .intake_cli import COMMANDS as INTAKE_COMMANDS
+from .intake_cli import add_intake_commands, execute_intake
 from .runner import RunIdentity, run_experiment
 
 __all__ = ["build_parser", "load_model_contract", "load_policy_contract", "main"]
@@ -56,6 +58,8 @@ _PUBLIC_REGRESSORS = algorithm_catalog.algorithm_ids("regression", library="scik
 _CLUSTERERS = algorithm_catalog.algorithm_ids("clustering", library="scikit-learn")
 
 _EPILOG = """\
+local data and offline decisions:
+  init, inspect-data, freeze-data, plan, export-scores
 classification and tabular runs:
   prepare-demo, demo, run, status, tabular-run, prepare-public, public-demo, cluster-demo
 forecasting:
@@ -400,6 +404,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="print a traceback to stderr for an unexpected error",
     )
     sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
+    add_intake_commands(sub)
     _add_run_commands(sub)
     add_commands(sub)
     return parser
@@ -557,7 +562,9 @@ def _status(workspace: Path, run_id: str) -> dict[str, object]:
 
 def _dispatch(args: argparse.Namespace) -> None:
     """Run the command in ``args`` and print its JSON result on stdout."""
-    if args.command in AUTOMATION_COMMANDS:
+    if args.command in INTAKE_COMMANDS:
+        execute_intake(args)
+    elif args.command in AUTOMATION_COMMANDS:
         execute(args)
     elif args.command in ("prepare-public", "public-demo"):
         _public(args)

@@ -1,0 +1,82 @@
+# Review local data and export a classifier run
+
+Install the workspace with `uv sync --locked` and activate its environment with
+`source .venv/bin/activate`. Installed ML Delivery distributions also expose the
+same commands. Use a private, empty workspace for each exercise.
+
+## Check ten rows first
+
+```sh
+w=work/check
+ml-delivery --workspace "$w" init --example renewal-review
+d="$w/decisions/renewal-review"
+ml-delivery --workspace "$w" plan --decision "$d"
+ml-delivery --workspace "$w" inspect-data --mapping "$d/fields.json" --input "$d/errors.csv"
+ml-delivery --workspace "$w" inspect-data --mapping "$d/fields.json" --input "$d/example.csv"
+ml-delivery --workspace "$w" freeze-data --mapping "$d/fields.json" --input "$d/example.csv" --snapshot checked
+```
+
+The draft has no owners or authority to deploy. Planning reads local JSON and
+lists the remaining requirements. It does not verify a baseline, run a model
+or create a schedule.
+
+The first inspection flags row 3 for a duplicate account and row 5 for a
+feature recorded too late. Eight rows pass their individual checks. Inspection
+returns a report even for invalid files. Check `issues` before proceeding.
+A row number of zero means the issue affects the file. If the CSV structure
+is invalid, the row count is unknown. Freezing blocks the whole file until all
+issues are resolved. The corrected file has ten distinct keys. Use those ten
+rows to test data handling only.
+
+## Compare a model using a larger synthetic example
+
+```sh
+w=work/review
+d="$w/decisions/renewal-review"
+ml-delivery --workspace "$w" init --example renewal-review --rows 1500
+ml-delivery --workspace "$w" freeze-data --input "$d/example.csv" --mapping "$d/fields.json" --snapshot train
+ml-delivery --workspace "$w" run --model "$d/models/renewal.json" --policy "$d/policies/renewal.json" --snapshot train --run-id fit
+ml-delivery --workspace "$w" export-scores --decision "$d" --run-id fit --destination "$w/export"
+```
+
+Read `export/comparison.md` for the validation result. The example predicts
+renewal using a one-day horizon. A higher score means a higher estimated
+likelihood of renewal. Scores have no calibration claim. The CSV includes all
+1,500 historical observations, including training data. Each row has the
+original key as a JSON array, observation time, horizon, unit, model version,
+run ID and reason code indicating which side of the score threshold it fell
+on. That code explains the assigned class, not a causal effect.
+
+The export checks the input manifest, model, comparison policy and persisted
+predictions, including all row keys. The manifest records file digests. Treat
+a directory without a complete manifest as an interrupted export. Choose a
+new destination for any retry. Protect both the workspace and exported files
+as sensitive data.
+
+## Map a local CSV
+
+1. Keep the source outside the decision folder. Start with the example and
+   edit the dataset in the model and in `fields.json` together. Use string
+   types for identifiers with leading zeros. The mapping names each source
+   header, its target column and the physical unit. No unit conversion occurs.
+   The output key must equal the dataset primary key. Use `score` as the
+   classifier output unit.
+2. Use UTF-8 CSV with unique headers. Supply UTC timestamps such as
+   `2025-01-31T10:00:00Z`. Each feature needs an availability column. Features
+   can share that column when the evidence applies to all of them. Each value
+   must be known by observation time. The outcome maturity column must cover
+   the entire horizon and fall on or before the file cutoff. For temporal
+   splits, training labels must be known by the first validation observation.
+   Validation labels must be known by the first test observation. The check
+   uses the runner's actual partitions after the label purge. It runs only
+   after all individual rows and control totals pass.
+3. Enter the expected row count and any independent numeric control totals
+   from the data owner. Control totals are plain decimal strings. Set the
+   source version and transformation revision. Reordering rows is safe.
+   Keep the mapping beside the decision and output records. The snapshot
+   binds their digests before training. Changes to data, timing evidence,
+   mapping, decision or output require a new snapshot ID. Standalone
+   mappings without a decision can freeze data but cannot support export.
+4. Adjust the decision purpose, restrictions, model, policy, output and
+   operating responsibilities before using your own data. This offline
+   workflow does not establish permission to act on results.
