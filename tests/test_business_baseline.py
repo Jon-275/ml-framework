@@ -105,3 +105,14 @@ def test_exact_outcome_identity_and_maturity(tmp_path: Path) -> None:
     result = review(tmp_path, key, none, observed_through=END)
     assert result.reference.loss_share_found is None and result.candidate.loss_share_found is None
     assert result.candidate.precision == 0
+
+
+@pytest.mark.parametrize("row", [PLAN.rankings[0], LABELS[0]])
+def test_reject_submicrosecond_score_and_label_times(row: Ranking | Outcome) -> None:
+    field = "available_at" if isinstance(row, Ranking) else "mature_at"
+    stamp = row.model_dump(mode="json")[field]
+    raw = row.model_dump_json().replace(
+        f'"{field}":"{stamp}"', f'"{field}":"{stamp[:-1]}.0000009Z"'
+    )
+    with pytest.raises(ValueError, match="six fractional digits"):
+        type(row).model_validate_json(raw)

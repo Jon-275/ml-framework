@@ -5,7 +5,8 @@ from pathlib import Path
 from typing import Literal, Self
 
 from ml_contracts.base import Contract, Digest, Identifier, PositiveInt, canonical_digest, distinct
-from pydantic import AwareDatetime, TypeAdapter, model_validator
+from ml_framework.history import Time
+from pydantic import TypeAdapter, model_validator
 
 from .assessment import _read, _save
 
@@ -14,7 +15,7 @@ class Ranking(Contract):
     """Both scores must be available by the decision cutoff. Larger means higher risk."""
 
     entity: Identifier
-    available_at: AwareDatetime
+    available_at: Time
     reference: float
     candidate: float
 
@@ -24,8 +25,8 @@ class Selection(Contract):
 
     rule_version: Identifier
     candidate_version: Identifier
-    cutoff: AwareDatetime
-    window_end: AwareDatetime
+    cutoff: Time
+    window_end: Time
     capacity: PositiveInt
     rankings: tuple[Ranking, ...]
 
@@ -45,9 +46,9 @@ class Outcome(Contract):
     """A finalized loss indicator for one entity over the specified window."""
 
     entity: Identifier
-    cutoff: AwareDatetime
-    window_end: AwareDatetime
-    mature_at: AwareDatetime
+    cutoff: Time
+    window_end: Time
+    mature_at: Time
     lost: bool
 
 
@@ -64,7 +65,7 @@ class Comparison(Contract):
 
     selection_digest: Digest
     outcome_digest: Digest
-    observed_through: AwareDatetime
+    observed_through: Time
     entities: PositiveInt
     capacity: PositiveInt
     losses: int
@@ -105,7 +106,7 @@ def review(
         return {row.entity for row in ranked[: plan.capacity]}
 
     reference, candidate = select("reference"), select("candidate")
-    through = TypeAdapter(AwareDatetime).validate_python(observed_through, strict=True)
+    through = TypeAdapter(Time).validate_python(observed_through, strict=True)
     through = through.astimezone(UTC)
     labels = {row.entity: row for row in map(Outcome.model_validate, outcomes)}
     if len(labels) != len(outcomes) or labels.keys() != {r.entity for r in plan.rankings}:
