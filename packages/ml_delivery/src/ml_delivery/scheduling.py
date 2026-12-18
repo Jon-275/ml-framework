@@ -96,7 +96,7 @@ from ml_framework.forecasting import BacktestPlan
 from pydantic import AwareDatetime, Field, JsonValue, model_validator
 
 from .forecast_runner import forecast_runtime_digest, run_forecast
-from .releases import Result, promote_run
+from .releases import FrozenReferenceMismatch, Result, promote_run
 from .runner import factory_built, run_experiment, runtime_digest
 from .tabular_runner import run_tabular
 
@@ -1620,9 +1620,22 @@ class Scheduler:
             # The lease can still be lost during the comparison; the activation
             # write is conditional on this generation in its own transaction,
             # so a stale worker's activation raises StaleLeaseError instead.
-            receipt = promote_run(
-                self.workspace, spec.model, spec.policy, key, fence=self._fence(key)
-            )
+            try:
+                receipt = promote_run(
+                    self.workspace, spec.model, spec.policy, key, fence=self._fence(key)
+                )
+            except FrozenReferenceMismatch:
+                # Retrying this immutable occurrence cannot change its baseline.
+                return {
+                    "state": "alert",
+                    "code": "job_failed",
+                    "error": (
+                        "Activation blocked. Frozen baseline mismatch. Pause the schedule. "
+                        "Before first activation, review the snapshot and use freeze-reference "
+                        "on the matching draft run. Otherwise retain the incumbent's baseline. "
+                        "Update the model with schedule-add --replace."
+                    ),
+                }
             if (
                 receipt.decision is not None
                 and receipt.decision.status == "blocked"
