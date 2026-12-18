@@ -15,6 +15,7 @@ from ml_contracts import (
     PromotionDecision,
     PromotionPolicy,
     assess_candidate,
+    canonical_digest,
 )
 from ml_contracts.base import Digest, Identifier
 from pydantic import Field, model_validator
@@ -58,6 +59,34 @@ class ActiveModel(Contract):
     predecessor_id: Digest | None
 
 
+class ReservedReview(Contract):
+    """Scores and membership of the reserved partition used for one release decision."""
+
+    candidate: EvaluationRecord
+    reference: EvaluationRecord
+    decision: PromotionDecision
+    membership: Digest
+
+    @property
+    def rows(self) -> int:
+        """Return the number of reserved observations."""
+        return self.candidate.expected_rows
+
+    @model_validator(mode="after")
+    def consistent(self) -> Self:
+        """Refuse evidence from a different pair or cohort."""
+        if (
+            self.decision.candidate_evaluation_digest != self.candidate.digest()
+            or self.decision.reference_evaluation_digest != self.reference.digest()
+            or self.candidate.panel_digest != self.reference.panel_digest
+            or self.candidate.run_id != self.reference.run_id
+            or self.candidate.policy_digest != self.decision.policy_digest
+            or self.reference.policy_digest != self.decision.policy_digest
+        ):
+            raise ValueError("reserved evidence mismatch")
+        return self
+
+
 class ReleaseReceipt(Contract):
     """The idempotent record of one comparison or rollback operation."""
 
@@ -68,6 +97,96 @@ class ReleaseReceipt(Contract):
     activated: bool
     candidate: Release | None
     reference_evaluation: EvaluationRecord | ForecastEvaluationRecord | None
+    holdout: ReservedReview | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+def _claim_reserved(
+    conn: sqlite3.Connection,
+    receipt: ReleaseReceipt,
+    claims: tuple[str, ...],
+    policy: PromotionPolicy | None,
+) -> None:
+    """Commit a whole panel once, including an unsuccessful test, with its receipt."""
+    release = receipt.candidate
+    if not release or release.model.algorithm.task not in ("classification", "regression"):
+        return
+    model = release.model
+    panel = receipt.holdout
+    if model.lifecycle != "active":
+        if (
+            receipt.activated
+            and conn.execute(
+                """SELECT 1 FROM release_events WHERE
+            json_extract(payload,'$.candidate.model.model_id')=?
+            AND json_extract(payload,'$.holdout') IS NOT NULL LIMIT 1""",
+                [model.model_id],
+            ).fetchone()
+        ):
+            raise ValueError("This model requires an active contract with reserved evidence")
+        return
+    if not receipt.decision or receipt.decision.status != "eligible":
+        if receipt.activated:
+            raise ValueError("activation requires eligible validation")
+        return
+    if (
+        panel is None
+        or not policy
+        or receipt.reference_evaluation is None
+        or panel.rows != len(claims)
+        or canonical_digest([*sorted(claims)]) != panel.membership
+        or panel.candidate.run_id != release.evaluation.run_id
+        or panel.candidate.artifact_sha256 != release.artifact_sha256
+        or panel.reference.artifact_sha256 != receipt.reference_evaluation.artifact_sha256
+        or panel.decision
+        != assess_candidate(
+            policy,
+            panel.candidate,
+            panel.reference,
+            decided_at=panel.decision.decided_at,
+            gain=panel.decision.gain,
+        )
+        or receipt.activated != (panel.decision.status == "eligible")
+    ):
+        raise ValueError("invalid reserved comparison")
+    conn.execute("""CREATE TABLE IF NOT EXISTS reserved_claims(
+        member TEXT PRIMARY KEY, operation TEXT NOT NULL, evidence TEXT NOT NULL)""")
+    digest = receipt.digest()
+    try:
+        conn.executemany(
+            "INSERT INTO reserved_claims VALUES(?,?,?)",
+            ((key, receipt.operation_id, digest) for key in claims),
+        )
+    except sqlite3.IntegrityError:
+        raise ValueError("Reserved observations already consumed. Use a new cohort.") from None
+
+
+def _read_reserved(conn: sqlite3.Connection, receipt: ReleaseReceipt) -> ReleaseReceipt:
+    """Require the original decision and every reserved key before replay or use."""
+    panel = receipt.holdout
+    release = receipt.candidate
+    if panel is None:
+        if (
+            receipt.activated
+            and release
+            and release.model.lifecycle == "active"
+            and release.model.algorithm.task in ("classification", "regression")
+        ):
+            raise ValueError("Missing reserved evidence. Review prior releases offline.")
+        return receipt
+    members = tuple(
+        row[0]
+        for row in conn.execute(
+            "SELECT member FROM reserved_claims WHERE operation=? AND evidence=? ORDER BY member",
+            [receipt.operation_id, receipt.digest()],
+        )
+    )
+    if (
+        len(members) != panel.rows
+        or canonical_digest([*members]) != panel.membership
+        or receipt.activated != (panel.decision.status == "eligible")
+    ):
+        raise ValueError("Incomplete reserved evidence. Restore the verified workspace.")
+    return receipt
 
 
 class ReleaseRegistry:
@@ -149,7 +268,7 @@ class ReleaseRegistry:
         if row is None:
             raise ValueError("Release lacks an activation record. Restore a verified version.")
         release = Release.model_validate_json(row[0])
-        receipt = ReleaseReceipt.model_validate_json(row[1])
+        receipt = _read_reserved(conn, ReleaseReceipt.model_validate_json(row[1]))
         baseline = release.model.activation_baseline()
         root = conn.execute(
             """SELECT payload FROM release_events
@@ -309,7 +428,7 @@ class ReleaseRegistry:
                 return None
             if row[0] != binding:
                 raise ValueError("release operation ID already binds different inputs")
-            return ReleaseReceipt.model_validate_json(row[1])
+            return _read_reserved(conn, ReleaseReceipt.model_validate_json(row[1]))
 
     def apply(
         self,
@@ -334,6 +453,7 @@ class ReleaseRegistry:
         expected: ActiveModel | None,
         *,
         recomputed: bool = False,
+        claims: tuple[str, ...] = (),
         fence: LeaseFence | None = None,
         policy: PromotionPolicy | None = None,
     ) -> ReleaseReceipt:
@@ -372,7 +492,7 @@ class ReleaseRegistry:
             if previous is not None:
                 if previous[0] != binding:
                     raise ValueError("release operation ID already binds different inputs")
-                return ReleaseReceipt.model_validate_json(previous[1])
+                return _read_reserved(conn, ReleaseReceipt.model_validate_json(previous[1]))
             model_id = (
                 receipt.candidate.model.model_id
                 if receipt.candidate
@@ -397,6 +517,7 @@ class ReleaseRegistry:
                 raise ValueError("active generation changed during comparison")
             if receipt.action != "rollback" and not recomputed:
                 raise ValueError("New decisions must come from the comparison service")
+            _claim_reserved(conn, receipt, claims, policy)
             if receipt.activated:
                 self._check_activation(conn, receipt, observed, policy)
             if receipt.candidate is not None:
@@ -437,4 +558,5 @@ class ReleaseRegistry:
                 "INSERT INTO release_events VALUES (?,?,?)",
                 [receipt.operation_id, binding, receipt.model_dump_json()],
             )
+            _read_reserved(conn, receipt)
         return receipt

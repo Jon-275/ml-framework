@@ -66,7 +66,8 @@ def test_crash_and_retry_are_atomic(failures: list[bool]) -> None:
                 conn.execute("DROP TRIGGER IF EXISTS interrupt")
                 if crash:
                     conn.execute(
-                        "CREATE TRIGGER interrupt BEFORE INSERT ON release_events BEGIN SELECT RAISE(ABORT,'crash'); END"
+                        "CREATE TRIGGER interrupt BEFORE INSERT ON release_events "
+                        "BEGIN SELECT RAISE(ABORT,'crash'); END"
                     )
             if crash and first is None:
                 with pytest.raises(sqlite3.IntegrityError):
@@ -81,3 +82,35 @@ def test_crash_and_retry_are_atomic(failures: list[bool]) -> None:
             assert first == receipt
         with sqlite3.connect(db) as conn:
             assert conn.execute("SELECT count(*) FROM reserved_claims").fetchone() == (60,)
+
+
+def test_regression_checks_readback_of_reserved_claims(tmp_path: Path) -> None:
+    from ml_delivery.models import public_model, public_policy
+    from ml_delivery.tabular_runner import run_tabular
+
+    spec, frame = synthetic_dataset(300)
+    frame["renewed"] = (frame["usage"] * 30).astype(int)
+    snap = freeze_public(tmp_path, spec, frame, {}, datetime(2022, 1, 1, tzinfo=UTC))[
+        "csv_snapshot"
+    ]
+    draft = public_model(spec, "ridge")
+    policy = public_policy(draft, min_events=10)
+    run_tabular(tmp_path, draft, snap, "draft", policy)
+    model = freeze_reference(tmp_path, draft, policy, "draft").model_copy(
+        update={"lifecycle": "active"}
+    )
+    run_tabular(tmp_path, model, snap, "fit", policy)
+    receipt = promote_run(tmp_path, model, policy, "fit")
+    assert receipt.activated and receipt.holdout and receipt.active
+    assert receipt.holdout.candidate.metric == "mae"
+    db = tmp_path / "control.sqlite"
+    registry = ReleaseRegistry(db)
+    assert (
+        registry.authorized_release(model.model_id, receipt.active.release_id) == receipt.candidate
+    )
+    with sqlite3.connect(db) as conn:
+        conn.execute("DELETE FROM reserved_claims WHERE rowid=1")
+    with pytest.raises(ValueError, match="reserved"):
+        registry.authorized_release(model.model_id, receipt.active.release_id)
+    with pytest.raises(ValueError, match="reserved"):
+        promote_run(tmp_path, model, policy, "fit")

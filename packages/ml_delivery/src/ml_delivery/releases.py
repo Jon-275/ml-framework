@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
@@ -13,7 +14,13 @@ from ml_adapters.artifacts import ArtifactStore
 from ml_adapters.control import LeaseFence, RunJournal, coordinator_lock, model_job_lock
 from ml_adapters.forecast_predictions import ForecastStore
 from ml_adapters.predictions import PredictionStore
-from ml_adapters.registry import ActiveModel, Release, ReleaseReceipt, ReleaseRegistry
+from ml_adapters.registry import (
+    ActiveModel,
+    Release,
+    ReleaseReceipt,
+    ReleaseRegistry,
+    ReservedReview,
+)
 from ml_adapters.snapshots import SnapshotStore
 from ml_adapters.tabular import TabularStore
 from ml_contracts import (
@@ -306,6 +313,88 @@ def _seed_material(candidate: Evidence, reference: Evidence) -> JsonValue:
     }
 
 
+def _reserved_review(
+    workspace: Path,
+    model: ModelContract,
+    policy: PromotionPolicy,
+    split: DatasetSplit,
+    candidate: EvaluationRecord,
+    reference: EvaluationRecord,
+    incumbent: Release | None,
+) -> tuple[ReservedReview, tuple[str, ...]]:
+    """Test unchanged artifacts once on the reserved rows after validation succeeds."""
+    spec = model.dataset
+    frame = split.test
+    row_keys = keys(frame, spec)
+    if incumbent:
+        _, old_frame = SnapshotStore(workspace / "snapshots").load(incumbent.snapshot_id)
+        old = split_dataset(old_frame, spec)
+        seen = set(keys(old.train, spec)) | set(keys(old.validation, spec))
+        if seen.intersection(row_keys):
+            raise ValueError("Reserved panel overlaps incumbent development data")
+        if spec.split.strategy in ("temporal", "ordered"):
+            axis = spec.time_column if spec.split.strategy == "temporal" else spec.primary_key[0]
+            assert axis is not None
+            if old.validation[axis].max() >= frame[axis].min():
+                raise ValueError("Reserved observations must follow incumbent validation")
+    if spec.split.strategy in ("random", "entity") and spec.entity_columns:
+        reserved = set(entity_keys(frame, spec.entity_columns) or ())
+        prior = [split.train, split.validation]
+        if incumbent:
+            prior.extend((old.train, old.validation))
+        if any(
+            reserved.intersection(entity_keys(rows, spec.entity_columns) or ()) for rows in prior
+        ):
+            raise ValueError("Reserved entities overlap development. Use an entity split.")
+    claims = tuple(canonical_digest([spec.dataset_id, k]) for k in row_keys)
+    panel = canonical_digest(
+        {"role": "reserved", "split": split.digest, "rows": table_digest(frame, spec)}
+    )
+    audit = replace(split, validation=frame)
+
+    def rescore(record: EvaluationRecord) -> tuple[EvaluationRecord, np.ndarray, np.ndarray]:
+        """Bind the score to the reserved population and actual observation window."""
+        metadata = record.model_dump()
+        metadata.update(
+            panel_digest=panel,
+            expected_rows=len(frame),
+            predicted_rows=len(frame),
+            evaluated_at=datetime.now(UTC),
+        )
+        if spec.time_column:
+            metadata.update(
+                evaluation_start=frame[spec.time_column].min().to_pydatetime(),
+                evaluation_end=frame[spec.time_column].max().to_pydatetime(),
+            )
+        return _tabular_evidence(
+            workspace,
+            model,
+            EvaluationRecord.model_validate(metadata),
+            audit,
+            record.artifact_sha256,
+        )
+
+    challenger, y, values = rescore(candidate)
+    baseline, _, other = rescore(reference)
+    gain = tabular_gain(
+        policy,
+        y,
+        values,
+        other,
+        _seed_material(challenger, baseline),
+        entities=entity_keys(frame, spec.entity_columns),
+    )
+    decision = assess_candidate(
+        policy, challenger, baseline, decided_at=datetime.now(UTC), gain=gain
+    )
+    return ReservedReview(
+        candidate=challenger,
+        reference=baseline,
+        decision=decision,
+        membership=canonical_digest([*sorted(claims)]),
+    ), claims
+
+
 def promote_run(
     workspace: Path,
     model: ModelContract,
@@ -495,6 +584,14 @@ def promote_run(
             else "frozen-tabular",
         )
         activated = decision.status == "eligible"
+        holdout = None
+        claims: tuple[str, ...] = ()
+        if activated and model.lifecycle == "active" and isinstance(candidate, EvaluationRecord):
+            assert isinstance(reference, EvaluationRecord)
+            holdout, claims = _reserved_review(
+                workspace, model, policy, split, candidate, reference, incumbent
+            )
+            activated = holdout.decision.status == "eligible"
         after = (
             ActiveModel(
                 model_id=model.model_id,
@@ -513,9 +610,10 @@ def promote_run(
             activated=activated,
             candidate=release,
             reference_evaluation=reference,
+            holdout=holdout,
         )
         return registry._commit(
-            receipt, binding, active, fence=fence, policy=policy, recomputed=True
+            receipt, binding, active, fence=fence, policy=policy, recomputed=True, claims=claims
         )
 
 
