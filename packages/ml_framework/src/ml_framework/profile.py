@@ -26,6 +26,13 @@ def training_profile(frame: pd.DataFrame, spec: DatasetSpec, task: str) -> dict[
         raise ValueError("choose a tabular task")
     if (task == "clustering") != (spec.target is None):
         raise ValueError("target and task disagree")
+    keys = {*spec.primary_key, *spec.entity_columns}
+    if spec.time_column is not None:
+        keys.add(spec.time_column)
+    if spec.target in keys or any(
+        c.name in keys and c.availability == "after_outcome" for c in spec.columns
+    ):
+        raise ValueError("outcome-dependent keys cannot define profile membership")
     split = split_dataset(frame, spec)
     train = split.train
     identities = entity_keys(train, spec.entity_columns)
@@ -42,8 +49,15 @@ def training_profile(frame: pd.DataFrame, spec: DatasetSpec, task: str) -> dict[
     warnings = []
     if units < _MIN_SUPPORT:
         warnings.append("small_training_sample")
-    if identities and units < len(train) and spec.split.strategy == "random":
-        warnings.append("repeated_entities_in_random_split")
+    if identities and spec.split.strategy == "random":
+        seen = set(identities)
+        repeated = units < len(train)
+        for partition in (split.validation, split.test):
+            held_out = entity_keys(partition, spec.entity_columns) or ()
+            repeated = repeated or not seen.isdisjoint(held_out)
+            seen.update(held_out)
+        if repeated:
+            warnings.append("repeated_entities_in_random_split")
     target: dict[str, Any] = {}
     if spec.target is not None:
         labels = train[spec.target]

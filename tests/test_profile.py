@@ -73,3 +73,36 @@ def test_cli_profile_is_read_only_and_verifies_snapshot(
     assert main(args) == 2
     captured = capsys.readouterr()
     assert not captured.out and "secret-identifier" not in captured.err
+
+
+@pytest.mark.parametrize("role", ["primary_key", "time_column", "entity_columns", "late_key"])
+def test_profile_rejects_outcome_dependent_membership(role: str) -> None:
+    spec, frame = synthetic_dataset(100)
+    config = spec.model_dump()
+    if role == "time_column":
+        config["target"] = "observed_at"
+    elif role == "late_key":
+        config["columns"][0]["availability"] = "after_outcome"
+    else:
+        config[role] = ("account_id", "renewed")
+    with pytest.raises(ValueError, match="outcome-dependent"):
+        training_profile(frame, DatasetSpec.model_validate(config), "classification")
+
+
+@pytest.mark.parametrize(
+    "first,second", [("train", "validation"), ("train", "test"), ("validation", "test")]
+)
+def test_random_profile_warns_on_shared_entities(first: str, second: str) -> None:
+    spec, frame = synthetic_dataset(100)
+    config = spec.model_dump()
+    config["primary_key"] = ("observed_at",)
+    spec = DatasetSpec.model_validate(config)
+    split = split_dataset(frame, spec)
+    warning = "repeated_entities_in_random_split"
+    assert warning not in training_profile(frame, spec, "classification")["warnings"]
+    original = getattr(split, first).account_id.iloc[0]
+    other = getattr(split, second).account_id.iloc[0]
+    frame.loc[frame.account_id == other, "account_id"] = original
+    report = training_profile(frame, spec, "classification")
+    assert report["entities"] == report["rows"]
+    assert warning in report["warnings"]
