@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import sqlite3
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
@@ -11,10 +13,13 @@ from ml_contracts import (
     ForecastEvaluationRecord,
     ModelContract,
     PromotionDecision,
+    PromotionPolicy,
+    assess_candidate,
 )
 from ml_contracts.base import Digest, Identifier
 from pydantic import Field, model_validator
 
+from .artifacts import ArtifactStore
 from .control import LeaseFence, RunJournal
 
 
@@ -123,6 +128,129 @@ class ReleaseRegistry:
                 raise ValueError("release row identity does not match payload")
             return release
 
+    def authorized_release(
+        self, model_id: str, release_id: str, *, conn: sqlite3.Connection | None = None
+    ) -> Release:
+        """Only use a release with its original activation evidence and verified bytes.
+
+        Historical payloads stay readable through release() even when no longer safe to use.
+        """
+        if conn is None:
+            with self.journal._connect() as reader:
+                reader.execute("BEGIN")
+                return self.authorized_release(model_id, release_id, conn=reader)
+        row = conn.execute(
+            """SELECT r.payload, e.payload FROM releases r JOIN release_events e
+               ON json_extract(e.payload,'$.candidate.release_id')=r.release_id
+               WHERE r.release_id=? AND r.model_id=? AND json_extract(e.payload,'$.activated')=1
+               AND json_extract(e.payload,'$.action')='comparison'""",
+            [release_id, model_id],
+        ).fetchone()
+        if row is None:
+            raise ValueError("Release lacks an activation record. Restore a verified version.")
+        release = Release.model_validate_json(row[0])
+        receipt = ReleaseReceipt.model_validate_json(row[1])
+        baseline = release.model.activation_baseline()
+        if (
+            receipt.candidate != release
+            or release.release_id != release_id
+            or release.model.model_id != model_id
+            or receipt.active is None
+            or receipt.active.release_id != release_id
+            or receipt.active.model_id != model_id
+            or receipt.decision is None
+            or receipt.decision.status != "eligible"
+            or receipt.decision.schema_version != "0.2.0"
+            or receipt.decision.candidate_evaluation_digest != release.evaluation.digest()
+            or receipt.decision.policy_digest != release.evaluation.policy_digest
+        ):
+            raise ValueError(
+                "Release does not match activation evidence. Restore a verified version."
+            )
+        artifacts = ArtifactStore(self.journal.database.parent / "artifacts")
+        artifacts.verify(baseline)
+        artifacts.verify(release.artifact_sha256)
+        return release
+
+    def _check_activation(
+        self,
+        conn: sqlite3.Connection,
+        receipt: ReleaseReceipt,
+        observed: ActiveModel | None,
+        policy: PromotionPolicy | None,
+    ) -> None:
+        """Validate the exact transition before either the pointer or receipt is persisted."""
+        after = receipt.active
+        if (
+            after is None
+            or after.generation != (observed.generation + 1 if observed else 1)
+            or after.predecessor_id != (observed.release_id if observed else None)
+        ):
+            raise ValueError("activation requires the next generation and current predecessor")
+        if receipt.action == "rollback":
+            if (
+                observed is None
+                or observed.predecessor_id != after.release_id
+                or receipt.candidate is not None
+                or receipt.decision is not None
+                or receipt.reference_evaluation is not None
+            ):
+                raise ValueError("rollback must restore the current predecessor")
+            self.authorized_release(after.model_id, after.release_id, conn=conn)
+            return
+        candidate = receipt.candidate
+        decision = receipt.decision
+        reference = receipt.reference_evaluation
+        if candidate is None or decision is None or reference is None or policy is None:
+            raise ValueError("activation requires a candidate, policy and comparison evidence")
+        model = candidate.model
+        baseline = model.activation_baseline()
+        if (
+            after.release_id != candidate.release_id
+            or after.model_id != model.model_id
+            or policy.policy_id != model.promotion_policy_ref
+            or decision.status != "eligible"
+            or decision
+            != assess_candidate(
+                policy,
+                candidate.evaluation,
+                reference,
+                decided_at=decision.decided_at,
+                gain=decision.gain,
+            )
+        ):
+            raise ValueError("activation does not match the eligible comparison")
+        row = conn.execute(
+            "SELECT result_json FROM runs WHERE run_id=? AND state='succeeded'",
+            [candidate.evaluation.run_id],
+        ).fetchone()
+        if row is None:
+            raise ValueError("activation requires a completed run")
+        result = json.loads(row[0])
+        if (
+            result["model_contract_digest"] != model.digest()
+            or result["snapshot"]["snapshot_id"] != candidate.snapshot_id
+            or result["candidate"]["artifact_sha256"] != candidate.artifact_sha256
+            or result["candidate"]["panel_digest"] != candidate.evaluation.panel_digest
+            or result["candidate"]["policy_digest"] != policy.digest()
+        ):
+            raise ValueError("activation evidence does not match the completed run")
+        if observed:
+            incumbent = self.authorized_release(after.model_id, observed.release_id, conn=conn)
+            if (
+                incumbent.artifact_sha256 != reference.artifact_sha256
+                or incumbent.model.activation_baseline() != baseline
+            ):
+                raise ValueError("activation reference does not match the incumbent")
+        elif (
+            baseline != reference.artifact_sha256
+            or result["baseline"]["artifact_sha256"] != baseline
+        ):
+            raise ValueError("activation reference does not match frozen baseline")
+        artifacts = ArtifactStore(self.journal.database.parent / "artifacts")
+        artifacts.verify(baseline)
+        artifacts.verify(candidate.artifact_sha256)
+
     def promoted_run(self, model_id: str, run_id: str) -> bool:
         """Whether a committed comparison, activated or not, used run ``run_id`` of ``model_id``.
 
@@ -168,6 +296,7 @@ class ReleaseRegistry:
         expected: ActiveModel | None,
         *,
         fence: LeaseFence | None = None,
+        policy: PromotionPolicy | None = None,
     ) -> ReleaseReceipt:
         """Record ``receipt`` and, when it activates, move the active reference, atomically.
 
@@ -181,6 +310,7 @@ class ReleaseRegistry:
             receipt: The comparison or rollback outcome to record.
             binding: Digest of the inputs ``receipt.operation_id`` is bound to.
             expected: The active reference the decision was made against.
+            policy: Evaluated policy for any new promotion.
             fence: The scheduler lease the caller writes under, or ``None``
                 for a manual operation, which holds no lease.
 
@@ -225,6 +355,8 @@ class ReleaseRegistry:
             )
             if observed != expected:
                 raise ValueError("active generation changed during comparison")
+            if receipt.activated:
+                self._check_activation(conn, receipt, observed, policy)
             if receipt.candidate is not None:
                 candidate = receipt.candidate
                 existing = conn.execute(

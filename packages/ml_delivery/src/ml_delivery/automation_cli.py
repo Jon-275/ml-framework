@@ -40,7 +40,7 @@ from ml_contracts.cli_convention import CLIError, EnvelopeArgumentParser
 from ml_contracts.retraining import deliver
 
 from .notifiers import build_notifier, delivery_timeout, load_notifier_config
-from .releases import promote_run, rollback
+from .releases import freeze_reference, promote_run, rollback
 from .scheduling import Lease, Scheduler, load_schedule, safe_text
 from .serving import score_active
 
@@ -78,6 +78,7 @@ COMMANDS: dict[str, str] = {
     "schedule-status": "show every schedule and its recent occurrences",
     "schedule-pause": "pause one schedule (its occurrences are not run)",
     "schedule-resume": "resume a paused schedule",
+    "freeze-reference": "print a development contract pinned to a reviewed draft baseline",
     "activate": "promote a finished training run to the model's active release",
     "active-model": "show the active release of a model",
     "rollback": "make the model's previous release active again",
@@ -158,7 +159,7 @@ def add_commands(sub: argparse._SubParsersAction[EnvelopeArgumentParser]) -> Non
             parser.add_argument(
                 "--max-ticks", type=_positive, help="stop after this many ticks (default: never)"
             )
-        if name == "activate":
+        if name in {"activate", "freeze-reference"}:
             parser.add_argument(
                 "--model", type=Path, required=True, help="model contract (JSON) of the run"
             )
@@ -166,9 +167,10 @@ def add_commands(sub: argparse._SubParsersAction[EnvelopeArgumentParser]) -> Non
                 "--policy", type=Path, required=True, help="promotion policy (JSON)"
             )
             parser.add_argument("--run-id", required=True, help="the finished training run")
-            parser.add_argument(
-                "--operation-id", help="idempotency id of this activation (default: derived)"
-            )
+            if name == "activate":
+                parser.add_argument(
+                    "--operation-id", help="idempotency id of this activation (default: derived)"
+                )
         if name in {"active-model", "rollback", "score-active"}:
             parser.add_argument("--model-id", required=True, help="the model's id")
         if name == "rollback":
@@ -200,7 +202,10 @@ def execute(args: argparse.Namespace) -> None:
     """Run one of :data:`COMMANDS` and print its JSON result."""
     name = args.command
     workspace = args.workspace
-    if name == "activate":
+    if name == "freeze-reference":
+        model, policy = _contracts(args)
+        print(freeze_reference(workspace, model, policy, args.run_id).model_dump_json(indent=2))
+    elif name == "activate":
         model, policy = _contracts(args)
         print(
             promote_run(workspace, model, policy, args.run_id, args.operation_id).model_dump_json(
@@ -210,8 +215,17 @@ def execute(args: argparse.Namespace) -> None:
     elif name == "rollback":
         print(rollback(workspace, args.model_id, args.operation_id).model_dump_json(indent=2))
     elif name == "active-model":
-        active = ReleaseRegistry(workspace / "control.sqlite").active(args.model_id)
-        print(json.dumps({"active": active.model_dump(mode="json") if active else None}, indent=2))
+        registry = ReleaseRegistry(workspace / "control.sqlite")
+        active = registry.active(args.model_id)
+        output: dict[str, object] = {"active": active.model_dump(mode="json") if active else None}
+        if active:
+            try:
+                registry.authorized_release(args.model_id, active.release_id)
+            except (ValueError, OSError):
+                output["warning"] = (
+                    "Scoring blocked. Review the release or restore a verified version."
+                )
+        print(json.dumps(output, indent=2))
     elif name == "score-active":
         print(
             score_active(

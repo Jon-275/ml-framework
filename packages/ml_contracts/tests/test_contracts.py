@@ -121,6 +121,8 @@ def test_development_requires_baseline_and_policy(model_data: dict[str, Any]) ->
     with pytest.raises(ValidationError, match="policy"):
         parse(model_data)
     model_data["promotion_policy_ref"] = "electricity-v1"
+    assert parse(model_data).activation_gaps() == ("frozen baseline requires a sha256 digest",)
+    model_data["baseline_artifact_ref"] = "sha256:" + "a" * 64
     assert parse(model_data).activation_gaps() == ()
     # Empty structural gaps are not evidence of actual activation.
 

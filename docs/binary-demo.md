@@ -53,3 +53,35 @@ The run ID binds model configuration, policy, exact snapshot manifest, runtime v
 An interrupted/failed attempt remains visible. A later attempt reconciles content-addressed model files and same-run prediction rows. Identical writes are reused; conflicts fail. SQLite and DuckDB do not share a transaction; an interruption between their commits is covered by an integration test. A corrupted completed result fails verification and needs investigation rather than silently repairing history.
 
 Use a new snapshot ID when rows, schema or preparation lineage changes. Existing snapshots remain readable after source updates. This demo does not schedule runs or choose an active model, and does not provide recovery from all possible filesystem/power failures, or establish source-level point-in-time correctness for arbitrary real data.
+
+## Try a local activation
+
+Run the explicit model example above in a disposable workspace. Inspect the comparison and baseline first. A statistically eligible draft still cannot become active. To test a reviewed reference, create a separate development contract that pins its exact SHA-256 digest.
+
+```sh
+set -eu
+ws=work/config-example
+draft=models/synthetic-renewal/logistic-regression.json
+policy=models/synthetic-renewal/policy.json
+candidate="$ws/development.json"
+set -C
+uv run --locked ml-delivery --workspace "$ws" freeze-reference \
+  --model "$draft" --policy "$policy" --run-id configured-logistic-1 > "$candidate"
+uv run --locked ml-contracts validate model "$candidate"
+```
+
+Review the saved contract and check the reference against the draft result's baseline artifact. Then train and activate the development contract under a new run ID.
+
+```sh
+uv run --locked ml-delivery --workspace "$ws" run --model "$candidate" \
+  --policy "$policy" --snapshot synthetic-v1-1500-7-db --run-id reviewed-1
+uv run --locked ml-delivery --workspace "$ws" activate --model "$candidate" \
+  --policy "$policy" --run-id reviewed-1
+uv run --locked ml-delivery --workspace "$ws" active-model --model-id synthetic-renewal
+```
+
+Repeat the activation with the same arguments. The original receipt should return and generation should stay at 1. The same reference workflow works with `tabular-run` for regression and `forecast-run` for forecasting. Clustering stays diagnostic. The Python equivalent is `ml_delivery.releases.freeze_reference(workspace, draft, policy, run_id)`.
+
+For the first activation, the run's baseline bytes must match the frozen digest. For later challengers, keep that original digest and compare with the active incumbent on the new panel. A historical replay needs a reference frozen on its initial released observations. An automatic schedule using a draft will fail activation. A disabled policy allows training without activation.
+
+Use only trusted local artifacts. Pinning a digest detects changes. It grants no production approval. Stop all workers sharing the control database before upgrading them together. Preserve the old workspace and receipts. If an existing draft is active, scoring stops and `active-model` shows a warning. Restore an eligible predecessor with `rollback --model-id synthetic-renewal --operation-id restore-1` in the same workspace. If there is no verified predecessor, keep scoring stopped, retain the old workspace for audit and rebuild in a fresh workspace.

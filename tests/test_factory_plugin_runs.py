@@ -23,7 +23,7 @@ from ml_adapters.control import RunJournal
 from ml_contracts import ModelContract
 from ml_delivery import runner
 from ml_delivery.demo import demo_model, demo_policy
-from ml_delivery.releases import promote_run
+from ml_delivery.releases import freeze_reference, promote_run
 from ml_delivery.runner import run_experiment
 from ml_framework import algorithm_catalog as catalog
 from ml_framework.preprocessing import make_preprocessor
@@ -82,7 +82,9 @@ def large_workspace(tmp_path: Path) -> tuple[Path, dict[str, str]]:
 def _contract(root: Path, snapshot: str, algorithm_id: str) -> ModelContract:
     """The demo contract on ``snapshot`` with ``algorithm_id``, built by the catalog."""
     spec = SnapshotStore(root / "snapshots").load(snapshot)[0].spec
-    contract = demo_model(spec)
+    draft = demo_model(spec)
+    run_experiment(root, draft, demo_policy(), snapshot, "reference")
+    contract = freeze_reference(root, draft, demo_policy(), "reference")
     data = contract.model_dump(mode="json")
     data["algorithm"]["algorithm_id"] = algorithm_id
     data["algorithm"]["parameters"] = {}
@@ -173,6 +175,8 @@ def test_a_tabular_factory_plugin_run_retrains_and_promotes_only_fresh(
         tmp_path, spec, frame, {"fixture": "factory"}, frame.observed_at.max().to_pydatetime()
     )["database_snapshot"]
     ridge = public_model(spec, "ridge")
+    run_tabular(tmp_path, ridge, snapshot, "reference", public_policy(ridge))
+    ridge = freeze_reference(tmp_path, ridge, public_policy(ridge), "reference")
     data = ridge.model_dump(mode="json")
     data["algorithm"]["algorithm_id"] = "factory-regressor"
     data["algorithm"]["parameters"] = {}

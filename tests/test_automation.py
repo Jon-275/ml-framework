@@ -13,14 +13,16 @@ from ml_adapters.registry import ReleaseRegistry
 from ml_contracts import DatasetSpec, ModelContract, RetrainingConfig
 from ml_delivery.models import public_model, public_policy
 from ml_delivery.public_data import freeze_public
-from ml_delivery.releases import promote_run, rollback
+from ml_delivery.releases import freeze_reference, promote_run, rollback
 from ml_delivery.scheduling import Scheduler, ScheduleSpec, due_on
 from ml_delivery.serving import score_active
 from ml_delivery.tabular_runner import run_tabular
 from ml_framework.data import split_dataset
 
 
-def setup(root: Path, algorithm: str = "ridge") -> tuple[str, ModelContract, pd.DataFrame]:
+def setup(
+    root: Path, algorithm: str = "ridge", *, draft: bool = False
+) -> tuple[str, ModelContract, pd.DataFrame]:
     """Freeze a synthetic regression dataset under ``root``; return its snapshot, model, rows."""
     rng = np.random.default_rng(7)
     n = 220
@@ -56,6 +58,10 @@ def setup(root: Path, algorithm: str = "ridge") -> tuple[str, ModelContract, pd.
         root, spec, frame, {"fixture": "automation"}, frame.observed_at.max().to_pydatetime()
     )
     model = public_model(spec, algorithm)
+    if not draft:
+        policy = public_policy(model, min_events=20)
+        run_tabular(root, model, prepared["database_snapshot"], "reference", policy)
+        model = freeze_reference(root, model, policy, "reference")
     return prepared["database_snapshot"], model, frame
 
 
@@ -76,7 +82,7 @@ def test_activate_compare_tie_rollback_and_batch_pin(tmp_path: Path) -> None:
     assert first.activated and first.active is not None and first.active.generation == 1
     assert first.candidate is not None
     scored = score_active(tmp_path, weak.model_id, snapshot, "pinned-batch")
-    strong = public_model(weak.dataset, "ridge")
+    strong = weak.model_copy(update={"algorithm": public_model(weak.dataset, "ridge").algorithm})
     run_tabular(tmp_path, strong, snapshot, "strong", policy)
     second = promote_run(tmp_path, strong, policy, "strong")
     assert second.activated and second.active is not None and second.active.generation == 2
@@ -117,9 +123,11 @@ def test_invalid_artifact_or_policy_cannot_change_active(tmp_path: Path) -> None
     assert ReleaseRegistry(tmp_path / "control.sqlite").active(model.model_id) == first.active
 
 
-def schedule(root: Path, **updates: object) -> tuple[ScheduleSpec, pd.DataFrame]:
+def schedule(
+    root: Path, first_due: datetime | None = None, **updates: object
+) -> tuple[ScheduleSpec, pd.DataFrame]:
     """A daily historical-replay schedule over :func:`setup`'s data, with ``updates`` applied."""
-    snapshot, model, frame = setup(root)
+    snapshot, model, frame = setup(root, draft=True)
     data: dict[str, object] = {
         "schedule_id": "daily-demo",
         "model": model,
@@ -133,7 +141,13 @@ def schedule(root: Path, **updates: object) -> tuple[ScheduleSpec, pd.DataFrame]
         "retraining": RetrainingConfig(min_samples=1, backoff_jitter=0),
     }
     data.update(updates)
-    return ScheduleSpec.model_validate(data), frame
+    spec = ScheduleSpec.model_validate(data)
+    assert spec.policy is not None
+    released = Scheduler(root)._snapshot(spec, first_due or spec.starts_at)
+    assert released is not None
+    run_tabular(root, model, released, "schedule-reference", spec.policy)
+    model = freeze_reference(root, model, spec.policy, "schedule-reference")
+    return spec.model_copy(update={"model": model}), frame
 
 
 def _mapping(value: object) -> dict[str, object]:
@@ -180,7 +194,7 @@ def test_daily_dst_uses_first_valid_minute_and_earlier_fold(
 
 def test_missed_runs_coalesce_and_replay_excludes_future_and_global_audit(tmp_path: Path) -> None:
     """Missed runs coalesce and replay excludes future and global audit."""
-    spec, frame = schedule(tmp_path)
+    spec, frame = schedule(tmp_path, first_due=datetime(2020, 5, 4, tzinfo=UTC))
     scheduler = Scheduler(tmp_path)
     scheduler.register(spec)
     at = spec.starts_at + timedelta(days=3)
@@ -250,7 +264,11 @@ def test_an_unchanged_schedule_retrains_a_factory_plugin_and_skips_an_estimator_
             )
         )
     try:
-        spec, _ = schedule(tmp_path, retraining=RetrainingConfig(min_samples=0, backoff_jitter=0))
+        spec, _ = schedule(
+            tmp_path,
+            first_due=datetime(2021, 1, 1, tzinfo=UTC),
+            retraining=RetrainingConfig(min_samples=0, backoff_jitter=0),
+        )
         data = spec.model.model_dump(mode="json")
         data["algorithm"]["algorithm_id"] = algorithm_id
         data["algorithm"]["parameters"] = {}
@@ -409,7 +427,7 @@ def test_interrupted_active_batch_keeps_pin_after_activation_changes(
     with pytest.raises(RuntimeError, match="batch completion"):
         score_active(tmp_path, weak.model_id, snapshot, "pending-score")
     monkeypatch.setattr(RunJournal, "finish", original)
-    strong = public_model(weak.dataset, "ridge")
+    strong = weak.model_copy(update={"algorithm": public_model(weak.dataset, "ridge").algorithm})
     run_tabular(tmp_path, strong, snapshot, "strong", policy)
     second = promote_run(tmp_path, strong, policy, "strong")
     assert second.activated
@@ -425,7 +443,7 @@ def test_corrupt_predecessor_cannot_be_rolled_back_to(tmp_path: Path) -> None:
     policy = public_policy(weak, min_events=20)
     run_tabular(tmp_path, weak, snapshot, "weak", policy)
     first = promote_run(tmp_path, weak, policy, "weak")
-    strong = public_model(weak.dataset, "ridge")
+    strong = weak.model_copy(update={"algorithm": public_model(weak.dataset, "ridge").algorithm})
     run_tabular(tmp_path, strong, snapshot, "strong", policy)
     second = promote_run(tmp_path, strong, policy, "strong")
     assert first.candidate is not None

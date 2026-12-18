@@ -1613,6 +1613,10 @@ class Scheduler:
         receipt = None
         if task != "clustering":
             assert spec.policy is not None
+            if spec.policy.mode == "automatic" and spec.policy.schema_version == "0.2.0":
+                gaps = spec.model.activation_gaps()
+                if gaps:
+                    raise ActivationBlockedError(". ".join(gaps))
             # The lease can still be lost during the comparison; the activation
             # write is conditional on this generation in its own transaction,
             # so a stale worker's activation raises StaleLeaseError instead.

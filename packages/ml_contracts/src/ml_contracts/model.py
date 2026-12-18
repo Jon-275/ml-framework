@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Annotated, Literal, Self
 
 from pydantic import Field, JsonValue, model_validator
@@ -117,8 +118,20 @@ class ModelContract(Contract):
             gaps.append("lifecycle does not permit activation")
         if self.baseline_artifact_ref is None:
             gaps.append("frozen baseline missing")
+        elif not re.fullmatch(r"sha256:[0-9a-f]{64}", self.baseline_artifact_ref):
+            gaps.append("frozen baseline requires a sha256 digest")
         if self.promotion_policy_ref is None:
             gaps.append("promotion policy missing")
         if self.algorithm.task == "clustering":
             gaps.append("clustering automatic selection requires a separate policy implementation")
         return tuple(gaps)
+
+    def activation_baseline(self) -> str:
+        """Return the required digest, refusing any incomplete activation contract."""
+        gaps = self.activation_gaps()
+        if gaps:
+            raise ValueError(
+                "Activation blocked. " + ". ".join(gaps) + ". Current model unchanged."
+            )
+        assert self.baseline_artifact_ref is not None
+        return self.baseline_artifact_ref.removeprefix("sha256:")

@@ -13,7 +13,7 @@ from ml_delivery.demo import demo_model, demo_policy, prepare_demo
 from ml_delivery.forecast_demo import forecast_model, forecast_policy, synthetic_panel
 from ml_delivery.forecast_runner import run_forecast
 from ml_delivery.public_data import freeze_public
-from ml_delivery.releases import promote_run
+from ml_delivery.releases import freeze_reference, promote_run
 from ml_delivery.runner import run_experiment
 from ml_delivery.scheduling import Scheduler, ScheduleSpec
 from ml_delivery.serving import score_active
@@ -25,7 +25,9 @@ def test_binary_automatic_activation_and_active_scoring(tmp_path: Path) -> None:
     prepared = prepare_demo(tmp_path, 180)
     snapshot = prepared["database_snapshot"]
     spec = SnapshotStore(tmp_path / "snapshots").load(snapshot)[0].spec
-    model = demo_model(spec)
+    draft = demo_model(spec)
+    run_experiment(tmp_path, draft, demo_policy(min_events=10), snapshot, "reference")
+    model = freeze_reference(tmp_path, draft, demo_policy(min_events=10), "reference")
     result = run_experiment(tmp_path, model, demo_policy(min_events=10), snapshot, "classifier")
     receipt = promote_run(tmp_path, model, demo_policy(min_events=10), "classifier")
     assert receipt.activated and receipt.candidate is not None
@@ -48,6 +50,8 @@ def test_forecast_exact_artifact_activation_and_older_incumbent_fit_evidence(
     model = forecast_model(spec, "mlforecast-random-forest")
     policy = forecast_policy(min_events=10)
     plan = BacktestPlan(audit_steps=168)
+    run_forecast(tmp_path, model, policy, first["database_snapshot"], "reference", plan)
+    model = freeze_reference(tmp_path, model, policy, "reference")
     run = run_forecast(tmp_path, model, policy, first["database_snapshot"], "initial", plan)
     activated = promote_run(tmp_path, model, policy, "initial")
     assert activated.activated and activated.candidate is not None
@@ -55,7 +59,7 @@ def test_forecast_exact_artifact_activation_and_older_incumbent_fit_evidence(
     newer = freeze_public(
         tmp_path, spec, full, {"fixture": "next-day"}, full.model_time.max().to_pydatetime()
     )
-    contender = forecast_model(spec, "autoets")
+    contender = model.model_copy(update={"algorithm": forecast_model(spec, "autoets").algorithm})
     next_run = run_forecast(
         tmp_path, contender, policy, newer["database_snapshot"], "next-day", plan
     )
@@ -115,6 +119,11 @@ def test_historical_forecast_schedule_recovers_with_no_double_activation(
         retraining=RetrainingConfig(min_samples=1),
     )
     worker = Scheduler(tmp_path)
+    snapshot = worker._snapshot(schedule, schedule.starts_at)
+    assert snapshot and schedule.policy and schedule.forecast_plan
+    run_forecast(tmp_path, model, schedule.policy, snapshot, "reference", schedule.forecast_plan)
+    model = freeze_reference(tmp_path, model, schedule.policy, "reference")
+    schedule = schedule.model_copy(update={"model": model})
     worker.register(schedule)
     result = worker.tick(schedule.starts_at)
     assert result[0]["state"] == "succeeded"
@@ -134,7 +143,9 @@ def test_registry_transaction_rejects_stale_active_generation(tmp_path: Path) ->
     prepared = prepare_demo(tmp_path, 180)
     snapshot = prepared["database_snapshot"]
     spec = SnapshotStore(tmp_path / "snapshots").load(snapshot)[0].spec
-    model = demo_model(spec)
+    draft = demo_model(spec)
+    run_experiment(tmp_path, draft, demo_policy(min_events=10), snapshot, "reference")
+    model = freeze_reference(tmp_path, draft, demo_policy(min_events=10), "reference")
     run_experiment(tmp_path, model, demo_policy(min_events=10), snapshot, "candidate")
     receipt = promote_run(tmp_path, model, demo_policy(min_events=10), "candidate")
     registry = ReleaseRegistry(tmp_path / "control.sqlite")
