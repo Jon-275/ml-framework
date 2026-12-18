@@ -126,6 +126,24 @@
       "timeout": 3600
     },
     {
+      "id": "e0",
+      "title": "Inspect quality and explore training data before fitting",
+      "tier": 1,
+      "files": [
+        "packages/ml_*/**",
+        "tests/**",
+        "docs/**",
+        "README.md",
+        ".devloop/tasks.json",
+        "pyproject.toml",
+        "uv.lock",
+        "scripts/**"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q tests/test_profile.py tests/test_m2_data_roundtrip.py",
+      "depends_on": [],
+      "timeout": 3600
+    },
+    {
       "id": "e1",
       "title": "Count independent entities and reconcile score exports",
       "tier": 1,
@@ -197,6 +215,7 @@
       ],
       "acceptance": "uv run --locked python -m pytest -q tests/test_monitoring.py tests/test_standalone.py tests/test_m4_delivery_recovery.py",
       "depends_on": [
+        "e0",
         "e1",
         "e2",
         "e3"
