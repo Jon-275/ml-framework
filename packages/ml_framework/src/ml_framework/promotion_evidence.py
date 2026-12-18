@@ -84,6 +84,7 @@ def _lower_bound(
     resamples: int,
     alpha: float,
     seed: int,
+    record_usable: Callable[[int], None] | None = None,
 ) -> float:
     """The ``alpha`` quantile of ``statistic`` over paired bootstrap resamples of ``units``.
 
@@ -100,6 +101,8 @@ def _lower_bound(
         left -= size
     gains = np.concatenate(draws)
     gains = gains[np.isfinite(gains)]
+    if record_usable is not None:
+        record_usable(int(gains.size))
     if gains.size == 0:
         return float("nan")
     return float(np.quantile(gains, alpha))
@@ -197,6 +200,7 @@ def tabular_gain(
     seed_material: JsonValue,
     *,
     entities: Sequence[str] | None = None,
+    record_usable: Callable[[int], None] | None = None,
 ) -> GainEstimate | None:
     """Estimate the row-weighted gain by resampling paired observations as whole entities.
 
@@ -262,7 +266,7 @@ def tabular_gain(
         gain = float(improvement.mean())
     if not np.isfinite(gain):
         return None
-    lower = _lower_bound(units, statistic, resamples, alpha, _seed(seed_material))
+    lower = _lower_bound(units, statistic, resamples, alpha, _seed(seed_material), record_usable)
     return _estimate(metric, events, units, gain, lower, alpha, resamples)
 
 
