@@ -87,6 +87,22 @@ class ReservedReview(Contract):
         return self
 
 
+class UndefinedDecision(Contract):
+    """Explicit refusal when there is no meaningful binary comparison."""
+
+    status: Literal["blocked"] = "blocked"
+    reason: Literal["only_one_class"] = "only_one_class"
+
+
+class UndefinedReview(Contract):
+    """Consume an unscorable partition without inventing metric values."""
+
+    membership: Digest
+    panel_digest: Digest
+    rows: Annotated[int, Field(gt=0)]
+    decision: UndefinedDecision = UndefinedDecision()
+
+
 class ReleaseReceipt(Contract):
     """The idempotent record of one comparison or rollback operation."""
 
@@ -97,7 +113,9 @@ class ReleaseReceipt(Contract):
     activated: bool
     candidate: Release | None
     reference_evaluation: EvaluationRecord | ForecastEvaluationRecord | None
-    holdout: ReservedReview | None = Field(default=None, exclude_if=lambda value: value is None)
+    holdout: ReservedReview | UndefinedReview | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 def _claim_reserved(
@@ -113,16 +131,6 @@ def _claim_reserved(
     model = release.model
     panel = receipt.holdout
     if model.lifecycle != "active":
-        if (
-            receipt.activated
-            and conn.execute(
-                """SELECT 1 FROM release_events WHERE
-            json_extract(payload,'$.candidate.model.model_id')=?
-            AND json_extract(payload,'$.holdout') IS NOT NULL LIMIT 1""",
-                [model.model_id],
-            ).fetchone()
-        ):
-            raise ValueError("This model requires an active contract with reserved evidence")
         return
     if not receipt.decision or receipt.decision.status != "eligible":
         if receipt.activated:
@@ -134,16 +142,21 @@ def _claim_reserved(
         or receipt.reference_evaluation is None
         or panel.rows != len(claims)
         or canonical_digest([*sorted(claims)]) != panel.membership
-        or panel.candidate.run_id != release.evaluation.run_id
-        or panel.candidate.artifact_sha256 != release.artifact_sha256
-        or panel.reference.artifact_sha256 != receipt.reference_evaluation.artifact_sha256
-        or panel.decision
-        != assess_candidate(
-            policy,
-            panel.candidate,
-            panel.reference,
-            decided_at=panel.decision.decided_at,
-            gain=panel.decision.gain,
+        or (
+            isinstance(panel, ReservedReview)
+            and (
+                panel.candidate.run_id != release.evaluation.run_id
+                or panel.candidate.artifact_sha256 != release.artifact_sha256
+                or panel.reference.artifact_sha256 != receipt.reference_evaluation.artifact_sha256
+                or panel.decision
+                != assess_candidate(
+                    policy,
+                    panel.candidate,
+                    panel.reference,
+                    decided_at=panel.decision.decided_at,
+                    gain=panel.decision.gain,
+                )
+            )
         )
         or receipt.activated != (panel.decision.status == "eligible")
     ):
@@ -160,19 +173,50 @@ def _claim_reserved(
         raise ValueError("Reserved observations already consumed. Use a new cohort.") from None
 
 
+def _guarded_models(conn: sqlite3.Connection) -> set[str]:
+    """Reconcile the ledger in both directions before any new registry transition."""
+    has_claims = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='reserved_claims'"
+    ).fetchone()
+    claimed = (
+        {row[0] for row in conn.execute("SELECT DISTINCT operation FROM reserved_claims")}
+        if has_claims
+        else set()
+    )
+    models: set[str] = set()
+    for operation, payload in conn.execute(
+        "SELECT operation_id,payload FROM release_events "
+        "WHERE json_extract(payload,'$.holdout') IS NOT NULL"
+    ):
+        receipt = ReleaseReceipt.model_validate_json(payload)
+        if operation not in claimed or receipt.operation_id != operation or not receipt.candidate:
+            raise ValueError("Incomplete reserved claim ledger. Restore the verified workspace.")
+        _read_reserved(conn, receipt)
+        models.add(receipt.candidate.model.model_id)
+        claimed.remove(operation)
+    if claimed:
+        raise ValueError("Orphaned reserved claims. Restore the verified workspace.")
+    return models
+
+
 def _read_reserved(conn: sqlite3.Connection, receipt: ReleaseReceipt) -> ReleaseReceipt:
     """Require the original decision and every reserved key before replay or use."""
     panel = receipt.holdout
     release = receipt.candidate
     if panel is None:
         if (
-            receipt.activated
+            receipt.decision
+            and receipt.decision.status == "eligible"
             and release
             and release.model.lifecycle == "active"
             and release.model.algorithm.task in ("classification", "regression")
         ):
             raise ValueError("Missing reserved evidence. Review prior releases offline.")
         return receipt
+    if not conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='reserved_claims'"
+    ).fetchone():
+        raise ValueError("Missing reserved claim ledger. Restore the verified workspace.")
     members = tuple(
         row[0]
         for row in conn.execute(
@@ -517,6 +561,15 @@ class ReleaseRegistry:
                 raise ValueError("active generation changed during comparison")
             if receipt.action != "rollback" and not recomputed:
                 raise ValueError("New decisions must come from the comparison service")
+            guarded = _guarded_models(conn)
+            if receipt.activated and model_id in guarded:
+                target = receipt.candidate
+                if receipt.action == "rollback" and receipt.active:
+                    target = self.authorized_release(model_id, receipt.active.release_id, conn=conn)
+                if target is None or target.model.lifecycle != "active":
+                    raise ValueError(
+                        "This model requires an active contract with reserved evidence"
+                    )
             _claim_reserved(conn, receipt, claims, policy)
             if receipt.activated:
                 self._check_activation(conn, receipt, observed, policy)
