@@ -21,7 +21,7 @@ plan = Selection(
     candidate_version="model-v1",
     rankings=tuple(
         Ranking(entity=k, available_at=start, reference=r, candidate=c)
-        for k, r, c in [("a", 80., 20.), ("b", 60., 90.), ("c", 10., 30.)]
+        for k, r, c in [("a", 80.0, 20.0), ("b", 60.0, 90.0), ("c", 10.0, 30.0)]
     ),
 )
 with TemporaryDirectory() as directory:
@@ -29,8 +29,7 @@ with TemporaryDirectory() as directory:
     key = freeze_selection(root, plan)
     # In practice, lodge this digest with the reviewer before opening the outcomes.
     labels = tuple(
-        Outcome(entity=k, cutoff=start, window_end=end, lost=k == "b", mature_at=end)
-        for k in "abc"
+        Outcome(entity=k, cutoff=start, window_end=end, lost=k == "b", mature_at=end) for k in "abc"
     )
     report = review(root, key, labels, observed_through=end)
     assert report.reference.hits == 0 and report.candidate.hits == 1
