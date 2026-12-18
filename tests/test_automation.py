@@ -10,7 +10,7 @@ import pytest
 from ml_adapters import SnapshotStore
 from ml_adapters.control import CONTROL_VERSION, RunJournal, coordinator_lock
 from ml_adapters.registry import ReleaseRegistry
-from ml_contracts import DatasetSpec, ModelContract, RetrainingConfig
+from ml_contracts import DatasetSpec, ModelContract, RetrainingConfig, RetrainingNotice
 from ml_delivery.models import public_model, public_policy
 from ml_delivery.public_data import freeze_public
 from ml_delivery.releases import freeze_reference, promote_run, rollback
@@ -591,3 +591,46 @@ def test_cooperative_stop_finishes_current_model_before_next_job(
         "pending",
         "succeeded",
     ]
+
+
+def test_delayed_first_activation_alerts_once_when_reference_changes(tmp_path: Path) -> None:
+    """A later replay window may change the fitted median before any incumbent exists."""
+    spec, _ = schedule(tmp_path)
+    notices: list[RetrainingNotice] = []
+
+    class Recorder:
+        """Keep final alerts for independent verification."""
+
+        def notify(self, notice: RetrainingNotice) -> None:
+            """Record one delivered notice."""
+            notices.append(notice)
+
+    clock = FakeClock()
+    worker = Scheduler(tmp_path, clock=clock, notifier=Recorder())
+    worker.register(spec)
+    delayed = spec.starts_at + timedelta(days=3)
+    [outcome] = worker.tick(delayed)
+    assert outcome["state"] == "alert" and outcome["code"] == "job_failed"
+    [notice] = notices
+    assert notice.final and notice.next_attempt_at is None and notice.event == "failed"
+    assert notice.run_id == outcome["occurrence_id"]
+    assert "Frozen baseline" in notice.message and "freeze-reference" in notice.message
+    assert notice.message == outcome["error"]
+    assert (
+        spec.model.baseline_artifact_ref and spec.model.baseline_artifact_ref not in notice.message
+    )
+    clock.advance(7200)
+    restarted = Scheduler(tmp_path, clock=clock, notifier=Recorder())
+    assert restarted.tick(delayed) == []
+    status = restarted.status()
+    occurrence = status["occurrences"][-1]
+    assert occurrence["state"] == "alert" and occurrence["attempts"] == 1
+    assert occurrence["next_attempt_at"] is None and occurrence["error"] == notice.message
+    [attempt] = status["attempts"]
+    assert attempt["state"] == "alert" and len(notices) == 1
+    assert spec.policy and notice.run_id
+    with pytest.raises(ValueError, match="Frozen baseline"):
+        promote_run(tmp_path, spec.model, spec.policy, notice.run_id)
+    with sqlite3.connect(tmp_path / "control.sqlite") as db:
+        assert db.execute("SELECT count(*) FROM active_models").fetchone() == (0,)
+        assert db.execute("SELECT count(*) FROM release_events").fetchone() == (0,)

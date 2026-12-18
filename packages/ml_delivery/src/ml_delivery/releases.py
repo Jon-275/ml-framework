@@ -43,6 +43,10 @@ Result = RunResult | ForecastRunResult | TabularRunResult
 Evidence = EvaluationRecord | ForecastEvaluationRecord
 
 
+class FrozenReferenceMismatch(ValueError):
+    """The comparison requires different baseline bytes than the contract pins."""
+
+
 def completed_run(workspace: Path, run_id: str) -> Result:
     """The stored result of succeeded run ``run_id``, as its own result type.
 
@@ -407,7 +411,7 @@ def promote_run(
                 else result.baseline.artifact_sha256
             )
             if model.activation_baseline() != expected:
-                raise ValueError(
+                raise FrozenReferenceMismatch(
                     "Activation blocked. Frozen baseline does not match the reference."
                 )
         if incumbent and (

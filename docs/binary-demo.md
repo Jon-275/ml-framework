@@ -85,3 +85,18 @@ Repeat the activation with the same arguments. The original receipt should retur
 For the first activation, the run's baseline bytes must match the frozen digest. For later challengers, keep that original digest and compare with the active incumbent on the new panel. A historical replay needs a reference frozen on its initial released observations. An automatic schedule using a draft will fail activation. A disabled policy allows training without activation.
 
 Use only trusted local artifacts. Pinning a digest detects changes. It grants no production approval. Stop all workers sharing the control database before upgrading them together. Preserve the old workspace and receipts. If an existing draft is active, scoring stops and `active-model` shows a warning. Restore an eligible predecessor with `rollback --model-id synthetic-renewal --operation-id restore-1` in the same workspace. If there is no verified predecessor, keep scoring stopped, retain the old workspace for audit and rebuild in a fresh workspace.
+
+### Recover from a frozen baseline alert
+
+If a first scheduled run starts late, the training window may have advanced since
+you froze the reference. The resulting baseline may have different bytes. The
+scheduler records a final `alert` for this occurrence and leaves the active
+version unchanged. Later scheduled dates remain enabled.
+
+Pause the schedule with `schedule-pause` and check `schedule-status` for the
+snapshot ID. If there is no incumbent, train a draft on the intended snapshot,
+review its baseline and use `freeze-reference` as above. For replay, activate
+on that same snapshot before advancing to later dates. If an incumbent already
+exists, use its original baseline digest. Update the schedule with
+`schedule-add --replace` and verify the next run. Never change a digest just
+to clear an alert.
