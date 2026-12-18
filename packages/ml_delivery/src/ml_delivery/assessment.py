@@ -66,8 +66,11 @@ def freeze(workspace: Path, plan: Plan) -> str:
     try:
         _save(path, checked.model_dump_json())
     except FileExistsError:
-        # Python distinguishes folded wall times from equivalent fixed-offset values.
-        _read(path.parent, digest, Plan)
+        # End the exception chain before readback so verbose errors omit private paths.
+        pass
+    else:
+        return digest
+    _read(path.parent, digest, Plan)
     return digest
 
 
