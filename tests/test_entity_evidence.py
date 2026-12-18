@@ -138,3 +138,12 @@ def test_unbalanced_histories_match_explicit_paired_expansion(metric: str) -> No
                 - evidence.score(metric, y[rows], cand[rows])
             )
     assert result.lower_bound == pytest.approx(min(result.gain, np.quantile(gains, 0.05)))
+
+
+def test_record_usable_draws() -> None:
+    y=np.array([0.,1.])
+    policy=demo_policy().model_copy(update={"bootstrap_resamples":200})
+    usable:list[int]=[]
+    gain=evidence.tabular_gain(policy,y,y,1-y,"panel",entities=("a","b"),record_usable=usable.append)
+    samples=np.random.default_rng(evidence._seed("panel")).integers(0,2,size=(200,2))
+    assert gain and usable==[int(np.sum(samples[:,0]!=samples[:,1]))]
