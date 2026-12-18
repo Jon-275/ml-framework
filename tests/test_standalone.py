@@ -21,3 +21,15 @@ def test_framework_is_independent() -> None:
             dep.lower().startswith(("gtm-", "gtm_"))
             for dep in importlib.metadata.requires(name) or []
         ), name
+
+
+def test_release_unit_versions() -> None:
+    """All five distribution versions must match their Python package and workspace."""
+    import importlib
+    import tomllib
+
+    target = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
+    for project in (ROOT / "packages").glob("ml_*/pyproject.toml"):
+        metadata = tomllib.loads(project.read_text())["project"]
+        assert metadata["version"] == target == importlib.metadata.version(metadata["name"])
+        assert importlib.import_module(project.parent.name).__version__ == target
