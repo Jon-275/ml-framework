@@ -141,9 +141,11 @@ def test_unbalanced_histories_match_explicit_paired_expansion(metric: str) -> No
 
 
 def test_record_usable_draws() -> None:
-    y=np.array([0.,1.])
-    policy=demo_policy().model_copy(update={"bootstrap_resamples":200})
-    usable:list[int]=[]
-    gain=evidence.tabular_gain(policy,y,y,1-y,"panel",entities=("a","b"),record_usable=usable.append)
-    samples=np.random.default_rng(evidence._seed("panel")).integers(0,2,size=(200,2))
-    assert gain and usable==[int(np.sum(samples[:,0]!=samples[:,1]))]
+    y = np.array([0.0, 1.0])
+    policy = demo_policy().model_copy(update={"bootstrap_resamples": 200})
+    usable: list[int] = []
+    gain = evidence.tabular_gain(
+        policy, y, y, 1 - y, "panel", entities=("a", "b"), record_usable=usable.append
+    )
+    samples = np.random.default_rng(evidence._seed("panel")).integers(0, 2, size=(200, 2))
+    assert gain and usable == [int(np.sum(samples[:, 0] != samples[:, 1]))]
