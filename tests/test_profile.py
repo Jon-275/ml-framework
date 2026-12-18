@@ -3,7 +3,6 @@
 import json
 from pathlib import Path
 
-import pandas as pd
 import pytest
 from ml_contracts import DatasetSpec
 from ml_delivery.cli import main

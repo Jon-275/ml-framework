@@ -11,7 +11,7 @@ from pydantic import ValidationError
 
 from .intake import export_scores, freeze_data, init_decision, inspect_data, plan_decision
 
-COMMANDS = {"init", "inspect-data", "freeze-data", "plan", "export-scores"}
+COMMANDS = {"init", "profile-data", "inspect-data", "freeze-data", "plan", "export-scores"}
 
 
 def add_intake_commands(sub: argparse._SubParsersAction[EnvelopeArgumentParser]) -> None:
@@ -28,6 +28,11 @@ def add_intake_commands(sub: argparse._SubParsersAction[EnvelopeArgumentParser])
         cmd.add_argument("--mapping", required=True, type=Path, help="field mapping JSON")
         if name == "freeze-data":
             cmd.add_argument("--snapshot", required=True, help="new or identical snapshot ID")
+    cmd = sub.add_parser("profile-data", help="explore a frozen tabular training partition")
+    cmd.add_argument("--snapshot", required=True, help="verified snapshot ID")
+    cmd.add_argument(
+        "--task", required=True, choices=("classification", "regression", "clustering")
+    )
     cmd = sub.add_parser("plan", help="check a decision without scheduling or fitting")
     cmd.add_argument("--decision", required=True, type=Path, help="decision package directory")
     cmd = sub.add_parser("export-scores", help="export a complete offline classification batch")
@@ -48,6 +53,20 @@ def execute_intake(args: argparse.Namespace) -> None:
                 "input": str(folder / "example.csv"),
                 "mapping": str(folder / "fields.json"),
             }
+        elif args.command == "profile-data":
+            from ml_adapters.snapshots import SnapshotStore
+            from ml_framework.profile import training_profile
+
+            root = args.workspace / "snapshots"
+            try:
+                if not root.is_dir():
+                    raise ValueError("no snapshots")
+                manifest, frame = SnapshotStore(root).load(args.snapshot)
+                output = training_profile(frame, manifest.spec, args.task)
+            except (ValueError, OSError, OverflowError):
+                raise CLIError(
+                    "INVALID_INPUT", "Check the snapshot, split and tabular task."
+                ) from None
         elif args.command == "plan":
             output = plan_decision(args.decision)
         elif args.command == "inspect-data":
