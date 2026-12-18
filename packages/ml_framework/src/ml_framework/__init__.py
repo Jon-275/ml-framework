@@ -2,5 +2,5 @@
 
 from .data import DatasetSplit, DataSource, keys, normalize, split_dataset, table_digest
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 __all__ = ["DataSource", "DatasetSplit", "keys", "normalize", "split_dataset", "table_digest"]
