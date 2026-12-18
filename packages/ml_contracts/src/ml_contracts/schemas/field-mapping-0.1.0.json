@@ -1,0 +1,567 @@
+{
+  "$defs": {
+    "ColumnSpec": {
+      "additionalProperties": false,
+      "description": "One dataset column: its storage dtype, whether it may be null, and when it is known.\n\nA feature column is the projection of its :class:`~ml_contracts.FeatureSpec`\n(:func:`column_spec_for`); categories, units and fill values live only in\nthe feature schema.",
+      "properties": {
+        "availability": {
+          "anyOf": [
+            {
+              "enum": [
+                "at_origin",
+                "known_future"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "after_outcome",
+              "type": "string"
+            }
+          ],
+          "default": "at_origin",
+          "title": "Availability"
+        },
+        "dtype": {
+          "enum": [
+            "integer",
+            "float",
+            "string",
+            "boolean",
+            "datetime"
+          ],
+          "title": "Dtype",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+          "title": "Name",
+          "type": "string"
+        },
+        "nullable": {
+          "default": false,
+          "title": "Nullable",
+          "type": "boolean"
+        },
+        "schema_version": {
+          "const": "0.1.0",
+          "default": "0.1.0",
+          "title": "Schema Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "dtype"
+      ],
+      "title": "ColumnSpec",
+      "type": "object"
+    },
+    "ControlTotal": {
+      "additionalProperties": false,
+      "description": "An exact decimal value supplied independently by the file owner.",
+      "properties": {
+        "column": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+          "title": "Column",
+          "type": "string"
+        },
+        "expected": {
+          "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
+          "title": "Expected",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "0.1.0",
+          "default": "0.1.0",
+          "title": "Schema Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "column",
+        "expected"
+      ],
+      "title": "ControlTotal",
+      "type": "object"
+    },
+    "DatasetSpec": {
+      "additionalProperties": false,
+      "description": "A dataset: its columns, which of them are features, the target, keys and split.\n\n``feature_schema``, when set, is the source of truth for the features:\n``features`` must list its feature names in order, and each feature column\nmust equal its :func:`column_spec_for` projection. Without it the schema\nis derived from the columns (:meth:`to_feature_schema`). It is left out of\ndumps while unset, so a dataset written before it existed keeps its digest.",
+      "properties": {
+        "columns": {
+          "items": {
+            "$ref": "#/$defs/ColumnSpec"
+          },
+          "minItems": 1,
+          "title": "Columns",
+          "type": "array"
+        },
+        "dataset_id": {
+          "pattern": "^[a-z][a-z0-9_.-]{0,127}$",
+          "title": "Dataset Id",
+          "type": "string"
+        },
+        "entity_columns": {
+          "default": [],
+          "items": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+            "type": "string"
+          },
+          "title": "Entity Columns",
+          "type": "array"
+        },
+        "feature_schema": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FeatureSchema"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "features": {
+          "items": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Features",
+          "type": "array"
+        },
+        "kind": {
+          "const": "dataset",
+          "default": "dataset",
+          "title": "Kind",
+          "type": "string"
+        },
+        "primary_key": {
+          "items": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Primary Key",
+          "type": "array"
+        },
+        "schema_version": {
+          "const": "0.1.0",
+          "default": "0.1.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "split": {
+          "$ref": "#/$defs/SplitSpec"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target"
+        },
+        "time_column": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Time Column"
+        }
+      },
+      "required": [
+        "dataset_id",
+        "columns",
+        "features",
+        "primary_key",
+        "split"
+      ],
+      "title": "DatasetSpec",
+      "type": "object"
+    },
+    "FeatureSchema": {
+      "additionalProperties": false,
+      "description": "Every feature a model reads, plus the entity key and the event time.\n\n``entity_key`` identifies the row (an account id), ``event_time`` is when\nthe features were true (for point-in-time joins); both are required in\nevery row and are not features. ``extra_columns=\"reject\"`` (the default)\nmakes an undeclared column an error, which catches a misspelt feature\nthat would otherwise silently count as missing.",
+      "properties": {
+        "entity_key": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+          "title": "Entity Key",
+          "type": "string"
+        },
+        "event_time": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+          "title": "Event Time",
+          "type": "string"
+        },
+        "extra_columns": {
+          "default": "reject",
+          "enum": [
+            "reject",
+            "ignore"
+          ],
+          "title": "Extra Columns",
+          "type": "string"
+        },
+        "features": {
+          "items": {
+            "$ref": "#/$defs/FeatureSpec"
+          },
+          "minItems": 1,
+          "title": "Features",
+          "type": "array"
+        },
+        "kind": {
+          "const": "feature-schema",
+          "default": "feature-schema",
+          "title": "Kind",
+          "type": "string"
+        },
+        "schema_id": {
+          "pattern": "^[a-z][a-z0-9_.-]{0,127}$",
+          "title": "Schema Id",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "0.1.0",
+          "default": "0.1.0",
+          "title": "Schema Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_id",
+        "features",
+        "entity_key",
+        "event_time"
+      ],
+      "title": "FeatureSchema",
+      "type": "object"
+    },
+    "FeatureSpec": {
+      "additionalProperties": false,
+      "description": "One model input: name, dtype, allowed values, unit, missing policy and availability.\n\nFor a ``categorical`` feature, ``allowed_values`` are the declared values\nand ``aliases`` map other spellings to one of them; both are matched after\n:func:`normalise_category`, and the declared spelling is what the model\nsees. A value matching neither is an error, unless ``unknown_value`` names\na declared catch-all (for example ``\"other\"``).\n\n``availability`` is when the value is known (``\"at_origin\"`` by default).",
+      "properties": {
+        "aliases": {
+          "additionalProperties": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          },
+          "propertyNames": {
+            "maxLength": 2048,
+            "minLength": 1
+          },
+          "title": "Aliases",
+          "type": "object"
+        },
+        "allowed_values": {
+          "default": [],
+          "items": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Allowed Values",
+          "type": "array"
+        },
+        "availability": {
+          "default": "at_origin",
+          "enum": [
+            "at_origin",
+            "known_future"
+          ],
+          "title": "Availability",
+          "type": "string"
+        },
+        "dtype": {
+          "enum": [
+            "float",
+            "integer",
+            "boolean",
+            "categorical",
+            "string",
+            "datetime"
+          ],
+          "title": "Dtype",
+          "type": "string"
+        },
+        "fill_value": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fill Value"
+        },
+        "missing": {
+          "default": "reject",
+          "enum": [
+            "reject",
+            "fill",
+            "keep"
+          ],
+          "title": "Missing",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+          "title": "Name",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "0.1.0",
+          "default": "0.1.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "maxLength": 2048,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit"
+        },
+        "unknown_value": {
+          "anyOf": [
+            {
+              "maxLength": 2048,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unknown Value"
+        }
+      },
+      "required": [
+        "name",
+        "dtype"
+      ],
+      "title": "FeatureSpec",
+      "type": "object"
+    },
+    "MappedField": {
+      "additionalProperties": false,
+      "description": "One CSV source field mapped to one typed dataset column.",
+      "properties": {
+        "available_at": {
+          "anyOf": [
+            {
+              "maxLength": 2048,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Available At"
+        },
+        "column": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+          "title": "Column",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "0.1.0",
+          "default": "0.1.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "source": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "title": "Source",
+          "type": "string"
+        },
+        "unit": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "title": "Unit",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "column",
+        "unit"
+      ],
+      "title": "MappedField",
+      "type": "object"
+    },
+    "SplitSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "label_horizon": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Label Horizon",
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "0.1.0",
+          "default": "0.1.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "seed": {
+          "default": 42,
+          "title": "Seed",
+          "type": "integer"
+        },
+        "strategy": {
+          "enum": [
+            "random",
+            "temporal",
+            "entity",
+            "ordered"
+          ],
+          "title": "Strategy",
+          "type": "string"
+        },
+        "test_fraction": {
+          "default": 0.2,
+          "exclusiveMaximum": 1,
+          "exclusiveMinimum": 0,
+          "title": "Test Fraction",
+          "type": "number"
+        },
+        "validation_fraction": {
+          "default": 0.2,
+          "exclusiveMaximum": 1,
+          "exclusiveMinimum": 0,
+          "title": "Validation Fraction",
+          "type": "number"
+        }
+      },
+      "required": [
+        "strategy"
+      ],
+      "title": "SplitSpec",
+      "type": "object"
+    }
+  },
+  "$id": "urn:ml-platform:contracts:field-mapping:0.1.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Column lineage, observation cutoff and expected input totals.",
+  "properties": {
+    "controls": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ControlTotal"
+      },
+      "title": "Controls",
+      "type": "array"
+    },
+    "cutoff": {
+      "format": "date-time",
+      "title": "Cutoff",
+      "type": "string"
+    },
+    "dataset": {
+      "$ref": "#/$defs/DatasetSpec"
+    },
+    "expected_rows": {
+      "exclusiveMinimum": 0,
+      "title": "Expected Rows",
+      "type": "integer"
+    },
+    "fields": {
+      "items": {
+        "$ref": "#/$defs/MappedField"
+      },
+      "title": "Fields",
+      "type": "array"
+    },
+    "horizon_days": {
+      "exclusiveMinimum": 0,
+      "maximum": 36500,
+      "title": "Horizon Days",
+      "type": "integer"
+    },
+    "kind": {
+      "const": "field-mapping",
+      "default": "field-mapping",
+      "title": "Kind",
+      "type": "string"
+    },
+    "mature_at": {
+      "maxLength": 2048,
+      "minLength": 1,
+      "title": "Mature At",
+      "type": "string"
+    },
+    "preparation_revision": {
+      "pattern": "^[a-z][a-z0-9_.-]{0,127}$",
+      "title": "Preparation Revision",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": "0.1.0",
+      "default": "0.1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "source_version": {
+      "maxLength": 2048,
+      "minLength": 1,
+      "title": "Source Version",
+      "type": "string"
+    },
+    "timezone": {
+      "const": "UTC",
+      "title": "Timezone",
+      "type": "string"
+    }
+  },
+  "required": [
+    "dataset",
+    "source_version",
+    "preparation_revision",
+    "timezone",
+    "cutoff",
+    "horizon_days",
+    "mature_at",
+    "fields",
+    "expected_rows"
+  ],
+  "title": "FieldMapping",
+  "type": "object"
+}

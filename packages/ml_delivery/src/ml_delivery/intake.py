@@ -1,0 +1,439 @@
+"""Local decision planning, file intake and offline classification export."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from decimal import Decimal, localcontext
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+from ml_adapters.control import RunJournal, coordinator_lock
+from ml_adapters.predictions import PredictionStore
+from ml_adapters.snapshots import SnapshotManifest, SnapshotStore
+from ml_contracts import (
+    DatasetSpec,
+    ModelContract,
+    PromotionPolicy,
+    canonical_digest,
+    load_contract,
+)
+from ml_contracts.base import ContractBase
+from ml_contracts.csv_format import CSVValidationError, format_csv, parse_cell, parse_csv
+from ml_contracts.features import FeatureSpec
+from ml_contracts.intake import DecisionSpec, FieldMapping, OperationsSpec, OutputSpec
+from ml_framework.data import keys, normalize, row_key, scalar, split_dataset
+from ml_framework.outputs import prediction_digest
+
+from .intake_example import init_decision
+
+__all__ = [
+    "init_decision",
+    "load_decision",
+    "plan_decision",
+    "freeze_data",
+    "inspect_data",
+    "export_scores",
+]
+
+
+@dataclass(frozen=True)
+class DecisionPackage:
+    """Verified local relationships. No operational authorization is implied."""
+
+    decision: DecisionSpec
+    output: OutputSpec
+    operations: OperationsSpec
+    mapping: FieldMapping
+    models: tuple[ModelContract, ...]
+    policies: tuple[PromotionPolicy, ...]
+
+
+def _read[T: ContractBase](path: Path, kind: str, cls: type[T]) -> T:
+    """Read strict JSON without guessing a record type."""
+    record = load_contract(kind, path.read_bytes())
+    if not isinstance(record, cls):
+        raise ValueError("wrong record type")
+    return record
+
+
+def load_decision(directory: Path) -> DecisionPackage:
+    """Load local JSON references without importing any estimator or plugin."""
+    decision = _read(directory / "decision.json", "decision-spec", DecisionSpec)
+    output = _read(directory / "output.json", "output-spec", OutputSpec)
+    operations = _read(directory / "operations.json", "operations-spec", OperationsSpec)
+    mapping = _read(directory / "fields.json", "field-mapping", FieldMapping)
+    if (
+        mapping.horizon_days != decision.horizon_days
+        or output.primary_key != mapping.dataset.primary_key
+    ):
+        raise ValueError("decision horizon or output key differs from the mapping")
+    models = []
+    policies = []
+    for name in decision.model_ids:
+        model = _read(directory / "models" / f"{name}.json", "model", ModelContract)
+        policy = _read(directory / "policies" / f"{name}.json", "policy", PromotionPolicy)
+        if (
+            model.model_id != name
+            or model.dataset.digest() != mapping.dataset.digest()
+            or policy.model_id != name
+            or policy.task != model.algorithm.task
+            or model.promotion_policy_ref != policy.policy_id
+        ):
+            raise ValueError("model, dataset and policy references must agree")
+        models.append(model)
+        policies.append(policy)
+    return DecisionPackage(decision, output, operations, mapping, tuple(models), tuple(policies))
+
+
+def plan_decision(directory: Path) -> dict[str, Any]:
+    """Summarize local work and blockers. Never grant approval or submit a run."""
+    p = load_decision(directory)
+    blockers = p.operations.gaps()
+    for model, policy in zip(p.models, p.policies, strict=True):
+        blockers.extend(f"{model.model_id}: {gap}" for gap in model.activation_gaps())
+        if policy.mode == "disabled" or policy.schema_version != policy.CURRENT_SCHEMA_VERSION:
+            blockers.append(f"{model.model_id}: policy is disabled or outdated")
+    blockers.extend(
+        ["verify frozen input and evaluation", "obtain independent deployment approval"]
+    )
+    return {
+        "decision_id": p.decision.decision_id,
+        "intended_use": p.decision.intended_use,
+        "decision_digest": p.decision.digest(),
+        "mapping_digest": p.mapping.digest(),
+        "output_digest": p.output.digest(),
+        "operations_digest": p.operations.digest(),
+        "model_digests": {m.model_id: m.digest() for m in p.models},
+        "policy_digests": {policy.model_id: policy.digest() for policy in p.policies},
+        "tasks": [
+            {
+                "model_id": m.model_id,
+                "task": m.algorithm.task,
+                "metric": policy.metric,
+                "minimum_gain": policy.minimum_improvement,
+                "baseline": m.baseline_artifact_ref,
+            }
+            for m, policy in zip(p.models, p.policies, strict=True)
+        ],
+        "dataset": p.mapping.dataset.dataset_id,
+        "features": list(p.mapping.dataset.features),
+        "expected_rows": p.mapping.expected_rows,
+        "cutoff": p.mapping.cutoff.isoformat(),
+        "primary_key": list(p.output.primary_key),
+        "unit": p.output.unit,
+        "horizon_days": p.decision.horizon_days,
+        "destination": p.output.destination,
+        "blockers": blockers,
+        "authorized": False,
+    }
+
+
+def _instant(value: str) -> datetime:
+    """Require explicit UTC without truncating sub-microsecond timestamps."""
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|\+00:00)", value):
+        raise ValueError("use ISO 8601 UTC timestamps")
+    return datetime.fromisoformat(value)
+
+
+@dataclass
+class _Inspected:
+    """Only the inspected, reconciled bytes can be submitted to SnapshotStore."""
+
+    report: dict[str, Any]
+    frame: pd.DataFrame
+    timing_digest: str
+
+    def read(self, spec: DatasetSpec) -> pd.DataFrame:
+        """Expose the exact rows checked by this inspection."""
+        if self.report["issues"]:
+            raise ValueError("resolve all data issues before freezing")
+        return normalize(self.frame, spec)
+
+
+def _inspect(source: Path, m: FieldMapping) -> _Inspected:
+    """Accumulate row-level issues without returning cell contents."""
+    spec = m.dataset
+    columns = {c.name: c for c in spec.columns}
+    rules = {c.name: FeatureSpec(name=c.name, dtype=c.dtype) for c in spec.columns}
+    rules.update({f.name: f for f in spec.feature_specs()})
+    required = (
+        {f.source for f in m.fields}
+        | {f.available_at for f in m.fields if f.available_at}
+        | {m.mature_at}
+    )
+    issues: list[dict[str, object]] = []
+
+    def issue(row: int, field: str, code: str, action: str) -> None:
+        issues.append({"row": row, "field": field, "code": code, "action": action})
+
+    try:
+        table = parse_csv(source.read_bytes(), columns=sorted(required))
+    except CSVValidationError as err:
+        for problem in err.issues:
+            issue(
+                problem.row,
+                str(problem.column),
+                problem.code,
+                "Correct the CSV layout or encoding.",
+            )
+        return _Inspected(
+            {
+                "input_rows": None,
+                "valid_rows": 0,
+                "rejected_rows": None,
+                "unique_keys": None,
+                "issues": issues,
+            },
+            pd.DataFrame(),
+            "",
+        )
+    seen = set()
+    rows = []
+    timing = []
+    maturities: dict[str, tuple[int, datetime]] = {}
+    totals = {c.column: Decimal(0) for c in m.controls}
+    for n, raw in zip(table.row_numbers, table.records(), strict=True):
+        prior = len(issues)
+        record: dict[str, object] = {}
+        for f in m.fields:
+            try:
+                col = columns[f.column]
+                rule = rules[f.column]
+                value = parse_cell(rule, raw[f.source])
+                if value is None:
+                    if not col.nullable:
+                        raise ValueError
+                    record[f.column] = None
+                elif col.dtype == "datetime":
+                    record[f.column] = _instant(raw[f.source])
+                else:
+                    typed = rule.coerce(value)
+                    if (
+                        col.dtype == "integer"
+                        and isinstance(typed, int)
+                        and not -(2**63) <= typed < 2**63
+                    ):
+                        raise ValueError
+                    if (
+                        f.column in spec.primary_key
+                        and isinstance(typed, str)
+                        and not typed.strip()
+                    ):
+                        raise ValueError
+                    record[f.column] = typed
+                if f.column in totals:
+                    if value is None:
+                        raise ValueError
+                    with localcontext() as ctx:
+                        ctx.prec = 700
+                        totals[f.column] += Decimal(raw[f.source])
+            except (ValueError, OverflowError):
+                issue(n, f.column, "invalid_value", f"Supply a valid {columns[f.column].dtype}.")
+        if all(key in record for key in spec.primary_key):
+            key = row_key(tuple(record[k] for k in spec.primary_key))
+            if key in seen:
+                issue(n, ",".join(spec.primary_key), "duplicate_key", "Supply one row per key.")
+            seen.add(key)
+        mature: datetime | None = None
+        observed = record.get(spec.time_column or "")
+        if isinstance(observed, datetime):
+            if observed > m.cutoff:
+                issue(n, spec.time_column or "", "future_row", "Check the observation cutoff.")
+            for f in m.fields:
+                if f.available_at:
+                    try:
+                        if _instant(raw[f.available_at]) > observed:
+                            issue(
+                                n,
+                                f.column,
+                                "late_feature",
+                                "Use a value known at observation time.",
+                            )
+                    except (ValueError, OverflowError):
+                        issue(n, f.available_at, "invalid_time", "Supply a UTC timestamp.")
+            try:
+                mature = _instant(raw[m.mature_at])
+                if not observed + timedelta(days=m.horizon_days) <= mature <= m.cutoff:
+                    issue(n, m.mature_at, "immature_label", "Check the horizon and label cutoff.")
+            except (ValueError, OverflowError):
+                issue(n, m.mature_at, "invalid_time", "Supply a UTC timestamp.")
+        if len(issues) == prior:
+            if mature is None:
+                raise ValueError("missing label maturity")
+            maturities[key] = (n, mature)
+            rows.append(record)
+            timing.append(row_key(tuple(raw[k] for k in sorted(required))))
+    if len(table) != m.expected_rows:
+        issue(0, "expected_rows", "count_mismatch", "Reconcile the file with the owner count.")
+    for c in m.controls:
+        if totals[c.column] != Decimal(c.expected):
+            issue(0, c.column, "total_mismatch", "Reconcile with the independent control total.")
+    frame = pd.DataFrame(rows, dtype=object)
+    eligible = len(rows)
+    # Never derive a split on a filtered subset. Wait for a complete file.
+    if not issues and spec.split.strategy == "temporal" and spec.time_column:
+        try:
+            parts = split_dataset(frame, spec)
+        except ValueError:
+            issue(0, "split", "invalid_split", "Check split fractions, horizon and distinct dates.")
+        else:
+            for phase, part, following in (
+                ("train", parts.train, parts.validation),
+                ("validation", parts.validation, parts.test),
+            ):
+                boundary = following[spec.time_column].min().to_pydatetime()
+                for source_key in keys(part, spec):
+                    source_row, known = maturities[source_key]
+                    if known > boundary:
+                        eligible -= 1
+                        issue(
+                            source_row,
+                            m.mature_at,
+                            f"{phase}_label_too_late",
+                            "Increase the label purge or move the next split after maturity.",
+                        )
+    report = {
+        "input_rows": len(table),
+        "valid_rows": eligible,
+        "rejected_rows": len(table) - eligible,
+        "unique_keys": len(seen),
+        "issues": issues,
+    }
+    return _Inspected(
+        report,
+        frame,
+        canonical_digest([entry for entry in sorted(timing)]),
+    )
+
+
+def inspect_data(source: Path, mapping: Path) -> dict[str, Any]:
+    """Return counts and corrective actions without writing a workspace."""
+    return _inspect(source, _read(mapping, "field-mapping", FieldMapping)).report
+
+
+def freeze_data(workspace: Path, source: Path, mapping: Path, snapshot_id: str) -> SnapshotManifest:
+    """Freeze validated records and bind mapping plus timing evidence to the snapshot."""
+    m = _read(mapping, "field-mapping", FieldMapping)
+    inspected = _inspect(source, m)
+    if inspected.report["issues"]:
+        raise ValueError("resolve all inspect-data issues before freezing")
+    revision = f"csv-v1:{m.digest()}:{inspected.timing_digest}"
+    if (mapping.parent / "decision.json").exists():
+        package = load_decision(mapping.parent)
+        if package.mapping.digest() != m.digest():
+            raise ValueError("decision mapping differs from the inspected file")
+        revision += f":{package.decision.digest()}:{package.output.digest()}"
+    with coordinator_lock(workspace):
+        return SnapshotStore(workspace / "snapshots").freeze(
+            inspected,
+            m.dataset,
+            snapshot_id,
+            source_version=m.source_version,
+            preparation_revision=revision,
+            as_of=m.cutoff,
+        )
+
+
+def export_scores(
+    workspace: Path, directory: Path, run_id: str, destination: Path
+) -> dict[str, Any]:
+    """Export one complete classification run for offline review only."""
+    from .runner import RunResult
+
+    p = load_decision(directory)
+    with coordinator_lock(workspace):
+        result = RunResult.model_validate_json(
+            RunJournal(workspace / "control.sqlite").completed(run_id)
+        )
+        manifest, frame = SnapshotStore(workspace / "snapshots").load(result.snapshot.snapshot_id)
+        model = next((m for m in p.models if m.model_id == result.model_id), None)
+        policy = next((pol for pol in p.policies if pol.model_id == result.model_id), None)
+        if (
+            model is None
+            or model.algorithm.task != "classification"
+            or result.run_id != run_id
+            or model.model_version != result.model_version
+            or manifest.reference != result.snapshot
+            or manifest.spec.digest() != p.mapping.dataset.digest()
+            or result.logical_data_digest != manifest.logical_digest
+            or result.candidate.digest() != result.decision.candidate_evaluation_digest
+            or result.baseline.digest() != result.decision.reference_evaluation_digest
+            or model.digest() != result.model_contract_digest
+            or policy is None
+            or result.decision.policy_digest != policy.digest()
+            or p.output.unit != "score"
+            or manifest.digest() != result.snapshot_manifest_digest
+            or not re.fullmatch(
+                f"csv-v1:{p.mapping.digest()}:[0-9a-f]{{64}}:{p.decision.digest()}:{p.output.digest()}",
+                manifest.reference.preparation_revision,
+            )
+        ):
+            raise ValueError("run does not match the decision, score unit or input mapping")
+        scores = PredictionStore(workspace / "analytics.duckdb").read(
+            result.model_id, result.model_version, run_id
+        )
+    expected = keys(frame, manifest.spec)
+    if (
+        len(scores) != len(expected)
+        or set(scores.row_key) != set(expected)
+        or len(scores) != result.prediction_rows
+        or prediction_digest(scores) != result.prediction_digest
+    ):
+        raise ValueError("prediction rows differ from the recorded batch")
+    time = manifest.spec.time_column
+    if not time:
+        raise ValueError("missing observation time")
+    by_key = dict(zip(scores.row_key, scores.probability, strict=True))
+    records = [
+        {
+            "row_key": key,
+            "observed_at": scalar(at),
+            "horizon_days": p.decision.horizon_days,
+            "score": by_key[key],
+            "unit": p.output.unit,
+            "run_id": run_id,
+            "model_id": model.model_id,
+            "model_version": model.model_version,
+            "reason_code": "score_at_least_0.5" if by_key[key] >= 0.5 else "score_below_0.5",
+        }
+        for key, at in zip(expected, frame[time], strict=True)
+    ]
+    content = format_csv(tuple(records[0]), records, spreadsheet_safe=True).encode("utf-8")
+    comparison = (
+        f"# Offline comparison for {run_id}\n\n"
+        f"{result.candidate.metric} on {result.validation_rows} validation rows. "
+        f"Candidate {result.candidate.score:.6g}, baseline {result.baseline.score:.6g}. "
+        f"Decision {result.decision.status} ({result.decision.reason}).\n\n"
+        "Scores cover the full historical input, including training rows. "
+        "Use the validation comparison for evaluation. These are ranking scores. "
+        "No operational use is authorized.\n"
+    ).encode()
+    summary = {
+        "rows": len(records),
+        "run_id": run_id,
+        "run_digest": result.digest(),
+        "mapping_digest": p.mapping.digest(),
+        "decision_digest": p.decision.digest(),
+        "output_digest": p.output.digest(),
+        "snapshot": result.snapshot.snapshot_id,
+        "snapshot_digest": manifest.digest(),
+        "prediction_digest": result.prediction_digest,
+        "csv_sha256": hashlib.sha256(content).hexdigest(),
+        "comparison_sha256": hashlib.sha256(comparison).hexdigest(),
+        "authorized": False,
+    }
+    destination.mkdir(parents=True, exist_ok=False)
+    for file, data in (("scores.csv", content), ("comparison.md", comparison)):
+        path = destination / file
+        with path.open("xb") as target:
+            target.write(data)
+        if path.read_bytes() != data:
+            raise ValueError("saved export differs from the verified batch")
+    with (destination / "manifest.json").open("x", encoding="utf-8") as target:
+        target.write(json.dumps(summary, indent=2) + "\n")
+    return summary
