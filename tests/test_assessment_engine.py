@@ -214,3 +214,28 @@ def test_delivery_requires_framework_with_comparison_engine() -> None:
     bounds = [d.specifier for d in deps if d.name == "ml-framework"]
     assert bounds and all(not s.contains("0.1.1") for s in bounds)
     assert all(s.contains(md.version("ml-framework"), prereleases=True) for s in bounds)
+
+
+def test_offset_round_trip_cannot_reopen_a_sealed_panel(tmp_path: Path) -> None:
+    plan, rows = audit.example()
+    original = audit.freeze(tmp_path, plan)
+    audit.evaluate(tmp_path, original, rows)
+    for seconds in (30, -10, 0.5, 19800):
+        zone = timezone(timedelta(seconds=seconds))
+        shifted = plan.model_copy(
+            update={
+                "population": tuple(
+                    m.model_copy(update={"outcome_at": m.outcome_at.astimezone(zone)})
+                    for m in plan.population
+                )
+            }
+        )
+        if seconds == 19800:
+            assert audit.freeze(tmp_path, shifted) == original
+            with pytest.raises(ValueError, match="consumed"):
+                audit.evaluate(tmp_path, original, rows)
+        else:
+            with pytest.raises(ValueError, match="whole minutes"):
+                audit.freeze(tmp_path, shifted)
+    with closing(connect_sqlite(tmp_path / "assessments" / "audit.sqlite", read_only=True)) as db:
+        assert db.execute("SELECT count(*) FROM claims").fetchone() == (12,)
