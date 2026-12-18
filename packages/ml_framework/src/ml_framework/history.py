@@ -1,36 +1,22 @@
 """Reconstruct feature values known at historical decision times."""
 
-import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Annotated
 
 from ml_contracts.base import ColumnName, Contract, canonical_digest, distinct
-from pydantic import AfterValidator, AwareDatetime, BeforeValidator, ConfigDict, Field, TypeAdapter
+from pydantic import AfterValidator, ConfigDict, Field, TypeAdapter
+
+from .timestamps import EvidenceTime
 
 
 def _utc(value: datetime) -> datetime:
-    """Compare instants in UTC, including the repeated hour at a clock change."""
-    if getattr(value, "nanosecond", 0):
-        raise ValueError("history requires microsecond precision or coarser")
+    """Normalize historical times for ordering and joins."""
     return value.astimezone(UTC)
 
 
-def _precision(value: object) -> object:
-    """Reject fractional seconds the JSON datetime parser would truncate."""
-    if isinstance(value, str):
-        if not re.fullmatch(
-            r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?"
-            r"(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)",
-            value,
-        ):
-            raise ValueError("use ISO timestamps with timezone and at most six fractional digits")
-        return datetime.fromisoformat(value)
-    return value
-
-
-Time = Annotated[AwareDatetime, BeforeValidator(_precision), AfterValidator(_utc)]
+Time = Annotated[EvidenceTime, AfterValidator(_utc)]
 Text = Annotated[str, Field(pattern=r"\S")]
 Key = Annotated[tuple[Text | int, ...], Field(min_length=1)]
 
