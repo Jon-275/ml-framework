@@ -103,9 +103,12 @@ def _check_setup(db: Connection, token: str | None, pending: bool = False) -> No
 class SQLiteStage:
     """The rehearsal owns one isolated database per tenant and target."""
 
-    def __init__(self, path: Path, *, initialize: bool, token: str | None = None) -> None:
+    def __init__(
+        self, path: Path, *, initialize: bool, token: str | None = None, history_only: bool = False
+    ) -> None:
         self.path = path
         self._token = token
+        self._history_only = history_only
         if path.is_symlink():
             raise ValueError("Unclaimed stage. Reconcile before continuing.")
         if token is not None:
@@ -134,6 +137,8 @@ class SQLiteStage:
 
     def write(self, evidence: Evidence, rows: tuple[Score, ...], attempt_id: str) -> None:
         """Repeat certification writes without duplicating logical rows."""
+        if self._history_only:
+            raise ValueError("Legacy staging history only. Start a fresh workspace.")
         if batch_digest(rows) != evidence.rows_digest:
             raise ValueError("Wrong input batch")
         with transaction(self.path, existing=True) as db:

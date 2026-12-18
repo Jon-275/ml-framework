@@ -32,3 +32,8 @@ destination is absent or the reserved, empty database matches the original claim
 An unclaimed file from an older interrupted setup needs manual reconciliation.
 Preserve both databases and any journal files together. Never delete the staging
 database to force a retry.
+
+A workspace created before ownership tokens can still show its verified
+candidate history through `candidate(run_id)`. It cannot authorize serving,
+new deliveries, approvals or rollbacks. Keep the original files for review.
+Start a fresh rehearsal and repeat delivery and approval with verified evidence.

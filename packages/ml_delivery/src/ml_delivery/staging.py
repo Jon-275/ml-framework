@@ -84,7 +84,7 @@ class Rehearsal:
             setup = db.execute("SELECT token,ready FROM stage_setup").fetchall()
             self._token: str | None = None
             if not setup:  # Existing scoped workspaces predate setup tokens.
-                legacy = SQLiteStage(stage, initialize=False)
+                legacy = SQLiteStage(stage, initialize=False, history_only=True)
                 legacy.verify_legacy()
                 self.destination: Destination = legacy
                 return
@@ -106,8 +106,10 @@ class Rehearsal:
                 db.execute("UPDATE stage_setup SET ready=1 WHERE token=?", (token,))
 
     @contextmanager
-    def _control(self) -> Iterator[Connection]:
+    def _control(self, *, inspect_history: bool = False) -> Iterator[Connection]:
         """Bind every decision to the scoped controller inside its write lock."""
+        if self._token is None and not inspect_history:
+            raise ValueError("Legacy staging history only. Start a fresh workspace.")
         with transaction(self.path, existing=True) as db:
             expected = [(self._token, 1)] if self._token is not None else []
             if (
@@ -198,7 +200,7 @@ class Rehearsal:
 
     def candidate(self, run_id: str) -> Candidate:
         """Rebuild from current source and verified destination records."""
-        with self._control() as db:
+        with self._control(inspect_history=True) as db:
             return self._candidate(db, run_id)
 
     def approve(self, candidate: Candidate, reviewer: str, expires: datetime) -> Approval:

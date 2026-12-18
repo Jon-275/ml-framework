@@ -425,3 +425,27 @@ def test_recheck_controller_after_open(tmp_path: Path, evidence: dict[str, Evide
         first.stage(evidence["first"], demo_rows(), "attempt")
     with closing(connect_sqlite(first.path, read_only=True)) as db:
         assert db.execute("SELECT count(*) FROM attempts").fetchone() == (0,)
+
+
+def test_legacy_history_never_grants_operational_access(
+    tmp_path: Path, evidence: dict[str, Evidence]
+) -> None:
+    """There is no proof that a pre-upgrade pair of SQLite files belongs together."""
+    trial = open_trial(tmp_path, evidence)
+    prepare(trial, evidence["first"])
+    with closing(connect_sqlite(trial.path)) as db, db:
+        db.execute("DROP TABLE stage_setup")
+    with closing(connect_sqlite(tmp_path / "stage.sqlite")) as db, db:
+        db.execute("DROP TABLE owner")
+    legacy = open_trial(tmp_path, evidence)
+    candidate = legacy.candidate("first")
+    with pytest.raises(ValueError, match="history"):
+        legacy.stage(evidence["second"], demo_rows(), "new")
+    with pytest.raises(ValueError, match="history"):
+        legacy.destination.write(evidence["second"], demo_rows(), "direct")
+    with pytest.raises(ValueError, match="history"):
+        legacy.approve(candidate, "reviewer", datetime.now(UTC) + timedelta(hours=1))
+    with pytest.raises(ValueError, match="history"):
+        legacy.active()
+    with closing(connect_sqlite(trial.path, read_only=True)) as db:
+        assert db.execute("SELECT count(*) FROM attempts").fetchone() == (2,)
