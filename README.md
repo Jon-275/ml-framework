@@ -4,6 +4,13 @@ Train a model, compare it with a baseline and save the evidence behind the resul
 The framework runs locally with Python 3.12. It supports classification, regression,
 clustering and time series forecasting. GTM Toolkit is one consumer.
 
+## Start with data quality
+
+For a new tabular dataset, [inspect the input and explore training rows](docs/profile.md).
+Resolve structural errors and reconcile counts before freezing. Run `profile-data`
+before fitting. Review missing features, entity coverage and class support while
+keeping later outcomes sealed. The demonstration below uses synthetic data.
+
 ## Run a first model
 
 Install uv and Python 3.12. On macOS, install the OpenMP runtime with
@@ -77,6 +84,14 @@ direct and source-archive builds. The report under `work/` records wheel hashes,
 package inventories, import time and peak memory on the current machine.
 
 ## Review a decision
+
+- [Follow the rollout plan](docs/evidence-roadmap.md)
+- [Reconstruct historical features](docs/history.md)
+- [Interpret repeated accounts and uncertainty](docs/entity-evidence.md)
+- [Compare a business rule at fixed capacity](docs/business-baseline.md)
+- [Require a reserved tabular comparison for active contracts](docs/holdout.md)
+- [Check score drift and mature outcomes](docs/monitoring.md)
+- [Read the 0.1.1 upgrade notes](docs/release-0.1.1.md)
 
 - [Inspect CSV data and export classification scores](docs/import-and-export.md)
 - [Evaluate a frozen panel](docs/comparison.md)
