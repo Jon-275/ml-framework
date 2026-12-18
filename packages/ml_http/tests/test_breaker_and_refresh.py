@@ -26,7 +26,7 @@ from ml_http import (
 )
 
 if TYPE_CHECKING:
-    from packages.ml_http.tests.conftest import FakeClock
+    from .conftest import FakeClock
 
 
 def _state(breaker: CircuitBreaker) -> CircuitState:

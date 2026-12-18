@@ -29,7 +29,7 @@ from ml_http import (
 )
 
 if TYPE_CHECKING:
-    from packages.ml_http.tests.conftest import FakeClock, FakeServers
+    from .conftest import FakeClock, FakeServers
 
 
 def _client(servers: FakeServers, clock: FakeClock, **kwargs: Any) -> HTTPClient[Any]:
