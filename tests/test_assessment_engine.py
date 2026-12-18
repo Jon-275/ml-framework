@@ -185,3 +185,32 @@ def test_uncommitted_failures_and_legacy_index_upgrade(sequence: list[bool]) -> 
                 "untouched",
             )
             assert db.execute("PRAGMA index_info(claims_by_plan)").fetchall() == [(0, 1, "plan")]
+
+
+def test_compare_does_not_load_dataframe_or_delivery_stack() -> None:
+    import subprocess
+    import sys
+
+    probe = """
+import sys
+import ml_framework as api
+from ml_framework.assessment import example, compare
+assert compare(*example()).units == 6
+assert not {'pandas', 'sklearn', 'ml_delivery', 'ml_adapters', 'ml_http'} & sys.modules.keys()
+assert set(api.__all__) <= set(dir(api))
+from ml_framework import data
+for name in api.__all__:
+    assert getattr(api,name) is getattr(data,name)
+"""
+    subprocess.run([sys.executable, "-I", "-c", probe], check=True)
+
+
+def test_delivery_requires_framework_with_comparison_engine() -> None:
+    import importlib.metadata as md
+
+    from packaging.requirements import Requirement
+
+    deps = [Requirement(line) for line in md.requires("ml-delivery") or []]
+    bounds = [d.specifier for d in deps if d.name == "ml-framework"]
+    assert bounds and all(not s.contains("0.1.1") for s in bounds)
+    assert all(s.contains(md.version("ml-framework"), prereleases=True) for s in bounds)
