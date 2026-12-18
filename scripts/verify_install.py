@@ -1,0 +1,127 @@
+"""Rebuild and exercise immutable wheel sets in fresh Python 3.12 environments."""
+
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import tomllib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGES = ("ml_contracts", "ml_framework", "ml_delivery", "ml_adapters", "ml_http")
+PROBE = """
+import importlib, importlib.metadata as md, importlib.util, json, pathlib, resource, sys, time
+start = time.perf_counter()
+expected = json.loads(sys.argv[1])
+for package, version in expected.items():
+    module = importlib.import_module(package)
+    assert pathlib.Path(module.__file__).resolve().is_relative_to(sys.prefix), package
+    assert md.version(package) == version
+if len(expected) == 1:
+    assert importlib.util.find_spec("sklearn") is None
+    assert importlib.util.find_spec("numpy") is None
+inventory = {d.name: d.version for d in md.distributions()}
+assert not any(k.lower().startswith(("gtm-", "gtm_")) for k in inventory)
+print(json.dumps(dict(inventory=inventory, seconds=time.perf_counter()-start,
+    peak_bytes=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss*(1 if sys.platform=="darwin" else 1024))))
+"""
+
+
+def run(*args: str | Path, cwd: Path = ROOT, expected: int = 0) -> str:
+    """Run without inherited Python paths or a workspace virtual environment."""
+    env = {k: v for k, v in os.environ.items() if k not in {"PYTHONPATH", "VIRTUAL_ENV"}}
+    result = subprocess.run(args, cwd=cwd, env=env, text=True, stdout=subprocess.PIPE)
+    if result.returncode != expected:
+        raise RuntimeError(f"{args[0]} returned {result.returncode}, expected {expected}")
+    return result.stdout
+
+
+def verify(folder: Path) -> None:
+    """Exercise direct and rebuilt wheels without resolving ML packages from an index."""
+    direct, rebuilt = folder / "direct", folder / "rebuilt"
+    versions = {
+        name: tomllib.loads((ROOT / "packages" / name / "pyproject.toml").read_text())["project"][
+            "version"
+        ]
+        for name in PACKAGES
+    }
+    constraints = folder / "constraints.txt"
+    constraints.write_text(
+        run("uv", "export", "--locked", "--no-hashes", "--no-dev", "--no-emit-workspace")
+    )
+    for kind in ("--sdist", "--wheel"):
+        run("uv", "build", "--all-packages", kind, "--no-build-isolation", "-o", direct)
+    for name, version in versions.items():
+        archive = direct / f"{name}-{version}.tar.gz"
+        run("uv", "build", archive, "--wheel", "--no-build-isolation", "-o", rebuilt)
+    summary: dict[str, object] = {
+        "python": sys.version,
+        "revision": run("git", "rev-parse", "HEAD").strip(),
+    }
+    for build in (direct, rebuilt):
+        expected = {f"{name}-{version}-py3-none-any.whl" for name, version in versions.items()}
+        if {p.name for p in build.glob("*.whl")} != expected:
+            raise ValueError("Release wheel set does not match declared packages and versions")
+        summary[build.name] = {
+            p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in build.glob("*")
+            if p.is_file() and not p.name.startswith(".")
+        }
+        for profile in ("contracts", "tabular", "forecast"):
+            venv = folder / f"{build.name}-{profile}"
+            run("uv", "venv", "--python", sys.executable, venv, cwd=folder)
+            binary = venv / "bin"
+            packages = (
+                {"ml_contracts": versions["ml_contracts"]} if profile == "contracts" else versions
+            )
+            wheels = [
+                str(build / f"{name}-{version}-py3-none-any.whl")
+                + ("[forecast]" if name == "ml_delivery" and profile == "forecast" else "")
+                for name, version in packages.items()
+            ]
+            run(
+                "uv",
+                "pip",
+                "install",
+                "--python",
+                binary / "python",
+                "-c",
+                constraints,
+                *wheels,
+                cwd=folder,
+            )
+            run("uv", "pip", "check", "--python", binary / "python", cwd=folder)
+            record = json.loads(
+                run(binary / "python", "-I", "-c", PROBE, json.dumps(packages), cwd=folder)
+            )
+            record["local_wheel_bytes"] = sum(
+                p.stat().st_size for p in build.glob("*.whl") if p.name.split("-")[0] in packages
+            )
+            summary[venv.name] = record
+            run(binary / "ml-contracts", "schema", "model", cwd=folder)
+            invalid = folder / "invalid.json"
+            invalid.write_text("{}")
+            run(binary / "ml-contracts", "validate", "model", invalid, cwd=folder, expected=1)
+            if profile != "contracts":
+                run(binary / "ml-delivery", "--help", cwd=folder)
+            if profile == "forecast":
+                run(
+                    binary / "ml-delivery",
+                    "--workspace",
+                    venv / "demo",
+                    "demo",
+                    "--algorithm",
+                    "logistic-regression",
+                    "--run-id",
+                    "installed",
+                    cwd=folder,
+                )
+    (folder / "inspection.json").write_text(json.dumps(summary, indent=2, sort_keys=True))
+    print(folder / "inspection.json")
+
+
+if __name__ == "__main__":
+    (ROOT / "work").mkdir(exist_ok=True)
+    verify(Path(tempfile.mkdtemp(prefix="install-", dir=ROOT / "work")))

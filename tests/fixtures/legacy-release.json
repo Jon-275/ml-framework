@@ -1,0 +1,221 @@
+{
+  "source": "9e226945b0ba77cd42dccafcd37dec6be5422473",
+  "score": {
+    "schema_version": "0.1.0",
+    "kind": "active-score",
+    "run_id": "initial-score",
+    "model_id": "synthetic-renewal",
+    "model_version": "0.1.0",
+    "snapshot_id": "synthetic-v1-1500-7-db",
+    "active": {
+      "schema_version": "0.1.0",
+      "model_id": "synthetic-renewal",
+      "generation": 1,
+      "release_id": "b69d40eaa7d8288fb40189ad55cfae0a901ad2912e6dc2becf0f8ef1618f7f7e",
+      "predecessor_id": null
+    },
+    "artifact_sha256": "9742a7005f6e12d3a00eb876c01ceea0b544ec152b26e87413fe0ecdae7361b2",
+    "runtime_digest": "0dc7236b9566402b789f886deb8d6d8b886d6a4fd7b5c5ad9f24aeddd40f1a29",
+    "prediction_digest": "96e0fd7de9a984bd12387c4246297012f2d416cd3fa2a02939ae1a5696fd491f",
+    "prediction_rows": 1500,
+    "forecast_origin": null
+  },
+  "schemas": {
+    "dataset-0.1.0.json": "2c4d676705a155f5dd0e0c6c6c2aa0da62b2c0f9f18eca68853f5d0f9024c3bd",
+    "decision-0.1.0.json": "2ae09ba33dba4cba4eb4d23404a05e4fde555cf33ad2d26c340107814df309a6",
+    "decision-0.2.0.json": "f9fbf71059fa22cbf9a4abdafe90022b53dcd9cc5111e65a9888c2c1c31af6aa",
+    "error-0.1.0.json": "60d35e2dd21b182ac1552b1da1d98b3b95d97ec8dce0110eddf9340dddb7b50a",
+    "evaluation-0.1.0.json": "8237577f19f2f66c629dd24db3a5ff7c44dce6ea454de7a351a01b4d8a838296",
+    "evaluation-0.2.0.json": "a34cc5dceba74ecad09f285fb312eafd67696a113e261535d61271e9cbf72f7a",
+    "feature-schema-0.1.0.json": "8e86672f042dc4cff625943a590314d639d29dd4684591e84b8ef9ba9a784af5",
+    "forecast-0.1.0.json": "78303195672e14e0fc08a66dc9d2d95cb5322b0e21d8c426f986ed19db56ad57",
+    "forecast-evaluation-0.1.0.json": "59230a44a42920b84cd4179008975c428f16eb6b3d0ee95611fe61080e84f29d",
+    "model-0.1.0.json": "5f510d591e47643b588af87b89df27f46670b994250b357b2a2d809ec922030e",
+    "policy-0.1.0.json": "d903b4acb64acb72f8e158ffb135ea4dc665119abe4135438589165a9ac63ab5",
+    "policy-0.2.0.json": "b26b2786c5040788993f0525b20ca0a89e891b92492a94bd085e9baf195802f2",
+    "prediction-0.1.0.json": "36e8a583e1addcd5d9cf06cb6db22423126e6ad72b42f5f997aa020f67f09716",
+    "snapshot-0.1.0.json": "29fd8b9671e6f7fd23abd793f563a248aaca4ffff94b572504631749a5518f91"
+  },
+  "receipt": {
+    "schema_version": "0.1.0",
+    "operation_id": "candidate",
+    "action": "comparison",
+    "decision": {
+      "schema_version": "0.2.0",
+      "kind": "decision",
+      "model_id": "synthetic-renewal",
+      "status": "eligible",
+      "reason": "better_candidate",
+      "candidate_sha256": "9742a7005f6e12d3a00eb876c01ceea0b544ec152b26e87413fe0ecdae7361b2",
+      "reference_sha256": "f0945cab40313e408d5874626ee96e99f62e50206bc1c0642c4286c52c863bdf",
+      "candidate_evaluation_digest": "e94cdd3dd27b071e1093df184639950cf1a7c4a7b0d6a70842ab543b2e1cdafb",
+      "reference_evaluation_digest": "61ae1671a61e5f789212c3e1f6acc987126e713e1a2f986c2bc8461e7f95c1a1",
+      "policy_digest": "fec38d62ac95316a67c581b24cfec37ae09a812391727ce86bcdb15eeb6d9468",
+      "decided_at": "2026-12-18T18:58:16.023079Z",
+      "gain": {
+        "schema_version": "0.2.0",
+        "kind": "gain-estimate",
+        "metric": "roc_auc",
+        "events": 143,
+        "units": 300,
+        "gain": 0.3737250011135361,
+        "lower_bound": 0.34134965110992516,
+        "alpha": 0.05,
+        "resamples": 1000
+      }
+    },
+    "active": {
+      "schema_version": "0.1.0",
+      "model_id": "synthetic-renewal",
+      "generation": 1,
+      "release_id": "b69d40eaa7d8288fb40189ad55cfae0a901ad2912e6dc2becf0f8ef1618f7f7e",
+      "predecessor_id": null
+    },
+    "activated": true,
+    "candidate": {
+      "schema_version": "0.1.0",
+      "release_id": "b69d40eaa7d8288fb40189ad55cfae0a901ad2912e6dc2becf0f8ef1618f7f7e",
+      "model": {
+        "schema_version": "0.1.0",
+        "kind": "model",
+        "model_id": "synthetic-renewal",
+        "model_version": "0.1.0",
+        "lifecycle": "draft",
+        "intended_use": "Synthetic reproducible workflow demonstration.",
+        "prohibited_uses": [
+          "real_customer_decisions"
+        ],
+        "dataset": {
+          "schema_version": "0.1.0",
+          "kind": "dataset",
+          "dataset_id": "synthetic-renewal",
+          "columns": [
+            {
+              "schema_version": "0.1.0",
+              "name": "account_id",
+              "dtype": "integer",
+              "nullable": false,
+              "availability": "at_origin"
+            },
+            {
+              "schema_version": "0.1.0",
+              "name": "observed_at",
+              "dtype": "datetime",
+              "nullable": false,
+              "availability": "at_origin"
+            },
+            {
+              "schema_version": "0.1.0",
+              "name": "usage",
+              "dtype": "float",
+              "nullable": false,
+              "availability": "at_origin"
+            },
+            {
+              "schema_version": "0.1.0",
+              "name": "value",
+              "dtype": "float",
+              "nullable": false,
+              "availability": "at_origin"
+            },
+            {
+              "schema_version": "0.1.0",
+              "name": "segment",
+              "dtype": "string",
+              "nullable": false,
+              "availability": "at_origin"
+            },
+            {
+              "schema_version": "0.1.0",
+              "name": "renewed",
+              "dtype": "integer",
+              "nullable": false,
+              "availability": "after_outcome"
+            }
+          ],
+          "features": [
+            "usage",
+            "value",
+            "segment"
+          ],
+          "target": "renewed",
+          "primary_key": [
+            "account_id"
+          ],
+          "entity_columns": [
+            "account_id"
+          ],
+          "time_column": "observed_at",
+          "split": {
+            "schema_version": "0.1.0",
+            "strategy": "random",
+            "validation_fraction": 0.2,
+            "test_fraction": 0.2,
+            "seed": 42
+          }
+        },
+        "algorithm": {
+          "schema_version": "0.1.0",
+          "algorithm_id": "sklearn.logistic-regression",
+          "implementation_version": "1.9.1",
+          "task": "classification",
+          "capabilities": [
+            "predict",
+            "predict_proba"
+          ],
+          "parameters": {
+            "C": 1.0,
+            "max_iter": 300,
+            "random_state": 42
+          }
+        },
+        "forecast": null,
+        "promotion_policy_ref": "synthetic-accuracy-v1",
+        "baseline_artifact_ref": null
+      },
+      "snapshot_id": "synthetic-v1-1500-7-db",
+      "artifact_sha256": "9742a7005f6e12d3a00eb876c01ceea0b544ec152b26e87413fe0ecdae7361b2",
+      "evaluation": {
+        "schema_version": "0.2.0",
+        "kind": "evaluation",
+        "model_id": "synthetic-renewal",
+        "run_id": "candidate",
+        "task": "classification",
+        "artifact_sha256": "9742a7005f6e12d3a00eb876c01ceea0b544ec152b26e87413fe0ecdae7361b2",
+        "policy_digest": "fec38d62ac95316a67c581b24cfec37ae09a812391727ce86bcdb15eeb6d9468",
+        "panel_digest": "9cc8da80bbfee3f98429d200c0cf627e2961b426074186ba87d1b9a29eb363d3",
+        "metric": "roc_auc",
+        "score": 0.8737250011135361,
+        "expected_rows": 300,
+        "predicted_rows": 300,
+        "data_checks": "passed",
+        "artifact_checks": "passed",
+        "trained_through": "2020-01-02T00:59:00Z",
+        "evaluation_start": "2020-01-01T00:03:00Z",
+        "evaluation_end": "2020-01-02T00:58:00Z",
+        "evaluated_at": "2026-12-18T18:58:15.952903Z"
+      },
+      "serving_mode": "frozen-tabular"
+    },
+    "reference_evaluation": {
+      "schema_version": "0.2.0",
+      "kind": "evaluation",
+      "model_id": "synthetic-renewal",
+      "run_id": "candidate",
+      "task": "classification",
+      "artifact_sha256": "f0945cab40313e408d5874626ee96e99f62e50206bc1c0642c4286c52c863bdf",
+      "policy_digest": "fec38d62ac95316a67c581b24cfec37ae09a812391727ce86bcdb15eeb6d9468",
+      "panel_digest": "9cc8da80bbfee3f98429d200c0cf627e2961b426074186ba87d1b9a29eb363d3",
+      "metric": "roc_auc",
+      "score": 0.5,
+      "expected_rows": 300,
+      "predicted_rows": 300,
+      "data_checks": "passed",
+      "artifact_checks": "passed",
+      "trained_through": "2020-01-02T00:59:00Z",
+      "evaluation_start": "2020-01-01T00:03:00Z",
+      "evaluation_end": "2020-01-02T00:58:00Z",
+      "evaluated_at": "2026-12-18T18:58:15.964903Z"
+    }
+  }
+}
