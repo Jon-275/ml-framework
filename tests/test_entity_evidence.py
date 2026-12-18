@@ -96,20 +96,20 @@ def test_missing_identifiers_or_mismatched_shapes_refuse_evidence() -> None:
 def test_single_unit_refused_and_unique_units_match_old_bootstrap() -> None:
     """Unidentified panels keep row sampling. A single mixed account gives no confidence."""
     y = np.array([1.0, 0.0] * 4)
-    args = (demo_policy(), y, y, 1 - y, {})
+    args = (demo_policy(), y, y, 1 - y, None)
     assert evidence.tabular_gain(*args, entities=["a"] * 8) is None
     unique = [str(i) for i in range(8)]
     assert evidence.tabular_gain(*args, entities=unique) == evidence.tabular_gain(*args)
 
 
-@pytest.mark.parametrize("metric", ["roc_auc", "mae", "brier"])
+@pytest.mark.parametrize("metric", ["roc_auc", "mae", "brier", "log_loss"])
 def test_unbalanced_histories_match_explicit_paired_expansion(metric: str) -> None:
     """Bootstrap by entire histories. Mixed-label accounts count once for each label."""
     template = demo_policy().model_dump()
     template["bootstrap_resamples"] = 200
     if metric == "mae":
         template.update(task="regression", direction="minimize", calibrated=None)
-    elif metric == "brier":
+    elif metric in ("brier", "log_loss"):
         template.update(direction="minimize", calibrated=True)
     template["metric"] = metric
     policy = PromotionPolicy.model_validate(template)

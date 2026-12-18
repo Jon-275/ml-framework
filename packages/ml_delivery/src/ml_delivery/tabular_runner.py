@@ -23,6 +23,7 @@ from ml_contracts import (
 )
 from ml_contracts.base import Digest, Identifier
 from ml_framework.data import table_digest
+from ml_framework.promotion_evidence import entity_keys
 from ml_framework.tabular import (
     ClusterDiagnostics,
     Clusterer,
@@ -212,6 +213,7 @@ def run_tabular(
                             "candidate": model_digest,
                             "reference": baseline_digest,
                         },
+                        entities=entity_keys(split.validation, manifest.spec.entity_columns),
                     )
                     if policy.schema_version == "0.2.0" and policy.mode == "automatic"
                     else None
