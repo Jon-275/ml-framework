@@ -59,7 +59,7 @@ _CLUSTERERS = algorithm_catalog.algorithm_ids("clustering", library="scikit-lear
 
 _EPILOG = """\
 local data and offline decisions:
-  init, inspect-data, freeze-data, plan, export-scores
+  init, inspect-data, freeze-data, profile-data, plan, export-scores
 classification and tabular runs:
   prepare-demo, demo, run, status, tabular-run, prepare-public, public-demo, cluster-demo
 forecasting:
