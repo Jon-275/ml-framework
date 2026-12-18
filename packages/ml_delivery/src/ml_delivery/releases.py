@@ -508,7 +508,9 @@ def promote_run(
             candidate=release,
             reference_evaluation=reference,
         )
-        return registry.apply(receipt, binding, active, fence=fence, policy=policy)
+        return registry._commit(
+            receipt, binding, active, fence=fence, policy=policy, recomputed=True
+        )
 
 
 def rollback(

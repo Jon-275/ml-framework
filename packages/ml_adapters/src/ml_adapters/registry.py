@@ -151,8 +151,21 @@ class ReleaseRegistry:
         release = Release.model_validate_json(row[0])
         receipt = ReleaseReceipt.model_validate_json(row[1])
         baseline = release.model.activation_baseline()
+        root = conn.execute(
+            """SELECT payload FROM release_events
+               WHERE json_extract(payload,'$.active.model_id')=?
+               AND json_extract(payload,'$.active.generation')=1
+               AND json_extract(payload,'$.activated')=1""",
+            [model_id],
+        ).fetchone()
+        original = ReleaseReceipt.model_validate_json(root[0]) if root else None
         if (
-            receipt.candidate != release
+            original is None
+            or original.reference_evaluation is None
+            or original.reference_evaluation.artifact_sha256 != baseline
+            or original.candidate is None
+            or original.candidate.model.activation_baseline() != baseline
+            or receipt.candidate != release
             or release.release_id != release_id
             or release.model.model_id != model_id
             or receipt.active is None
@@ -235,6 +248,15 @@ class ReleaseRegistry:
             or result["candidate"]["policy_digest"] != policy.digest()
         ):
             raise ValueError("activation evidence does not match the completed run")
+        recorded = result["decision"].get("gain")
+        if (
+            not recorded
+            or not decision.gain
+            or decision.gain.events != recorded["events"]
+            or decision.gain.units != recorded["units"]
+            or (not observed and result["decision"]["status"] != "eligible")
+        ):
+            raise ValueError("comparison evidence differs from the completed run")
         if observed:
             incumbent = self.authorized_release(after.model_id, observed.release_id, conn=conn)
             if (
@@ -298,6 +320,23 @@ class ReleaseRegistry:
         fence: LeaseFence | None = None,
         policy: PromotionPolicy | None = None,
     ) -> ReleaseReceipt:
+        """Replay an existing comparison or apply a verified rollback.
+
+        Fresh comparisons require the service to reconstruct both sides from
+        the artifacts. A caller-supplied statistic cannot authorize a write.
+        """
+        return self._commit(receipt, binding, expected, fence=fence, policy=policy)
+
+    def _commit(
+        self,
+        receipt: ReleaseReceipt,
+        binding: str,
+        expected: ActiveModel | None,
+        *,
+        recomputed: bool = False,
+        fence: LeaseFence | None = None,
+        policy: PromotionPolicy | None = None,
+    ) -> ReleaseReceipt:
         """Record ``receipt`` and, when it activates, move the active reference, atomically.
 
         One write transaction compares and sets the active reference against
@@ -319,6 +358,7 @@ class ReleaseRegistry:
             ValueError: the operation id binds other inputs, the active
                 generation changed, or the release or readback disagrees.
         """
+        receipt = ReleaseReceipt.model_validate(receipt)
         with self.journal._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             if fence is not None:
@@ -355,6 +395,8 @@ class ReleaseRegistry:
             )
             if observed != expected:
                 raise ValueError("active generation changed during comparison")
+            if receipt.action != "rollback" and not recomputed:
+                raise ValueError("New decisions must come from the comparison service")
             if receipt.activated:
                 self._check_activation(conn, receipt, observed, policy)
             if receipt.candidate is not None:

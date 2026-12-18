@@ -153,3 +153,47 @@ def test_raw_transition_cannot_restore_an_arbitrary_release(tmp_path: Path) -> N
         registry.apply(invalid, "binding", receipt.active)
     assert registry.active(draft.model_id) == receipt.active
     assert registry.receipt("invalid", "binding") is None
+
+
+def test_caller_cannot_edit_events_to_activate_a_retained_run(tmp_path: Path) -> None:
+    """Only the comparison service may submit a recomputed comparison."""
+    from ml_adapters.registry import ActiveModel
+    from ml_contracts import assess_candidate
+
+    snap = prepare_demo(tmp_path, 180)["database_snapshot"]
+    draft = demo_model(SnapshotStore(tmp_path / "snapshots").load(snap)[0].spec)
+    policy = demo_policy(min_events=30)
+    run_experiment(tmp_path, draft, policy, snap, "draft")
+    model = freeze_reference(tmp_path, draft, policy, "draft")
+    run_experiment(tmp_path, model, policy, snap, "candidate")
+    receipt = promote_run(tmp_path, model, policy, "candidate")
+    d = receipt.decision
+    assert d and d.gain and d.reason == "insufficient_events"
+    assert receipt.candidate and receipt.reference_evaluation
+    gain = d.gain.model_copy(update={"events": 30})
+    updated = assess_candidate(
+        policy,
+        receipt.candidate.evaluation,
+        receipt.reference_evaluation,
+        decided_at=d.decided_at,
+        gain=gain,
+    )
+    assert updated.status == "eligible"
+    active = ActiveModel(
+        model_id=model.model_id,
+        generation=1,
+        release_id=receipt.candidate.release_id,
+        predecessor_id=None,
+    )
+    forged = receipt.model_copy(
+        update={"operation_id": "forged", "decision": updated, "activated": True, "active": active}
+    )
+    registry = ReleaseRegistry(tmp_path / "control.sqlite")
+    with pytest.raises(ValueError, match="comparison service"):
+        registry.apply(forged, "arbitrary", None, policy=policy)
+    with pytest.raises(ValueError):
+        registry.apply(
+            forged.model_copy(update={"action": "other"}), "arbitrary", None, policy=policy
+        )
+    assert registry.active(model.model_id) is None
+    assert registry.receipt("forged", "arbitrary") is None

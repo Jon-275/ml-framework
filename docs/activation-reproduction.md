@@ -1,6 +1,6 @@
 # Can a draft become active?
 
-At [9e22694](https://github.com/Jon-275/ml-framework/commit/9e226945b0ba77cd42dccafcd37dec6be5422473), the answer is **yes in a local workspace**. This is the first acceptance test in the [refactor plan](refactor-plan.md). No deployment or customer data was involved.
+At [9e22694](https://github.com/Jon-275/ml-framework/commit/9e226945b0ba77cd42dccafcd37dec6be5422473), the answer is **yes in a local workspace**. This was the first upgrade regression test. No deployment or customer data was involved.
 
 ## Reproduce
 
