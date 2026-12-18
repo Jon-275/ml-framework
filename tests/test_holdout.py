@@ -1,0 +1,83 @@
+"""The reserved panel must independently support each active tabular release."""
+
+import sqlite3
+from datetime import UTC, datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+from ml_adapters.registry import ReleaseRegistry
+from ml_contracts import ModelContract, PromotionPolicy
+from ml_delivery.demo import demo_model, demo_policy, synthetic_dataset
+from ml_delivery.public_data import freeze_public
+from ml_delivery.releases import freeze_reference, promote_run
+from ml_delivery.runner import run_experiment
+from ml_framework.data import split_dataset
+
+
+def _fit(root: Path, flip: bool = False) -> tuple[ModelContract, PromotionPolicy, str]:
+    """Reserve the same 60 observations, optionally reversing only their outcomes."""
+    spec, frame = synthetic_dataset(300)
+    if flip:
+        test = split_dataset(frame, spec).test.index
+        frame.loc[test, "renewed"] = 1 - frame.loc[test, "renewed"]
+    snap = freeze_public(root, spec, frame, {}, datetime(2022, 1, 1, tzinfo=UTC))["csv_snapshot"]
+    draft = demo_model(spec)
+    policy = demo_policy(10).model_copy(update={"bootstrap_resamples": 200})
+    run_experiment(root, draft, policy, snap, "draft")
+    model = freeze_reference(root, draft, policy, "draft").model_copy(
+        update={"lifecycle": "active"}
+    )
+    result = run_experiment(root, model, policy, snap, "fit")
+    assert result.decision.status == "eligible"
+    return model, policy, snap
+
+
+def test_reserved_loss_holds_pointer_and_consumes_panel(tmp_path: Path) -> None:
+    model, policy, snap = _fit(tmp_path, flip=True)
+    receipt = promote_run(tmp_path, model, policy, "fit")
+    assert not receipt.activated and receipt.active is None
+    assert receipt.holdout and receipt.holdout.decision.reason == "no_improvement"
+    assert receipt.holdout.rows == 60
+    assert promote_run(tmp_path, model, policy, "fit") == receipt
+    run_experiment(tmp_path, model, policy, snap, "alias")
+    with pytest.raises(ValueError, match="already consumed"):
+        promote_run(tmp_path, model, policy, "alias")
+    development = model.model_copy(update={"lifecycle": "development"})
+    run_experiment(tmp_path, development, policy, snap, "retry")
+    with pytest.raises(ValueError, match="requires an active"):
+        promote_run(tmp_path, development, policy, "retry")
+    assert ReleaseRegistry(tmp_path / "control.sqlite").active(model.model_id) is None
+
+
+@settings(deadline=None, max_examples=4)
+@given(st.lists(st.booleans(), min_size=1, max_size=3))
+def test_crash_and_retry_are_atomic(failures: list[bool]) -> None:
+    with TemporaryDirectory() as folder:
+        root = Path(folder)
+        model, policy, _ = _fit(root)
+        db = root / "control.sqlite"
+        registry = ReleaseRegistry(db)
+        first = None
+        for crash in [*failures, False]:
+            with sqlite3.connect(db) as conn:
+                conn.execute("DROP TRIGGER IF EXISTS interrupt")
+                if crash:
+                    conn.execute(
+                        "CREATE TRIGGER interrupt BEFORE INSERT ON release_events BEGIN SELECT RAISE(ABORT,'crash'); END"
+                    )
+            if crash and first is None:
+                with pytest.raises(sqlite3.IntegrityError):
+                    promote_run(root, model, policy, "fit")
+                assert registry.active(model.model_id) is None
+                continue
+            receipt = promote_run(root, model, policy, "fit")
+            assert receipt.activated and receipt.active and receipt.active.generation == 1
+            assert receipt.holdout and receipt.holdout.decision.status == "eligible"
+            assert registry.active(model.model_id) == receipt.active
+            first = first or receipt
+            assert first == receipt
+        with sqlite3.connect(db) as conn:
+            assert conn.execute("SELECT count(*) FROM reserved_claims").fetchone() == (60,)
