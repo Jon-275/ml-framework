@@ -1636,12 +1636,9 @@ class Scheduler:
                         "Update the model with schedule-add --replace."
                     ),
                 }
-            if (
-                receipt.decision is not None
-                and receipt.decision.status == "blocked"
-                and receipt.decision.reason != "policy_disabled"
-            ):
-                raise ActivationBlockedError(receipt.decision.reason)
+            outcome = receipt.holdout.decision if receipt.holdout else receipt.decision
+            if outcome and outcome.status == "blocked" and outcome.reason != "policy_disabled":
+                raise ActivationBlockedError(outcome.reason)
         self.checkpoint(key, "activation_recorded")
         return {
             "state": "succeeded",

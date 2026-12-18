@@ -20,6 +20,7 @@ from ml_adapters.registry import (
     ReleaseReceipt,
     ReleaseRegistry,
     ReservedReview,
+    UndefinedReview,
 )
 from ml_adapters.snapshots import SnapshotStore
 from ml_adapters.tabular import TabularStore
@@ -321,7 +322,7 @@ def _reserved_review(
     candidate: EvaluationRecord,
     reference: EvaluationRecord,
     incumbent: Release | None,
-) -> tuple[ReservedReview, tuple[str, ...]]:
+) -> tuple[ReservedReview | UndefinedReview, tuple[str, ...]]:
     """Test unchanged artifacts once on the reserved rows after validation succeeds."""
     spec = model.dataset
     frame = split.test
@@ -350,6 +351,10 @@ def _reserved_review(
     panel = canonical_digest(
         {"role": "reserved", "split": split.digest, "rows": table_digest(frame, spec)}
     )
+    if model.algorithm.task == "classification" and frame[spec.target].nunique() < 2:
+        return UndefinedReview(
+            rows=len(frame), panel_digest=panel, membership=canonical_digest([*sorted(claims)])
+        ), claims
     audit = replace(split, validation=frame)
 
     def rescore(record: EvaluationRecord) -> tuple[EvaluationRecord, np.ndarray, np.ndarray]:
