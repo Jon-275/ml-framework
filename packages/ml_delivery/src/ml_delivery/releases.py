@@ -26,10 +26,11 @@ from ml_contracts import (
     canonical_digest,
 )
 from ml_framework.algorithms import Classifier, probabilities
-from ml_framework.data import keys, split_dataset, table_digest
+from ml_framework.data import DatasetSplit, keys, split_dataset, table_digest
 from ml_framework.forecasting import ForecastArtifact, forecast_rows_digest
 from ml_framework.frozen_forecast import frozen_forecast
 from ml_framework.outputs import prediction_digest
+from ml_framework.promotion_evidence import entity_keys
 from ml_framework.tabular import Regressor, regression_values
 from ml_framework.tabular_outputs import tabular_digest
 from pydantic import JsonValue
@@ -178,7 +179,7 @@ def _tabular_evidence(
     workspace: Path,
     model: ModelContract,
     template: EvaluationRecord,
-    frame: pd.DataFrame,
+    split: DatasetSplit,
     artifact: str,
     incumbent: Release | None = None,
 ) -> tuple[EvaluationRecord, np.ndarray, np.ndarray]:
@@ -191,7 +192,6 @@ def _tabular_evidence(
     Raises:
         ValueError: the incumbent is incompatible or trained on the panel's period.
     """
-    split = split_dataset(frame, model.dataset)
     if incumbent:
         if (
             incumbent.model.dataset.digest() != model.dataset.digest()
@@ -453,14 +453,15 @@ def promote_run(
                 result.baseline, EvaluationRecord
             ):
                 raise ValueError("invalid tabular evidence")
+            split = split_dataset(frame, model.dataset)
             candidate, observed, candidate_values = _tabular_evidence(
-                workspace, model, result.candidate, frame, result.candidate.artifact_sha256
+                workspace, model, result.candidate, split, result.candidate.artifact_sha256
             )
             reference, _, reference_values = _tabular_evidence(
                 workspace,
                 model,
                 result.candidate,
-                frame,
+                split,
                 incumbent.artifact_sha256 if incumbent else result.baseline.artifact_sha256,
                 incumbent,
             )
@@ -471,6 +472,7 @@ def promote_run(
                     candidate_values,
                     reference_values,
                     _seed_material(candidate, reference),
+                    entities=entity_keys(split.validation, model.dataset.entity_columns),
                 )
         if not np.isclose(candidate.score, result.candidate.score, rtol=1e-10, atol=1e-12):
             raise ValueError("saved candidate metric does not match recomputed score")

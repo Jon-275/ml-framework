@@ -124,6 +124,84 @@
         "m4"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "e1",
+      "title": "Count independent entities and reconcile score exports",
+      "tier": 1,
+      "files": [
+        "packages/ml_*/**",
+        "tests/**",
+        "docs/**",
+        "README.md",
+        ".devloop/tasks.json",
+        "pyproject.toml",
+        "uv.lock",
+        "scripts/**"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q tests/test_entity_evidence.py tests/test_partition_export.py tests/test_promotion_evidence.py tests/test_m2_data_roundtrip.py",
+      "depends_on": [],
+      "timeout": 3600
+    },
+    {
+      "id": "e2",
+      "title": "Verify the reserved tabular cohort before activation",
+      "tier": 1,
+      "files": [
+        "packages/ml_*/**",
+        "tests/**",
+        "docs/**",
+        "README.md",
+        ".devloop/tasks.json",
+        "pyproject.toml",
+        "uv.lock",
+        "scripts/**"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q tests/test_holdout.py tests/test_m1_activation_and_install.py tests/test_previous_release.py tests/test_automation.py",
+      "depends_on": [
+        "e1"
+      ],
+      "timeout": 3600
+    },
+    {
+      "id": "e3",
+      "title": "Replay historical features and compare fixed call lists",
+      "tier": 1,
+      "files": [
+        "packages/ml_*/**",
+        "tests/**",
+        "docs/**",
+        "README.md",
+        ".devloop/tasks.json",
+        "pyproject.toml",
+        "uv.lock",
+        "scripts/**"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q tests/test_history.py tests/test_business_baseline.py",
+      "depends_on": [],
+      "timeout": 3600
+    },
+    {
+      "id": "e4",
+      "title": "Track outcomes and verify the local release",
+      "tier": 1,
+      "files": [
+        "packages/ml_*/**",
+        "tests/**",
+        "docs/**",
+        "README.md",
+        ".devloop/tasks.json",
+        "pyproject.toml",
+        "uv.lock",
+        "scripts/**"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q tests/test_monitoring.py tests/test_standalone.py tests/test_m4_delivery_recovery.py",
+      "depends_on": [
+        "e1",
+        "e2",
+        "e3"
+      ],
+      "timeout": 3600
     }
   ]
 }
