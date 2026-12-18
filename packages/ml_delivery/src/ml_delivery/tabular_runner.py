@@ -8,7 +8,7 @@ from typing import Literal, cast
 
 import numpy as np
 from ml_adapters.artifacts import ArtifactStore
-from ml_adapters.control import RunJournal, coordinator_lock, model_job_lock
+from ml_adapters.control import coordinator_lock, model_job_lock
 from ml_adapters.snapshots import SnapshotStore
 from ml_adapters.tabular import TabularStore
 from ml_contracts import (
@@ -22,7 +22,6 @@ from ml_contracts import (
     canonical_digest,
 )
 from ml_contracts.base import Digest, Identifier
-from ml_contracts.errors import withheld_error
 from ml_framework.data import table_digest
 from ml_framework.tabular import (
     ClusterDiagnostics,
@@ -36,6 +35,7 @@ from ml_framework.tabular import (
 )
 from ml_framework.tabular_outputs import tabular_digest
 
+from .execution import Execution
 from .promotion_evidence import tabular_gain
 from .runner import (
     NotReusable,
@@ -106,24 +106,22 @@ def run_tabular(
         if manifest.spec.digest() != contract.dataset.digest():
             raise ValueError("snapshot dataset contract does not match model")
         runtime = runtime_digest()
-        binding = canonical_digest(
+        artifacts = ArtifactStore(workspace / "artifacts")
+        store = TabularStore(workspace / "analytics.duckdb", task)
+        not_reusable: NotReusable | None = "factory_plugin" if factory_built(contract) else None
+        execution = Execution(
+            workspace,
+            identity,
             {
                 "model": contract.digest(),
                 "snapshot": manifest.digest(),
                 "runtime": runtime,
                 "policy": policy.digest() if policy else None,
                 "kind": "tabular",
-            }
-        )
-        journal = RunJournal(workspace / "control.sqlite")
-        artifacts = ArtifactStore(workspace / "artifacts")
-        store = TabularStore(workspace / "analytics.duckdb", task)
-        not_reusable: NotReusable | None = "factory_plugin" if factory_built(contract) else None
-        attempt = journal.begin(
-            run_id,
-            binding,
+            },
             reusable=not_reusable is None or promoted(workspace, contract.model_id, run_id),
         )
+        attempt = execution.start
         if attempt.cached_json is not None:
             previous = TabularRunResult.model_validate_json(attempt.cached_json)
             artifacts.verify(previous.artifact_sha256)
@@ -136,7 +134,7 @@ def run_tabular(
             ):
                 raise ValueError("completed tabular output no longer matches evidence")
             return previous
-        try:
+        with execution:
             candidate, reference, decision, diagnostics = None, None, None, None
             baseline_digest = None
             if task == "regression":
@@ -263,10 +261,7 @@ def run_tabular(
                 selection_status="disabled" if task == "clustering" else "compared",
                 not_reusable=not_reusable,
             )
-            journal.finish(run_id, attempt.attempt, result.model_dump_json())
+            execution.finish(result.model_dump_json())
             if not_reusable is not None:
                 record_fresh_factory_run(workspace, run_id, result.artifact_sha256)
             return result
-        except BaseException as error:
-            journal.fail(run_id, attempt.attempt, withheld_error(error))
-            raise

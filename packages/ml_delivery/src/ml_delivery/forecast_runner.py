@@ -10,7 +10,7 @@ from typing import Literal
 import numpy as np
 import pandas as pd
 from ml_adapters.artifacts import ArtifactStore
-from ml_adapters.control import RunJournal, coordinator_lock, model_job_lock
+from ml_adapters.control import coordinator_lock, model_job_lock
 from ml_adapters.forecast_predictions import ForecastStore
 from ml_adapters.snapshots import SnapshotStore
 from ml_contracts import (
@@ -28,7 +28,6 @@ from ml_contracts import (
     canonical_digest,
 )
 from ml_contracts.base import Digest, Identifier
-from ml_contracts.errors import withheld_error
 from ml_framework import algorithm_catalog
 from ml_framework.forecast_models import alias_warning, forecaster_id
 from ml_framework.forecasting import (
@@ -39,6 +38,7 @@ from ml_framework.forecasting import (
     rolling_backtest,
 )
 
+from .execution import Execution
 from .promotion_evidence import forecast_gain
 from .runner import RunIdentity, runtime_digest
 
@@ -269,7 +269,11 @@ def run_forecast(
                 + ("; ".join(differences) or "the schemas differ")
             )
         runtime = forecast_runtime_digest()
-        binding = canonical_digest(
+        artifacts = ArtifactStore(workspace / "artifacts")
+        outputs = ForecastStore(workspace / "analytics.duckdb")
+        execution = Execution(
+            workspace,
+            identity,
             {
                 "model": model.digest(),
                 "snapshot": manifest.digest(),
@@ -277,12 +281,9 @@ def run_forecast(
                 "plan": plan.digest(),
                 "runtime": runtime,
                 "kind": "forecast",
-            }
+            },
         )
-        journal = RunJournal(workspace / "control.sqlite")
-        artifacts = ArtifactStore(workspace / "artifacts")
-        outputs = ForecastStore(workspace / "analytics.duckdb")
-        attempt = journal.begin(identity.run_id, binding)
+        attempt = execution.start
         if attempt.cached_json is not None:
             previous = ForecastRunResult.model_validate_json(attempt.cached_json)
             artifacts.verify(previous.candidate.artifact_sha256)
@@ -294,7 +295,7 @@ def run_forecast(
             ):
                 raise ValueError("cached forecast rows do not match evidence")
             return previous
-        try:
+        with execution:
             baseline = AlgorithmSpec(
                 algorithm_id="seasonal-naive",
                 implementation_version=algorithm_catalog.library_version("seasonal-naive"),
@@ -356,8 +357,5 @@ def run_forecast(
                 algorithm_id=algorithm_id,
                 warnings=() if alias is None else (alias,),
             )
-            journal.finish(run_id, attempt.attempt, result.model_dump_json())
+            execution.finish(result.model_dump_json())
             return result
-        except BaseException as error:
-            journal.fail(run_id, attempt.attempt, withheld_error(error))
-            raise
