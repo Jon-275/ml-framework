@@ -50,3 +50,28 @@ The build creates five wheels under `dist/`. Install them together in a Python
 3.12 environment. This repository is the source for all five packages. GTM
 Toolkit imports a reviewed commit with its own `scripts/ml_release.py` and checks
 the pinned source offline. See [NOTICE](NOTICE) for the extraction point.
+
+## Upgrading a workspace
+
+Stop all workers sharing a control database before changing their environment.
+Keep a copy of the workspace and the previous environment. A draft can still train
+and report a comparison. It cannot activate, serve or become a rollback target.
+An old receipt remains readable. If an old draft is active, suspend scoring and
+restore a verified predecessor or use a clean workspace with an eligible version.
+
+For a local exercise, follow the [draft reproduction](docs/activation-reproduction.md)
+through training. To inspect the reference from that completed run, use the same
+workspace and contract paths.
+
+```sh
+.venv/bin/ml-delivery --workspace "$ws" freeze-reference \
+  --model "$model" --policy "$policy" --run-id candidate
+```
+
+Inspect the printed development contract and the reference before saving it
+under a new filename. Train it with a new run ID and use that contract for
+activation. This local workflow does not approve a production deployment.
+
+Run `uv sync --locked` and `.venv/bin/python scripts/verify_install.py` to verify
+direct and source-archive builds. The report under `work/` records wheel hashes,
+package inventories, import time and peak memory on the current machine.
