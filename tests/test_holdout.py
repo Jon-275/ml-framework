@@ -17,12 +17,18 @@ from ml_delivery.runner import run_experiment
 from ml_framework.data import split_dataset
 
 
-def _fit(root: Path, flip: bool = False) -> tuple[ModelContract, PromotionPolicy, str]:
+def _fit(
+    root: Path, flip: bool = False, single: bool = False
+) -> tuple[ModelContract, PromotionPolicy, str]:
     """Reserve the same 60 observations, optionally reversing only their outcomes."""
     spec, frame = synthetic_dataset(300)
-    if flip:
-        test = split_dataset(frame, spec).test.index
-        frame.loc[test, "renewed"] = 1 - frame.loc[test, "renewed"]
+    if flip or single:
+        parts = split_dataset(frame, spec)
+        test = frame.account_id.isin(parts.test.account_id)
+        frame.loc[test, "renewed"] = 0 if single else 1 - frame.loc[test, "renewed"]
+        changed = split_dataset(frame, spec)
+        assert parts.train.equals(changed.train)
+        assert parts.validation.equals(changed.validation)
     snap = freeze_public(root, spec, frame, {}, datetime(2022, 1, 1, tzinfo=UTC))["csv_snapshot"]
     draft = demo_model(spec)
     policy = demo_policy(10).model_copy(update={"bootstrap_resamples": 200})
@@ -102,7 +108,7 @@ def test_regression_checks_readback_of_reserved_claims(tmp_path: Path) -> None:
     run_tabular(tmp_path, model, snap, "fit", policy)
     receipt = promote_run(tmp_path, model, policy, "fit")
     assert receipt.activated and receipt.holdout and receipt.active
-    assert receipt.holdout.candidate.metric == "mae"
+    assert receipt.holdout.decision.status == "eligible"
     db = tmp_path / "control.sqlite"
     registry = ReleaseRegistry(db)
     assert (
@@ -114,3 +120,38 @@ def test_regression_checks_readback_of_reserved_claims(tmp_path: Path) -> None:
         registry.authorized_release(model.model_id, receipt.active.release_id)
     with pytest.raises(ValueError, match="reserved"):
         promote_run(tmp_path, model, policy, "fit")
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "DROP TABLE reserved_claims",
+        "DELETE FROM reserved_claims WHERE rowid=1",
+        "UPDATE release_events SET payload=json_remove(payload,'$.holdout')",
+        "DELETE FROM release_events",
+    ],
+)
+def test_incomplete_history_prevents_reuse(tmp_path: Path, fault: str) -> None:
+    model, policy, snap = _fit(tmp_path, True)
+    assert not promote_run(tmp_path, model, policy, "fit").activated
+    with sqlite3.connect(tmp_path / "control.sqlite") as conn:
+        conn.execute(fault)
+    with pytest.raises(ValueError, match="reserved"):
+        promote_run(tmp_path, model, policy, "fit")
+    for stage in ("development", "active"):
+        trial = model.model_copy(update={"lifecycle": stage})
+        run_experiment(tmp_path, trial, policy, snap, stage)
+        with pytest.raises(ValueError, match="reserved"):
+            promote_run(tmp_path, trial, policy, stage)
+    assert ReleaseRegistry(tmp_path / "control.sqlite").active(model.model_id) is None
+
+
+def test_one_class_consumed_without_fabricating_auc(tmp_path: Path) -> None:
+    model, policy, _ = _fit(tmp_path, single=True)
+    receipt = promote_run(tmp_path, model, policy, "fit")
+    assert receipt.holdout and receipt.holdout.decision.status == "blocked"
+    assert receipt.holdout.decision.reason == "only_one_class"
+    assert receipt.active is None and not receipt.activated
+    assert promote_run(tmp_path, model, policy, "fit") == receipt
+    with pytest.raises(ValueError, match="already consumed"):
+        promote_run(tmp_path, model, policy, "fit", "second")

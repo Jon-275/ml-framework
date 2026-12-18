@@ -381,11 +381,19 @@ def _comparison(result: RunResult, policy: PromotionPolicy, counts: dict[str, in
     gain = decision.gain
     evidence = "The run has no recorded gain estimate or confidence bound."
     if gain:
+        usable = result.usable_resamples
+        if usable is not None and usable > gain.resamples:
+            raise ValueError("invalid recorded bootstrap count")
+        detail = (
+            "Usable and omitted counts unavailable."
+            if usable is None
+            else f"{usable} usable, {gain.resamples - usable} omitted."
+        )
         evidence = (
             f"Recorded support was {gain.units} units and {gain.events} events. "
             "Check the original resampling method before treating units as distinct accounts. "
             f"Gain {gain.gain:.6g}, one-sided {100 * (1 - gain.alpha):.6g}% lower bound "
-            f"{gain.lower_bound:.6g} from {gain.resamples} resamples."
+            f"{gain.lower_bound:.6g}. {gain.resamples} attempted resamples. {detail}"
         )
     action = {
         "better_candidate": "Check the business rule on independent held-out outcomes.",

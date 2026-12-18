@@ -33,7 +33,7 @@ from ml_framework.data import table_digest
 from ml_framework.outputs import prediction_digest
 from ml_framework.promotion_evidence import entity_keys
 from ml_framework.training import fit_binary, score_binary
-from pydantic import JsonValue
+from pydantic import Field, JsonValue
 
 from .execution import Execution
 from .execution import RunIdentity as RunIdentity
@@ -66,6 +66,7 @@ class RunResult(Contract):
     #: Why this result must not be reused: ``factory_plugin`` when a registered
     #: ``factory=`` plug-in built the model (see :func:`factory_built`).
     not_reusable: NotReusable | None = None
+    usable_resamples: int | None = Field(default=None, ge=0, exclude_if=lambda x: x is None)
 
 
 #: Factory plug-in runs this process produced: (workspace, run id) -> artifact.
@@ -325,6 +326,7 @@ def run_experiment(
                     }
                 )
             )
+            draws: list[int] = []
             gain = (
                 tabular_gain(
                     policy,
@@ -333,6 +335,7 @@ def run_experiment(
                     values[1],
                     {"panel": panel, "candidate": model_digest, "reference": baseline_digest},
                     entities=entities,
+                    record_usable=draws.append,
                 )
                 if policy.schema_version == "0.2.0" and policy.mode == "automatic"
                 else None
@@ -361,6 +364,7 @@ def run_experiment(
                 baseline=baseline,
                 decision=decision,
                 not_reusable=not_reusable,
+                usable_resamples=draws[0] if draws else None,
             )
             execution.finish(result.model_dump_json())
             if not_reusable is not None:
