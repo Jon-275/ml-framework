@@ -290,3 +290,87 @@ def test_rollback_when_evidence_reader_fails_stops_after_restart(
     assert stopped.state == "manual" and stopped.generation == 3
     assert stopped.approval is None
     assert open_trial(tmp_path, evidence).active() is None
+
+
+@pytest.mark.parametrize("after_publish", [False, True])
+def test_setup_restarts_only_for_original_scope(
+    tmp_path: Path,
+    evidence: dict[str, Evidence],
+    monkeypatch: pytest.MonkeyPatch,
+    after_publish: bool,
+) -> None:
+    """Crash before or after stage creation but before the controller commits readiness."""
+    from ml_adapters.staging import SQLiteStage
+    from ml_delivery import staging
+
+    class Interrupted(SQLiteStage):
+        def __init__(self, path: Path, *, initialize: bool, token: str | None = None) -> None:
+            if after_publish:
+                super().__init__(path, initialize=initialize, token=token)
+            raise TimeoutError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(staging, "SQLiteStage", Interrupted)
+        with pytest.raises(TimeoutError):
+            open_trial(tmp_path, evidence)
+    assert (tmp_path / "stage.sqlite").exists() == after_publish
+    with pytest.raises(ValueError, match="Wrong tenant"):
+        Rehearsal(
+            tmp_path,
+            tenant="other",
+            target="forecast",
+            operator="ops",
+            reviewer="reviewer",
+            resolve=evidence.__getitem__,
+        )
+    restarted = open_trial(tmp_path, evidence)
+    prepare(restarted, evidence["first"])
+    assert restarted.candidate("first").evidence == evidence["first"]
+
+
+def test_pending_setup_rejects_foreign_or_populated_stage(
+    tmp_path: Path, evidence: dict[str, Evidence]
+) -> None:
+    """A valid name or a complete schema alone cannot establish ownership."""
+    trial = open_trial(tmp_path, evidence)
+    with closing(connect_sqlite(trial.path)) as db, db:
+        db.execute("UPDATE stage_setup SET ready=0")
+    with closing(connect_sqlite(tmp_path / "stage.sqlite")) as db, db:
+        db.execute("INSERT INTO writes VALUES('other','x','y')")
+    with pytest.raises(ValueError, match="not empty"):
+        open_trial(tmp_path, evidence)
+    with closing(connect_sqlite(tmp_path / "stage.sqlite")) as db, db:
+        db.execute("DELETE FROM writes")
+        db.execute("UPDATE owner SET token='foreign'")
+    with pytest.raises(ValueError, match="Unclaimed"):
+        open_trial(tmp_path, evidence)
+    with closing(connect_sqlite(trial.path)) as db, db:
+        db.execute("DELETE FROM stage_setup")
+    with pytest.raises(ValueError, match="Unclaimed"):
+        open_trial(tmp_path, evidence)
+
+
+def test_setup_legacy_and_missing_stage(tmp_path: Path, evidence: dict[str, Evidence]) -> None:
+    """Read a pre-token workspace but never recreate a missing destination."""
+    trial = open_trial(tmp_path, evidence)
+    prepare(trial, evidence["first"])
+    with closing(connect_sqlite(trial.path)) as db, db:
+        db.execute("DROP TABLE stage_setup")
+    path = tmp_path / "stage.sqlite"
+    with closing(connect_sqlite(path)) as db, db:
+        db.execute("DROP TABLE owner")
+    assert open_trial(tmp_path, evidence).candidate("first").evidence == evidence["first"]
+    path.rename(tmp_path / "moved.sqlite")
+    with pytest.raises(ValueError, match="missing"):
+        open_trial(tmp_path, evidence)
+    assert not path.exists()
+
+
+def test_simultaneous_initializers_share_one_claim(
+    tmp_path: Path, evidence: dict[str, Evidence]
+) -> None:
+    """A second opener can finish setup while the first waits for its lock."""
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        trials = list(pool.map(lambda _: open_trial(tmp_path, evidence), range(2)))
+    prepare(trials[0], evidence["first"])
+    assert trials[1].candidate("first").evidence == evidence["first"]

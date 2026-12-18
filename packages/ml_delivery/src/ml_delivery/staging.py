@@ -4,6 +4,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from sqlite3 import Connection
+from uuid import uuid4
 
 from ml_adapters.staging import Destination, SQLiteStage, transaction
 from ml_contracts.base import Contract, Identifier
@@ -57,20 +58,49 @@ class Rehearsal:
         stage = workspace / "stage.sqlite"
         with transaction(self.path) as db:
             db.execute("CREATE TABLE IF NOT EXISTS scope(config TEXT PRIMARY KEY)")
+            db.execute("""CREATE TABLE IF NOT EXISTS stage_setup(
+                        token TEXT PRIMARY KEY NOT NULL, ready INTEGER NOT NULL)""")
             prior = db.execute("SELECT config FROM scope").fetchone()
             if prior and prior[0] != self.scope.digest():
                 raise ValueError("Wrong tenant, target or roles")
             if prior is None:
-                if stage.exists():
+                if stage.exists() or stage.is_symlink():
                     raise ValueError("Unclaimed stage. Reconcile before continuing.")
                 db.execute("INSERT INTO scope VALUES(?)", (self.scope.digest(),))
+                db.execute("INSERT INTO stage_setup VALUES(?,0)", (uuid4().hex,))
                 db.execute("""CREATE TABLE attempts(run TEXT, attempt TEXT, evidence TEXT,
                              receipt TEXT, PRIMARY KEY(run,attempt))""")
                 db.execute("""CREATE TABLE approvals(id TEXT PRIMARY KEY, payload TEXT NOT NULL,
                              revocation TEXT)""")
                 db.execute("""CREATE TABLE history(generation INTEGER PRIMARY KEY,
                              payload TEXT NOT NULL)""")
-            self.destination: Destination = SQLiteStage(stage, initialize=prior is None)
+
+        # Reserve the scope before publishing any stage file. A concurrent opener
+        # may have finished setup by the time we acquire the control lock again.
+        with transaction(self.path) as db:
+            if db.execute("SELECT config FROM scope").fetchall() != [(self.scope.digest(),)]:
+                raise ValueError("Wrong tenant, target or roles")
+            setup = db.execute("SELECT token,ready FROM stage_setup").fetchall()
+            if not setup:  # Existing scoped workspaces predate setup tokens.
+                legacy = SQLiteStage(stage, initialize=False)
+                legacy.verify_legacy()
+                self.destination: Destination = legacy
+                return
+            if len(setup) != 1 or setup[0][1] not in (0, 1):
+                raise ValueError("Ambiguous staging setup")
+            token, ready = setup[0]
+            if not ready and any(
+                db.execute(query).fetchone()
+                for query in (
+                    "SELECT 1 FROM attempts",
+                    "SELECT 1 FROM approvals",
+                    "SELECT 1 FROM history",
+                )
+            ):
+                raise ValueError("Pending stage has prior activity")
+            self.destination = SQLiteStage(stage, initialize=not ready, token=token)
+            if not ready:
+                db.execute("UPDATE stage_setup SET ready=1 WHERE token=?", (token,))
 
     def _verify(self, evidence: Evidence) -> None:
         if (

@@ -2,8 +2,10 @@
 
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
+from os import link
 from pathlib import Path
 from sqlite3 import Connection
+from tempfile import TemporaryDirectory
 from typing import Protocol
 
 from ml_contracts.sqlite import connect_sqlite
@@ -56,19 +58,74 @@ def _read(db: Connection, evidence: Evidence, attempt_id: str) -> Receipt | None
     )
 
 
+_SCORES = (
+    "CREATE TABLE scores(run TEXT, identity TEXT, payload TEXT NOT NULL, "
+    "PRIMARY KEY(run, identity))"
+)
+_WRITES = (
+    "CREATE TABLE writes(run TEXT, attempt TEXT, evidence TEXT NOT NULL, PRIMARY KEY(run,attempt))"
+)
+_OWNER = "CREATE TABLE owner(token TEXT PRIMARY KEY)"
+
+
+def _publish(path: Path, token: str) -> None:
+    """A crash leaves either no stage or a complete, uniquely claimed database."""
+    with TemporaryDirectory(dir=path.parent) as folder:
+        draft = Path(folder) / "draft.sqlite"
+        with closing(connect_sqlite(draft, wal=False, synchronous="FULL")) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            for statement in (_SCORES, _WRITES, _OWNER):
+                db.execute(statement)
+            db.execute("INSERT INTO owner VALUES(?)", (token,))
+        link(draft, path)  # Never replace a pre-existing file.
+
+
+def _check_setup(path: Path, token: str, pending: bool) -> None:
+    """Read the complete schema and binding before accepting a restart."""
+    with closing(connect_sqlite(path, read_only=True)) as db, db:
+        db.execute("BEGIN")
+        schema = {r[0] for r in db.execute("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL")}
+        if schema != {_SCORES, _WRITES, _OWNER} or db.execute(
+            "SELECT token FROM owner"
+        ).fetchall() != [(token,)]:
+            raise ValueError("Unclaimed stage. Reconcile before continuing.")
+        if pending and (
+            db.execute("SELECT 1 FROM scores").fetchone()
+            or db.execute("SELECT 1 FROM writes").fetchone()
+        ):
+            raise ValueError("Pending stage is not empty. Reconcile before continuing.")
+
+
 class SQLiteStage:
     """The rehearsal owns one isolated database per tenant and target."""
 
-    def __init__(self, path: Path, *, initialize: bool) -> None:
+    def __init__(self, path: Path, *, initialize: bool, token: str | None = None) -> None:
         self.path = path
-        if initialize:
+        if path.is_symlink():
+            raise ValueError("Unclaimed stage. Reconcile before continuing.")
+        if token is not None:
+            if initialize:
+                sidecars = (Path(str(path) + suffix) for suffix in ("-wal", "-shm", "-journal"))
+                if any(item.exists() or item.is_symlink() for item in sidecars):
+                    raise ValueError("Unclaimed stage sidecar. Reconcile before continuing.")
+                if not path.exists():
+                    _publish(path, token)
+            if not path.is_file():
+                raise ValueError("Staging database missing. Reconcile before retrying.")
+            _check_setup(path, token, initialize)
+        elif initialize:
             with transaction(path) as db:
-                db.execute("""CREATE TABLE IF NOT EXISTS scores(
-                    run TEXT, identity TEXT, payload TEXT NOT NULL, PRIMARY KEY(run, identity))""")
-                db.execute("""CREATE TABLE IF NOT EXISTS writes(
-                    run TEXT, attempt TEXT, evidence TEXT NOT NULL, PRIMARY KEY(run,attempt))""")
+                for statement in (_SCORES, _WRITES):
+                    db.execute(statement.replace("CREATE TABLE", "CREATE TABLE IF NOT EXISTS"))
         elif not path.is_file():
             raise ValueError("Staging database missing. Reconcile before retrying.")
+
+    def verify_legacy(self) -> None:
+        """A tokenized stage cannot be reopened as a pre-upgrade destination."""
+        with closing(connect_sqlite(self.path, read_only=True)) as db:
+            tables = {r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+            if tables != {"scores", "writes"}:
+                raise ValueError("Unclaimed stage. Reconcile before continuing.")
 
     def write(self, evidence: Evidence, rows: tuple[Score, ...], attempt_id: str) -> None:
         """Repeat certification writes without duplicating logical rows."""
