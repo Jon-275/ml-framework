@@ -1,0 +1,204 @@
+"""The D3 promotion test in ml_delivery: proper metrics and a paired-bootstrap gain (P2-2).
+
+Architecture review P2-2: the scheduler activated on one evaluation row and
+any point gain (``p_promotion.py``: AP 0.5001 vs 0.5 on 1 row was eligible).
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import numpy as np
+import pytest
+from ml_contracts import EvaluationRecord, ModelContract, PromotionPolicy, assess_candidate
+from ml_delivery.demo import demo_policy
+from ml_delivery.forecast_demo import forecast_policy
+from ml_delivery.models import PUBLIC_PROMOTION_TESTS, public_policy
+from ml_delivery.promotion_evidence import forecast_gain, score, tabular_gain
+
+ROOT = Path(__file__).resolve().parents[1]
+T0 = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+def _record(policy: PromotionPolicy, sha: str, value: float, rows: int) -> EvaluationRecord:
+    """An evaluation of artifact ``sha`` scoring ``value`` on a ``rows``-row panel."""
+    return EvaluationRecord(
+        schema_version=policy.schema_version,
+        model_id=policy.model_id,
+        run_id="r-1",
+        task="classification",
+        artifact_sha256=sha * 64,
+        policy_digest=policy.digest(),
+        panel_digest="c" * 64,
+        metric=policy.metric,
+        score=value,
+        expected_rows=rows,
+        predicted_rows=rows,
+        data_checks="passed",
+        artifact_checks="passed",
+        trained_through=T0,
+        evaluation_start=T0 + timedelta(days=1),
+        evaluation_end=T0 + timedelta(days=2),
+        evaluated_at=T0 + timedelta(days=3),
+    )
+
+
+def _decide(policy: PromotionPolicy, y: np.ndarray, cand: np.ndarray, ref: np.ndarray) -> str:
+    """The reason of the decision on outcomes ``y`` with scores ``cand`` vs ``ref``."""
+    estimate = tabular_gain(policy, y, cand, ref, {"case": len(y)})
+    decision = assess_candidate(
+        policy,
+        _record(policy, "a", score(policy.metric, y, cand), len(y)),
+        _record(policy, "b", score(policy.metric, y, ref), len(y)),
+        decided_at=T0 + timedelta(days=4),
+        gain=estimate,
+    )
+    return decision.reason
+
+
+def test_the_probe_case_of_one_row_and_a_tiny_gain_no_longer_activates() -> None:
+    """P2-2 reproduction: a tiny panel and a noise-level gain retain the incumbent."""
+    policy = demo_policy()
+    rng = np.random.default_rng(1)
+    y = np.array([0, 1] * 3, dtype=np.float64)
+    reference = rng.uniform(size=6)
+    candidate = reference + rng.normal(0, 0.01, 6)
+    assert _decide(policy, y, candidate, reference) == "insufficient_events"
+
+
+def test_a_noise_level_gain_on_a_large_panel_is_not_significant() -> None:
+    """P2-2: enough events, but the bootstrap bound of a noise gain does not clear zero."""
+    policy = demo_policy()
+    rng = np.random.default_rng(2)
+    y = rng.integers(0, 2, 2_000).astype(np.float64)
+    reference = y * 0.3 + rng.uniform(size=2_000)
+    candidate = reference + rng.normal(0, 0.05, 2_000)
+    assert _decide(policy, y, candidate, reference) in {
+        "gain_not_significant",
+        "no_improvement",
+        "improvement_below_threshold",
+    }
+
+
+def test_a_clearly_better_candidate_activates() -> None:
+    """P2-2: a large, consistent gain on enough events is eligible."""
+    policy = demo_policy()
+    rng = np.random.default_rng(3)
+    y = rng.integers(0, 2, 1_000).astype(np.float64)
+    reference = rng.uniform(size=1_000)
+    candidate = y * 0.6 + rng.uniform(size=1_000) * 0.4
+    assert _decide(policy, y, candidate, reference) == "better_candidate"
+
+
+def test_the_gain_is_reproducible_and_oriented_so_positive_is_better() -> None:
+    """The seed comes from the evidence; an error metric's gain is reference minus candidate."""
+    policy = public_policy(_bike_model())
+    rng = np.random.default_rng(4)
+    y = rng.normal(100, 10, 2_000)
+    first = tabular_gain(policy, y, y + 1.0, y + 3.0, {"run": "x"})
+    assert first == tabular_gain(policy, y, y + 1.0, y + 3.0, {"run": "x"})
+    assert first is not None
+    assert first.gain == pytest.approx(2.0) and 0 < first.lower_bound <= first.gain
+    assert (first.events, first.units, first.resamples) == (2_000, 2_000, 1_000)
+
+
+def test_classification_events_are_the_rarer_class() -> None:
+    """D3: a classifier's events are its positives when they are rarer."""
+    policy = demo_policy()
+    y = np.array([1] * 40 + [0] * 960, dtype=np.float64)
+    estimate = tabular_gain(policy, y, y * 0.9, np.full(1_000, 0.5), {"case": "rare"})
+    assert estimate is not None
+    assert estimate.events == 40
+
+
+def test_the_forecast_gain_is_bootstrapped_over_series() -> None:
+    """D3: MASE is a mean over series, so series are the resampling units."""
+    policy = forecast_policy()
+    candidate = np.array([0.9, 1.0, 1.1, 0.95] * 5)
+    reference = candidate + 0.2
+    estimate = forecast_gain(policy, candidate, reference, 1_440, {"case": "forecast"})
+    assert estimate is not None
+    assert (estimate.units, estimate.events) == (20, 1_440)
+    assert estimate.gain == pytest.approx(0.2) and estimate.lower_bound == pytest.approx(0.2)
+
+
+@pytest.mark.parametrize(
+    "metric,expected",
+    [("brier", 0.0625), ("mae", 0.25), ("roc_auc", 1.0)],
+)
+def test_scores(metric: str, expected: float) -> None:
+    """The proper metrics score as defined."""
+    y = np.array([0.0, 1.0, 0.0, 1.0])
+    values = np.array([0.25, 0.75, 0.25, 0.75])
+    assert score(metric, y, values) == pytest.approx(expected)
+    assert score("log_loss", y, values) == pytest.approx(-np.log(0.75))
+
+
+def _bike_model() -> ModelContract:
+    """The committed bike ridge contract."""
+    return ModelContract.model_validate_json((ROOT / "models/bike/ridge.json").read_text())
+
+
+def test_the_committed_policies_carry_the_promotion_test() -> None:
+    """P2-2: every committed policy is 0.2.0 and sized per model, not minimum_rows=1."""
+    expected = {
+        "bank": (500, 0.005, "roc_auc"),
+        "bike": (1_000, 1.0, "mae"),
+        "electricity": (1_000, 0.01, "mase"),
+        "synthetic-renewal": (100, 0.02, "roc_auc"),
+    }
+    for name, (events, gain, metric) in expected.items():
+        policy = PromotionPolicy.model_validate_json(
+            (ROOT / "models" / name / "policy.json").read_text()
+        )
+        assert policy.schema_version == "0.2.0", name
+        assert (policy.min_events, policy.minimum_improvement, policy.metric) == (
+            events,
+            gain,
+            metric,
+        ), name
+        assert (policy.alpha, policy.bootstrap_resamples) == (0.05, 1_000)
+    for name, model_file in [("bank", "logistic-regression.json"), ("bike", "ridge.json")]:
+        model = ModelContract.model_validate_json((ROOT / "models" / name / model_file).read_text())
+        assert json.loads(public_policy(model).model_dump_json()) == json.loads(
+            (ROOT / "models" / name / "policy.json").read_text()
+        )
+        assert model.model_id in PUBLIC_PROMOTION_TESTS
+
+
+def test_a_single_class_panel_gives_no_evidence_and_a_clear_decision() -> None:
+    """Gemini: with one class only no AUC exists; no -inf bound, no crash, blocked."""
+    policy = demo_policy(min_events=1)
+    y = np.ones(200, dtype=np.float64)
+    rng = np.random.default_rng(5)
+    candidate, reference = rng.uniform(size=200), rng.uniform(size=200)
+    assert tabular_gain(policy, y, candidate, reference, {"case": "one class"}) is None
+    decision = assess_candidate(
+        policy,
+        _record(policy, "a", 0.5, 200),
+        _record(policy, "b", 0.5, 200),
+        decided_at=T0 + timedelta(days=4),
+        gain=None,
+    )
+    assert (decision.status, decision.reason) == ("blocked", "missing_gain_evidence")
+
+
+def test_a_panel_whose_every_resample_has_one_class_gives_no_evidence() -> None:
+    """Gemini: one positive in 200 rows; resamples that miss it are dropped, never -inf."""
+    from ml_delivery import promotion_evidence
+
+    policy = demo_policy(min_events=1)
+    y = np.zeros(3, dtype=np.float64)
+    y[0] = 1.0
+    values = np.array([0.9, 0.1, 0.2])
+
+    def one_class(index: np.ndarray) -> np.ndarray:
+        """Every resample is undefined."""
+        return np.full(len(index), np.nan)
+
+    assert np.isnan(promotion_evidence._lower_bound(3, one_class, 200, 0.05, 1))
+    assert promotion_evidence._estimate("roc_auc", 1, 3, 0.4, float("nan"), 0.05, 200) is None
+    estimate = tabular_gain(policy, y, values, values[::-1].copy(), {"case": "tiny"})
+    assert estimate is None or np.isfinite(estimate.lower_bound)

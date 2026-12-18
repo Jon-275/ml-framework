@@ -1,0 +1,16 @@
+{
+  "schema_version": "0.2.0",
+  "kind": "policy",
+  "policy_id": "electricity-forecast-accuracy-v1",
+  "model_id": "electricity-forecast",
+  "task": "forecasting",
+  "mode": "automatic",
+  "metric": "mase",
+  "direction": "minimize",
+  "minimum_improvement": 0.01,
+  "minimum_rows": 1,
+  "min_events": 1000,
+  "alpha": 0.05,
+  "bootstrap_resamples": 1000,
+  "calibrated": null
+}

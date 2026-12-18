@@ -1,0 +1,9 @@
+{
+  "policy_id": "electricity-accuracy-v1",
+  "model_id": "electricity-forecast",
+  "task": "forecasting",
+  "metric": "mase",
+  "direction": "minimize",
+  "minimum_improvement": 0.01,
+  "minimum_rows": 24
+}

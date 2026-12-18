@@ -1,0 +1,6 @@
+# Tests wait on events, never on the clock (review lesson "Locks in opposite orders": a
+# deterministic two-thread test uses events, no sleeps). Everything else is the root config.
+extend = "../pyproject.toml"
+
+[lint.flake8-tidy-imports.banned-api]
+"time.sleep".msg = "Wait on a threading.Event or inject a clock; tests use no sleeps."

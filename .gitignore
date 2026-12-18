@@ -1,0 +1,57 @@
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+dist/
+work/
+data/*
+!data/review_feedback.json
+!data/review_lessons.json
+!data/review_lessons_seed.json
+artifacts/
+*.egg-info/
+.DS_Store
+mlflow.db
+mlruns/
+*.log
+report.json
+format.log
+lint.log
+types.log
+schemas.log
+site/
+.coverage
+.coverage.*
+tasks.json
+
+# Local secrets mounted by docker-compose (never committed)
+secrets/
+# Compose reads its secrets from .env (see docs/runbook.md)
+/.env
+
+# Claude Code: only the shared skills are tracked (a link to .agents/skills);
+# local settings and agent worktrees stay out of git.
+.claude/*
+!.claude/skills
+# The graphify knowledge graph is built in the main checkout (about 35 MB, rewritten whole on each build)
+graphify-out/
+
+# devloop: hand-off notes between agents (never committed)
+.devloop/notes/
+
+# Local run output
+tests.xml
+container-evidence/
+
+# Local planning notes, old tooling and build evidence
+/archive/
+/plans/
+/tools/government-data/
+/python-evidence-ubuntu-24.04/
+/docs/repo/development/dev-loop-improvement-plan.md
+/docs/repo/development/devloop-autonomy-plan.md
+/docs/repo/development/devloop-framework-plan.md
+/docs/repo/development/devloop-review-remediation-plan.md

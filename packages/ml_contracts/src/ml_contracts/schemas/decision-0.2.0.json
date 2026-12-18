@@ -1,0 +1,182 @@
+{
+  "$defs": {
+    "GainEstimate": {
+      "additionalProperties": false,
+      "description": "A candidate's gain over its reference on one panel, with its confidence bound.\n\n``gain`` is the point estimate, oriented so that positive is better\n(reference score minus candidate score for an error metric).\n``lower_bound`` is the one-sided ``1 - alpha`` lower confidence bound of\nthe gain from ``resamples`` paired bootstrap resamples of ``units``\n(rows, or series for a forecast). ``events`` is what ``min_events`` is\ncompared with.",
+      "properties": {
+        "alpha": {
+          "exclusiveMaximum": 0.5,
+          "exclusiveMinimum": 0,
+          "title": "Alpha",
+          "type": "number"
+        },
+        "events": {
+          "minimum": 0,
+          "title": "Events",
+          "type": "integer"
+        },
+        "gain": {
+          "title": "Gain",
+          "type": "number"
+        },
+        "kind": {
+          "const": "gain-estimate",
+          "default": "gain-estimate",
+          "title": "Kind",
+          "type": "string"
+        },
+        "lower_bound": {
+          "title": "Lower Bound",
+          "type": "number"
+        },
+        "metric": {
+          "enum": [
+            "average_precision",
+            "roc_auc",
+            "log_loss",
+            "brier",
+            "mae",
+            "mase"
+          ],
+          "title": "Metric",
+          "type": "string"
+        },
+        "resamples": {
+          "maximum": 100000,
+          "minimum": 200,
+          "title": "Resamples",
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "0.2.0",
+          "default": "0.2.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "units": {
+          "exclusiveMinimum": 0,
+          "title": "Units",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "metric",
+        "events",
+        "units",
+        "gain",
+        "lower_bound",
+        "alpha",
+        "resamples"
+      ],
+      "title": "GainEstimate",
+      "type": "object"
+    }
+  },
+  "$id": "urn:ml-platform:contracts:decision:0.2.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The verdict of one comparison; ``gain`` is the 0.2.0 confidence evidence behind it.",
+  "properties": {
+    "candidate_evaluation_digest": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Candidate Evaluation Digest",
+      "type": "string"
+    },
+    "candidate_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Candidate Sha256",
+      "type": "string"
+    },
+    "decided_at": {
+      "format": "date-time",
+      "title": "Decided At",
+      "type": "string"
+    },
+    "gain": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/GainEstimate"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "kind": {
+      "const": "decision",
+      "default": "decision",
+      "title": "Kind",
+      "type": "string"
+    },
+    "model_id": {
+      "pattern": "^[a-z][a-z0-9_.-]{0,127}$",
+      "title": "Model Id",
+      "type": "string"
+    },
+    "policy_digest": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Policy Digest",
+      "type": "string"
+    },
+    "reason": {
+      "enum": [
+        "policy_disabled",
+        "policy_outdated",
+        "incomparable_evidence",
+        "failed_checks",
+        "insufficient_rows",
+        "missing_gain_evidence",
+        "insufficient_events",
+        "same_artifact",
+        "no_improvement",
+        "gain_not_significant",
+        "improvement_below_threshold",
+        "better_candidate"
+      ],
+      "title": "Reason",
+      "type": "string"
+    },
+    "reference_evaluation_digest": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Reference Evaluation Digest",
+      "type": "string"
+    },
+    "reference_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Reference Sha256",
+      "type": "string"
+    },
+    "schema_version": {
+      "default": "0.1.0",
+      "enum": [
+        "0.1.0",
+        "0.2.0"
+      ],
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "eligible",
+        "retain",
+        "blocked"
+      ],
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "model_id",
+    "status",
+    "reason",
+    "candidate_sha256",
+    "reference_sha256",
+    "candidate_evaluation_digest",
+    "reference_evaluation_digest",
+    "policy_digest",
+    "decided_at"
+  ],
+  "title": "PromotionDecision",
+  "type": "object"
+}

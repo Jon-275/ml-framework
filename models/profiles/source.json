@@ -1,0 +1,12 @@
+{
+  "dataset": "UCI electricity training-period meter profiles",
+  "source_snapshot_digest": "f11dace0bd72cda25945a411cf688fbc980654733272bb9ac0f38abb8b7bdea0",
+  "source_logical_digest": "a11a4c58dab1585402bd148b7b141ac711091886820a07f51ec88df87adcb0e1",
+  "profile_hours": 672,
+  "profile_end": "2013-01-29T00:00:00+00:00",
+  "rows": 20,
+  "features": "24 hourly relative means, mean kW, coefficient of variation, weekend ratio",
+  "license": "CC BY 4.0",
+  "citation": "Trindade, A. (2015). ElectricityLoadDiagrams20112014. UCI. https://doi.org/10.24432/C58C86",
+  "limitations": "exploratory, training-period aggregates; no ground-truth segments or automatic promotion"
+}

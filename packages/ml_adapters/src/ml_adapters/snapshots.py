@@ -1,0 +1,241 @@
+"""File/SQL extraction and create-only, digest-verified Parquet snapshots."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import shutil
+import tempfile
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Literal
+
+import pandas as pd
+from ml_contracts import Contract, DatasetSpec, DataSnapshotRef
+from ml_contracts.base import Digest
+from ml_contracts.cli_convention import make_envelope
+from ml_contracts.csv_format import parse_csv
+from ml_contracts.errors import ErrorEnvelope
+from ml_framework.data import DataSource, normalize, table_digest
+
+from .duckdb_store import connect_duckdb
+
+#: How many saved ids a not-found message lists.
+_LISTED = 10
+
+
+class SnapshotNotFoundError(FileNotFoundError):
+    """No snapshot with the requested id is saved in the store.
+
+    A ``FileNotFoundError``, as before, that names the snapshots that do exist
+    and carries its own ``SNAPSHOT_NOT_FOUND`` envelope (field ``snapshot``).
+    """
+
+    def __init__(self, snapshot_id: str, root: Path, known: tuple[str, ...]) -> None:
+        """Create the error for ``snapshot_id`` in ``root``, which holds ``known``."""
+        hint = (
+            "saved snapshots: "
+            + ", ".join(known[:_LISTED])
+            + (", ..." if len(known) > _LISTED else "")
+            if known
+            else "no snapshots are saved there yet"
+        )
+        self.snapshot_id = snapshot_id
+        self.message = f"no snapshot {snapshot_id!r} in {root}; {hint}"
+        super().__init__(self.message)
+
+    def __str__(self) -> str:
+        """The message (not ``FileNotFoundError``'s errno form)."""
+        return self.message
+
+    @property
+    def envelope(self) -> ErrorEnvelope:
+        """The error as a ``SNAPSHOT_NOT_FOUND`` envelope naming the ``snapshot`` option."""
+        return make_envelope("SNAPSHOT_NOT_FOUND", self.message, "snapshot")
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def identifier(name: str) -> str:
+    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,127}", name) is None:
+        raise ValueError("invalid SQL identifier")
+    return '"' + name + '"'
+
+
+@dataclass(frozen=True)
+class FileSource:
+    """A CSV or Parquet file holding one dataset.
+
+    A CSV is read with :func:`ml_contracts.csv_format.parse_csv` in the
+    declared ``encoding`` (UTF-8 by default): a record with the wrong number
+    of fields, a repeated or blank column name, or bytes invalid in the
+    encoding fail the whole file with the row and a stable code, instead of
+    being shifted or padded. Values are text, and an empty cell is missing,
+    until :func:`ml_framework.data.normalize` types them by the spec.
+    """
+
+    path: Path
+    encoding: str = "utf-8"
+
+    def read(self, spec: DatasetSpec) -> pd.DataFrame:
+        """The file's rows, checked and typed by ``spec``.
+
+        Raises:
+            ValueError: the file is not CSV or Parquet, fails a CSV check
+                (:class:`~ml_contracts.csv_format.CSVValidationError`) or does
+                not match ``spec``.
+        """
+        if self.path.suffix == ".csv":
+            table = parse_csv(
+                self.path.read_bytes(), encoding=self.encoding, source=f"CSV {self.path}"
+            )
+            frame = pd.DataFrame(
+                [[None if value == "" else value for value in row] for row in table.rows],
+                columns=list(table.header),
+                dtype=object,
+            )
+        elif self.path.suffix == ".parquet":
+            frame = pd.read_parquet(self.path, engine="pyarrow")
+        else:
+            raise ValueError("source must be CSV or Parquet")
+        return normalize(frame, spec)
+
+
+@dataclass(frozen=True)
+class DuckDBSource:
+    database: Path
+    table: str
+
+    def read(self, spec: DatasetSpec) -> pd.DataFrame:
+        table = identifier(self.table)
+        with connect_duckdb(self.database, read_only=True) as connection:
+            frame = connection.execute(f"SELECT * FROM {table}").fetchdf()  # nosec B608 - validated by identifier()
+        return normalize(frame, spec)
+
+
+def replace_source(database: Path, table: str, frame: pd.DataFrame, spec: DatasetSpec) -> None:
+    table_sql = identifier(table)
+    frame = normalize(frame, spec)
+    database.parent.mkdir(parents=True, exist_ok=True)
+    with connect_duckdb(database) as connection:
+        connection.register("_source_frame", frame)
+        connection.execute(f"CREATE OR REPLACE TABLE {table_sql} AS SELECT * FROM _source_frame")  # nosec B608 - validated by identifier()
+
+
+class SnapshotManifest(Contract):
+    kind: Literal["snapshot-manifest"] = "snapshot-manifest"
+    spec: DatasetSpec
+    reference: DataSnapshotRef
+    logical_digest: Digest
+
+
+class SnapshotStore:
+    def __init__(self, root: Path):
+        self.root = root.resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
+
+    def _directory(self, snapshot_id: str) -> Path:
+        if re.fullmatch(r"[a-z][a-z0-9_.-]{0,127}", snapshot_id) is None:
+            raise ValueError("invalid snapshot ID")
+        return self.root / snapshot_id
+
+    def snapshot_ids(self) -> tuple[str, ...]:
+        """The ids of the snapshots saved in this store, sorted."""
+        if not self.root.is_dir():
+            return ()
+        return tuple(
+            sorted(path.parent.name for path in self.root.glob("*/manifest.json") if path.is_file())
+        )
+
+    def load(self, snapshot_id: str) -> tuple[SnapshotManifest, pd.DataFrame]:
+        """The manifest and verified rows of snapshot ``snapshot_id``.
+
+        Raises:
+            SnapshotNotFoundError: no snapshot ``snapshot_id`` is saved here.
+            ValueError: the id is invalid, or the saved bytes or rows do not
+                match the manifest.
+        """
+        directory = self._directory(snapshot_id)
+        try:
+            raw = (directory / "manifest.json").read_bytes()
+        except FileNotFoundError:
+            raise SnapshotNotFoundError(snapshot_id, self.root, self.snapshot_ids()) from None
+        manifest = SnapshotManifest.model_validate_json(raw)
+        reference = manifest.reference
+        if reference.snapshot_id != snapshot_id or reference.artifact_ref != "data.parquet":
+            raise ValueError("snapshot manifest identity mismatch")
+        if reference.dataset_digest != manifest.spec.digest():
+            raise ValueError("snapshot schema digest mismatch")
+        path = directory / "data.parquet"
+        if sha256_file(path) != reference.content_sha256:
+            raise ValueError("snapshot bytes do not match manifest")
+        frame = FileSource(path).read(manifest.spec)
+        if (
+            len(frame) != reference.row_count
+            or table_digest(frame, manifest.spec) != manifest.logical_digest
+        ):
+            raise ValueError("snapshot logical rows do not match manifest")
+        return manifest, frame
+
+    def freeze(
+        self,
+        source: DataSource,
+        spec: DatasetSpec,
+        snapshot_id: str,
+        *,
+        source_version: str,
+        preparation_revision: str,
+        as_of: datetime,
+    ) -> SnapshotManifest:
+        destination = self._directory(snapshot_id)
+        if as_of.tzinfo is None or as_of.utcoffset() is None:
+            raise ValueError("snapshot as_of must be timezone-aware")
+        frame = normalize(source.read(spec), spec)
+        if spec.time_column is not None and frame[spec.time_column].max() > as_of:
+            raise ValueError("snapshot contains observations after as_of")
+        logical = table_digest(frame, spec)
+        if destination.exists():
+            previous, _ = self.load(snapshot_id)
+            if (
+                previous.logical_digest,
+                previous.spec.digest(),
+                previous.reference.source_version,
+                previous.reference.preparation_revision,
+                previous.reference.as_of,
+            ) != (logical, spec.digest(), source_version, preparation_revision, as_of):
+                raise ValueError("snapshot ID already binds different data or lineage")
+            return previous
+        stage = Path(tempfile.mkdtemp(prefix=".snapshot-", dir=self.root))
+        try:
+            parquet = stage / "data.parquet"
+            frame.to_parquet(parquet, engine="pyarrow", index=False)
+            reference = DataSnapshotRef(
+                snapshot_id=snapshot_id,
+                dataset_digest=spec.digest(),
+                content_sha256=sha256_file(parquet),
+                artifact_ref="data.parquet",
+                source_version=source_version,
+                preparation_revision=preparation_revision,
+                as_of=as_of,
+                extracted_at=datetime.now(UTC),
+                row_count=len(frame),
+            )
+            manifest = SnapshotManifest(spec=spec, reference=reference, logical_digest=logical)
+            (stage / "manifest.json").write_text(manifest.model_dump_json(indent=2) + "\n")
+            # Flush both files before publishing the directory in the same filesystem.
+            for path in (parquet, stage / "manifest.json"):
+                with path.open("rb") as stream:
+                    os.fsync(stream.fileno())
+            os.rename(stage, destination)
+        finally:
+            if stage.exists():
+                shutil.rmtree(stage)
+        return manifest

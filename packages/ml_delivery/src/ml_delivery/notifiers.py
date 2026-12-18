@@ -1,0 +1,305 @@
+"""Where scheduler notices go: the log, a webhook and a command, set in a file or the environment.
+
+The scheduler keeps every notice in its durable outbox (``control.sqlite``)
+and hands it to the notifier built here; a notice that fails to deliver stays
+queued and is retried. Each notifier has its own timeout, and the scheduler
+also abandons any notifier call that outlasts its delivery timeout, so a hung
+receiver never holds a tick.
+
+Configuration, in order (the first one found wins; giving both a file and
+notifier variables is refused as ambiguous):
+
+1. ``--notifier-config FILE`` on the ``schedule-*`` commands, or the
+   :data:`NOTIFY_CONFIG_ENV` variable naming that file: a JSON
+   :class:`NotifierConfig`.
+2. The variables :data:`NOTIFY_WEBHOOK_URL_ENV`, :data:`NOTIFY_COMMAND_ENV` and
+   :data:`NOTIFY_TIMEOUT_ENV`.
+
+The webhook bearer token is read only from :data:`NOTIFY_WEBHOOK_TOKEN_ENV`, never
+from a file or the command line. The log notifier always runs, first, so a
+notice is in the log even when every other receiver is down.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import subprocess  # nosec B404 - argv list, never a shell
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Annotated, Literal
+
+from ml_contracts import Contract, LogNotifier, RetrainingNotice, RetrainingNotifier
+from ml_contracts.base import NonEmpty, SafeValueError
+from ml_http import HTTPClient, RetryPolicy
+from ml_http.transport import Response, Transport, UrllibTransport
+from ml_http.urls import require_secure_url
+from pydantic import Field
+
+logger = logging.getLogger(__name__)
+
+#: A JSON :class:`NotifierConfig` file.
+NOTIFY_CONFIG_ENV = "ML_DELIVERY_NOTIFY_CONFIG"
+#: The webhook URL: ``https``, or ``http`` to a loopback host.
+NOTIFY_WEBHOOK_URL_ENV = "ML_DELIVERY_NOTIFY_WEBHOOK_URL"
+#: The webhook's bearer token (a secret: only ever from the environment).
+NOTIFY_WEBHOOK_TOKEN_ENV = "ML_DELIVERY_NOTIFY_WEBHOOK_TOKEN"  # nosec B105 - a variable name
+#: The command, as a JSON array of arguments (no shell).
+NOTIFY_COMMAND_ENV = "ML_DELIVERY_NOTIFY_COMMAND"
+#: Seconds each receiver may take, for the variables above (default 10).
+NOTIFY_TIMEOUT_ENV = "ML_DELIVERY_NOTIFY_TIMEOUT_SECONDS"
+
+#: Seconds a receiver may take when no timeout is configured.
+DEFAULT_TIMEOUT_SECONDS = 10.0
+
+Timeout = Annotated[float, Field(gt=0, le=300)]
+
+
+class WebhookSettings(Contract):
+    """POST each notice as JSON to ``url``; a non-2xx answer is a failed delivery."""
+
+    kind: Literal["webhook"] = "webhook"
+    url: NonEmpty
+    timeout_seconds: Timeout = DEFAULT_TIMEOUT_SECONDS
+
+
+class CommandSettings(Contract):
+    """Run ``argv`` with the notice as JSON on standard input; a nonzero exit is a failure."""
+
+    kind: Literal["command"] = "command"
+    argv: Annotated[tuple[NonEmpty, ...], Field(min_length=1)]
+    timeout_seconds: Timeout = DEFAULT_TIMEOUT_SECONDS
+
+
+class NotifierConfig(Contract):
+    """The notifiers a scheduler sends to, besides the log."""
+
+    kind: Literal["notifier-config"] = "notifier-config"
+    webhooks: tuple[WebhookSettings, ...] = ()
+    commands: tuple[CommandSettings, ...] = ()
+
+
+class WebhookNotifier:
+    """Sends a notice to a webhook with the platform's HTTP client.
+
+    The body is the notice's JSON; ``Idempotency-Key`` is its ``notice_id``,
+    so a receiver can drop a repeat (delivery is at-least-once). A token is
+    sent as ``Authorization: Bearer``, and then redirects are not followed.
+    """
+
+    def __init__(
+        self,
+        url: str,
+        *,
+        token: str | None = None,
+        timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+        transport: Transport[Response] | None = None,
+    ) -> None:
+        """Check ``url`` and build the client.
+
+        Raises:
+            InsecureURLError: ``url`` is not https (or http to a loopback host).
+        """
+        require_secure_url(url)
+        self.url = url
+        self._token = token
+        self._client: HTTPClient[Response] = HTTPClient(
+            transport or UrllibTransport(),
+            retry=RetryPolicy(max_retries=1, deadline=timeout_seconds, backoff_base=0.25),
+            timeout=timeout_seconds,
+            max_bytes=64 * 1024,
+        )
+
+    def notify(self, notice: RetrainingNotice) -> None:
+        """POST ``notice``.
+
+        Raises:
+            HTTPStatusError: the webhook answered with a non-2xx status (a
+                redirect included: it is never followed).
+            HTTPClientError: the call could not be completed in time.
+        """
+        headers = {"Content-Type": "application/json"}
+        if notice.notice_id:
+            headers["Idempotency-Key"] = notice.notice_id
+        if self._token:
+            headers["Authorization"] = f"Bearer {self._token}"
+        response = self._client.send(
+            "POST",
+            self.url,
+            headers=headers,
+            body=notice.model_dump_json().encode(),
+            idempotent=notice.notice_id is not None,
+            credentials=self._token is not None,
+            # A followed 301/302/303 turns the POST into a body-less GET whose
+            # 200 would look delivered: a redirect is a failed delivery.
+            follow_redirects=False,
+        )
+        response.raise_for_status()
+
+
+class CommandNotifier:
+    """Runs a command for each notice, the notice's JSON on its standard input."""
+
+    def __init__(self, argv: Sequence[str], *, timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS):
+        """Keep the command; it runs without a shell, so arguments are never reparsed.
+
+        Raises:
+            ValueError: ``argv`` is empty.
+        """
+        if not argv:
+            raise SafeValueError("a notify command needs at least the program")
+        self.argv = tuple(argv)
+        self.timeout_seconds = timeout_seconds
+
+    def notify(self, notice: RetrainingNotice) -> None:
+        """Run the command once.
+
+        Raises:
+            RuntimeError: the command exited nonzero (its output is not quoted,
+                since it can echo the notice or other data).
+            subprocess.TimeoutExpired: it ran past its timeout (it is killed).
+            OSError: the program could not be started.
+        """
+        completed = subprocess.run(  # nosec B603 - operator-configured argv, no shell
+            self.argv,
+            input=notice.model_dump_json().encode(),
+            capture_output=True,
+            timeout=self.timeout_seconds,
+            check=False,
+        )
+        if completed.returncode != 0:
+            raise RuntimeError(f"notify command {self.argv[0]} exited {completed.returncode}")
+
+
+class FanoutNotifier:
+    """Sends each notice to every receiver; fails if any one of them failed.
+
+    Every receiver is tried even when an earlier one fails. A retried notice
+    goes to all of them again, so receivers see it at least once.
+    """
+
+    def __init__(self, receivers: Sequence[RetrainingNotifier]) -> None:
+        """Send to ``receivers``, in order."""
+        self.receivers = tuple(receivers)
+
+    def notify(self, notice: RetrainingNotice) -> None:
+        """Send ``notice`` to each receiver.
+
+        Raises:
+            RuntimeError: one or more receivers failed; the message names each
+                receiver's type and error type.
+        """
+        failures = []
+        for receiver in self.receivers:
+            try:
+                receiver.notify(notice)
+            except Exception as error:  # every receiver is tried; reported together
+                failures.append(f"{type(receiver).__name__}: {type(error).__name__}: {error}")
+        if failures:
+            raise RuntimeError("; ".join(failures)[:2048])
+
+
+def _timeout(text: str | None) -> float:
+    """The receiver timeout from :data:`NOTIFY_TIMEOUT_ENV`.
+
+    Raises:
+        ValueError: it is not a number of seconds in (0, 300].
+    """
+    if text is None or not text.strip():
+        return DEFAULT_TIMEOUT_SECONDS
+    try:
+        value = float(text)
+    except ValueError:
+        raise SafeValueError(f"{NOTIFY_TIMEOUT_ENV} must be a number of seconds") from None
+    if not 0 < value <= 300:
+        raise SafeValueError(f"{NOTIFY_TIMEOUT_ENV} must be above 0 and at most 300 seconds")
+    return value
+
+
+def _command(text: str) -> tuple[str, ...]:
+    """The command argv from :data:`NOTIFY_COMMAND_ENV`, a JSON array of strings.
+
+    Raises:
+        ValueError: it is not a non-empty JSON array of non-empty strings.
+    """
+    try:
+        value = json.loads(text)
+    except json.JSONDecodeError:
+        raise SafeValueError(
+            f'{NOTIFY_COMMAND_ENV} must be a JSON array such as ["prog", "arg"]'
+        ) from None
+    if (
+        not isinstance(value, list)
+        or not value
+        or not all(isinstance(item, str) and item for item in value)
+    ):
+        raise SafeValueError(f"{NOTIFY_COMMAND_ENV} must be a non-empty JSON array of strings")
+    return tuple(value)
+
+
+def load_notifier_config(
+    path: Path | None = None, environ: Mapping[str, str] | None = None
+) -> NotifierConfig:
+    """The notifier configuration from ``path``, :data:`NOTIFY_CONFIG_ENV` or the variables.
+
+    Args:
+        path: A ``--notifier-config`` file; wins over :data:`NOTIFY_CONFIG_ENV`.
+        environ: The environment to read (default ``os.environ``).
+
+    Raises:
+        ValueError: the file and the notifier variables are both given, or a
+            value is invalid.
+        OSError: the file cannot be read.
+    """
+    env = os.environ if environ is None else environ
+    file = path or (Path(env[NOTIFY_CONFIG_ENV]) if env.get(NOTIFY_CONFIG_ENV) else None)
+    url = env.get(NOTIFY_WEBHOOK_URL_ENV) or None
+    command = env.get(NOTIFY_COMMAND_ENV) or None
+    if file is not None:
+        if url or command:
+            raise SafeValueError(
+                f"give the notifiers in a config file or in "
+                f"{NOTIFY_WEBHOOK_URL_ENV}/{NOTIFY_COMMAND_ENV}, "
+                "not both"
+            )
+        return NotifierConfig.model_validate_json(file.read_bytes())
+    timeout = _timeout(env.get(NOTIFY_TIMEOUT_ENV))
+    return NotifierConfig(
+        webhooks=(WebhookSettings(url=url, timeout_seconds=timeout),) if url else (),
+        commands=(CommandSettings(argv=_command(command), timeout_seconds=timeout),)
+        if command
+        else (),
+    )
+
+
+def build_notifier(
+    config: NotifierConfig, environ: Mapping[str, str] | None = None
+) -> RetrainingNotifier:
+    """The log notifier, then every configured webhook and command, as one notifier.
+
+    Raises:
+        InsecureURLError: a webhook URL is not https (or http to loopback).
+    """
+    env = os.environ if environ is None else environ
+    token = env.get(NOTIFY_WEBHOOK_TOKEN_ENV) or None
+    receivers: list[RetrainingNotifier] = [LogNotifier()]
+    receivers.extend(
+        WebhookNotifier(hook.url, token=token, timeout_seconds=hook.timeout_seconds)
+        for hook in config.webhooks
+    )
+    receivers.extend(
+        CommandNotifier(command.argv, timeout_seconds=command.timeout_seconds)
+        for command in config.commands
+    )
+    if len(receivers) == 1:
+        return receivers[0]
+    return FanoutNotifier(receivers)
+
+
+def delivery_timeout(config: NotifierConfig) -> float:
+    """How long the scheduler waits for one notice: every receiver's timeout, plus slack."""
+    total = sum(hook.timeout_seconds for hook in config.webhooks) + sum(
+        command.timeout_seconds for command in config.commands
+    )
+    return max(DEFAULT_TIMEOUT_SECONDS, total + 5.0)

@@ -1,0 +1,65 @@
+{
+  "$id": "urn:ml-platform:contracts:error:0.1.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "A machine-readable error.\n\n``code`` is stable and meant for programs; ``message`` is for people and\nmay change. ``field`` is the offending input as a dotted path\n(``rows[3].industry``) when one field is at fault. ``request_id``\ncorrelates the error with the request or run that raised it.",
+  "properties": {
+    "code": {
+      "pattern": "^[A-Z][A-Z0-9_]{0,63}$",
+      "title": "Code",
+      "type": "string"
+    },
+    "field": {
+      "anyOf": [
+        {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Field"
+    },
+    "kind": {
+      "const": "error",
+      "default": "error",
+      "title": "Kind",
+      "type": "string"
+    },
+    "message": {
+      "maxLength": 2048,
+      "minLength": 1,
+      "title": "Message",
+      "type": "string"
+    },
+    "request_id": {
+      "anyOf": [
+        {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Request Id"
+    },
+    "schema_version": {
+      "const": "0.1.0",
+      "default": "0.1.0",
+      "title": "Schema Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "code",
+    "message"
+  ],
+  "title": "ErrorEnvelope",
+  "type": "object"
+}

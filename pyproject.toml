@@ -1,0 +1,109 @@
+[project]
+name = "ml-framework-workspace"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+license = "Apache-2.0"
+dependencies = ["ml-delivery[forecast]", "ml-adapters[requests]"]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["packages/ml_*"]
+
+[tool.uv.sources]
+ml-adapters = { workspace = true }
+ml-delivery = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "pytest>=8,<10", "pytest-timeout>=2.3,<3", "hypothesis>=6",
+    "ruff>=0.17,<1", "mypy>=2.4,<3", "pandas-stubs", "hatchling>=1.27,<2",
+    "types-defusedxml>=0.7,<0.8", "types-jsonschema", "jsonschema>=4.23,<5",
+    "import-linter>=2,<3",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["packages/ml_contracts/tests", "packages/ml_http/tests", "tests"]
+addopts = "--import-mode=importlib"
+timeout = 300
+timeout_method = "signal"
+markers = ["integration: tests that call real external CLIs/services", "network: tests requiring network access to download datasets", "no_exploration: a shadow test whose decisions are not exploration slots (the default until the exploration change)"]
+filterwarnings = [
+    "ignore::DeprecationWarning",
+    "ignore::FutureWarning",
+    "ignore::RuntimeWarning:statsforecast.*",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+extend-exclude = [".claude", ".git", ".venv", "node_modules"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "BLE001", "S110", "S112", "D101", "D102", "D103", "TID251"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"sqlite3.connect".msg = "Open connections through connection_factory or BaseRepository; ml_contracts.sqlite owns sqlite3.connect."
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["BLE001", "S110", "S112", "D101", "D102", "D103"]
+"scripts/*" = ["E501", "E402", "BLE001", "S110", "S112", "D101", "D102", "D103"]
+"examples/*" = ["D101", "D102", "D103"]
+"packages/*/tests/**" = ["BLE001", "S110", "S112", "D101", "D102", "D103"]
+"packages/ml_contracts/src/ml_contracts/sqlite.py" = ["TID251"]
+"packages/ml_http/tests/test_body_deadline.py" = ["TID251"]
+"packages/ml_http/tests/test_breaker_and_refresh.py" = ["TID251"]
+"packages/ml_adapters/src/ml_adapters/artifacts.py" = ["D101", "D102"]
+"packages/ml_adapters/src/ml_adapters/container_runtime.py" = ["D101", "D102"]
+"packages/ml_adapters/src/ml_adapters/snapshots.py" = ["D101", "D102", "D103"]
+"packages/ml_contracts/src/ml_contracts/base.py" = ["D103"]
+"packages/ml_contracts/src/ml_contracts/cli.py" = ["D103"]
+"packages/ml_contracts/src/ml_contracts/data.py" = ["D101", "D102"]
+"packages/ml_contracts/src/ml_contracts/forecast_evidence.py" = ["D101", "D102"]
+"packages/ml_contracts/src/ml_contracts/model.py" = ["D101", "D102"]
+"packages/ml_contracts/src/ml_contracts/retraining.py" = ["BLE001"]
+"packages/ml_delivery/src/ml_delivery/automation_cli.py" = ["BLE001"]
+"packages/ml_delivery/src/ml_delivery/cli.py" = ["BLE001"]
+"packages/ml_delivery/src/ml_delivery/demo.py" = ["D103"]
+"packages/ml_delivery/src/ml_delivery/electricity.py" = ["D103"]
+"packages/ml_delivery/src/ml_delivery/forecast_demo.py" = ["D103"]
+"packages/ml_delivery/src/ml_delivery/notifiers.py" = ["BLE001"]
+"packages/ml_delivery/src/ml_delivery/public_data.py" = ["D103"]
+"packages/ml_delivery/src/ml_delivery/runner.py" = ["D101", "D103"]
+"packages/ml_delivery/src/ml_delivery/scheduling.py" = ["BLE001"]
+"packages/ml_delivery/src/ml_delivery/serving.py" = ["D101", "D103"]
+"packages/ml_delivery/src/ml_delivery/tabular_runner.py" = ["D101", "D103"]
+"packages/ml_framework/src/ml_framework/data.py" = ["D101", "D102", "D103"]
+"packages/ml_framework/src/ml_framework/forecast_models.py" = ["D101", "D102"]
+"packages/ml_framework/src/ml_framework/forecasting.py" = ["D101", "D103"]
+"packages/ml_framework/src/ml_framework/frozen_forecast.py" = ["D103"]
+"packages/ml_framework/src/ml_framework/outputs.py" = ["D103"]
+"packages/ml_framework/src/ml_framework/tabular.py" = ["D101", "D102", "D103"]
+"packages/ml_framework/src/ml_framework/tabular_outputs.py" = ["D103"]
+"packages/ml_framework/src/ml_framework/training.py" = ["D101", "D103"]
+
+[tool.importlinter]
+root_packages = ["ml_contracts", "ml_http", "ml_framework", "ml_adapters", "ml_delivery"]
+
+[[tool.importlinter.contracts]]
+name = "ML package layers"
+type = "layers"
+layers = [
+    "ml_delivery",
+    "ml_adapters",
+    "ml_framework",
+    "ml_contracts | ml_http",
+]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+files = ["packages/ml_contracts/src", "packages/ml_http/src", "packages/ml_framework/src", "packages/ml_adapters/src", "packages/ml_delivery/src", "conftest.py", "tests", "packages/ml_contracts/tests", "packages/ml_http/tests"]
+explicit_package_bases = true
+mypy_path = ["packages/ml_contracts/src", "packages/ml_http/src", "packages/ml_framework/src", "packages/ml_adapters/src", "packages/ml_delivery/src"]
+
+[[tool.mypy.overrides]]
+module = ["scipy.*", "sklearn.*", "joblib", "pyarrow.*", "threadpoolctl", "statsforecast.*", "mlforecast.*", "utilsforecast.*", "shap.*", "xgboost.*", "lightgbm.*", "catboost.*", "pandas.*", "numpy.*", "imblearn.*", "fastapi.*", "statsmodels.*", "defusedxml", "defusedxml.*"]
+ignore_missing_imports = true

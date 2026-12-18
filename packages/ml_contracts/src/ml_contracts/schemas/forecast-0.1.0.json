@@ -1,0 +1,82 @@
+{
+  "$id": "urn:ml-platform:contracts:forecast:0.1.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "backtest_windows": {
+      "default": 3,
+      "minimum": 2,
+      "title": "Backtest Windows",
+      "type": "integer"
+    },
+    "frequency": {
+      "enum": [
+        "hourly",
+        "daily",
+        "weekly",
+        "monthly"
+      ],
+      "title": "Frequency",
+      "type": "string"
+    },
+    "future_features": {
+      "default": [],
+      "items": {
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+        "type": "string"
+      },
+      "title": "Future Features",
+      "type": "array"
+    },
+    "horizon": {
+      "exclusiveMinimum": 0,
+      "title": "Horizon",
+      "type": "integer"
+    },
+    "kind": {
+      "const": "forecast",
+      "default": "forecast",
+      "title": "Kind",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": "0.1.0",
+      "default": "0.1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "seasonal_periods": {
+      "default": [],
+      "items": {
+        "minimum": 2,
+        "type": "integer"
+      },
+      "title": "Seasonal Periods",
+      "type": "array"
+    },
+    "series_column": {
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+      "title": "Series Column",
+      "type": "string"
+    },
+    "target": {
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+      "title": "Target",
+      "type": "string"
+    },
+    "time_column": {
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+      "title": "Time Column",
+      "type": "string"
+    }
+  },
+  "required": [
+    "series_column",
+    "time_column",
+    "target",
+    "frequency",
+    "horizon"
+  ],
+  "title": "ForecastSpec",
+  "type": "object"
+}

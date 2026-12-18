@@ -1,0 +1,43 @@
+{
+  "dataset_id": "electricity-demo",
+  "columns": [
+    {
+      "name": "meter_id",
+      "dtype": "string"
+    },
+    {
+      "name": "timestamp",
+      "dtype": "datetime"
+    },
+    {
+      "name": "load_kw",
+      "dtype": "float",
+      "availability": "after_outcome"
+    },
+    {
+      "name": "hour",
+      "dtype": "integer",
+      "availability": "known_future"
+    },
+    {
+      "name": "lag_24",
+      "dtype": "float"
+    }
+  ],
+  "features": [
+    "hour",
+    "lag_24"
+  ],
+  "target": "load_kw",
+  "primary_key": [
+    "meter_id",
+    "timestamp"
+  ],
+  "entity_columns": [
+    "meter_id"
+  ],
+  "time_column": "timestamp",
+  "split": {
+    "strategy": "temporal"
+  }
+}

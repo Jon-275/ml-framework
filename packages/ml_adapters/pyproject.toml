@@ -1,0 +1,22 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ml-adapters"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+license = "Apache-2.0"
+dependencies = ["ml-contracts>=0.1,<0.2", "ml-framework>=0.1,<0.2", "duckdb>=1.4,<2", "pyarrow>=18,<24"]
+
+[project.optional-dependencies]
+requests = ["ml-http>=0.1,<0.2", "requests>=2.31", "urllib3>=2,<3", "types-requests>=2.31"]
+tabular = ["joblib>=1.4,<2"]
+
+[tool.uv.sources]
+ml-http = { workspace = true }
+ml-contracts = { workspace = true }
+ml-framework = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ml_adapters"]

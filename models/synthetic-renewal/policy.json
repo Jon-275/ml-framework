@@ -1,0 +1,16 @@
+{
+  "schema_version": "0.2.0",
+  "kind": "policy",
+  "policy_id": "synthetic-accuracy-v1",
+  "model_id": "synthetic-renewal",
+  "task": "classification",
+  "mode": "automatic",
+  "metric": "roc_auc",
+  "direction": "maximize",
+  "minimum_improvement": 0.02,
+  "minimum_rows": 1,
+  "min_events": 100,
+  "alpha": 0.05,
+  "bootstrap_resamples": 1000,
+  "calibrated": false
+}

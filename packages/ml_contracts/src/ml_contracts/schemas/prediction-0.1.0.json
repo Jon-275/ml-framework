@@ -1,0 +1,116 @@
+{
+  "$defs": {
+    "PredictionReason": {
+      "additionalProperties": false,
+      "description": "One feature's contribution to a score (for example a SHAP value).",
+      "properties": {
+        "contribution": {
+          "title": "Contribution",
+          "type": "number"
+        },
+        "detail": {
+          "default": "",
+          "maxLength": 512,
+          "title": "Detail",
+          "type": "string"
+        },
+        "feature": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+          "title": "Feature",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "0.1.0",
+          "default": "0.1.0",
+          "title": "Schema Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "feature",
+        "contribution"
+      ],
+      "title": "PredictionReason",
+      "type": "object"
+    }
+  },
+  "$id": "urn:ml-platform:contracts:prediction:0.1.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "One scored entity.\n\n``calibrated`` says whether ``score`` is a probability. Only a calibrated\nscore must lie in [0, 1] and only a calibrated score is exposed as\n:attr:`probability`; a rule or ranking score stays a score, so it is never\nreported as a probability by mistake. ``band`` is the model's label for\nthe score range (``\"A\"``, ``\"high\"``), or None when the model defines no\nbands. ``reasons`` are ordered by absolute contribution, largest first.\n``feature_schema_digest`` ties the record to the\n:class:`~ml_contracts.features.FeatureSchema` its inputs passed.",
+  "properties": {
+    "band": {
+      "anyOf": [
+        {
+          "pattern": "^\\S{1,32}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Band"
+    },
+    "calibrated": {
+      "title": "Calibrated",
+      "type": "boolean"
+    },
+    "entity_id": {
+      "maxLength": 2048,
+      "minLength": 1,
+      "title": "Entity Id",
+      "type": "string"
+    },
+    "feature_schema_digest": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Feature Schema Digest"
+    },
+    "kind": {
+      "const": "prediction",
+      "default": "prediction",
+      "title": "Kind",
+      "type": "string"
+    },
+    "model_version": {
+      "pattern": "^\\S{1,128}$",
+      "title": "Model Version",
+      "type": "string"
+    },
+    "reasons": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/PredictionReason"
+      },
+      "title": "Reasons",
+      "type": "array"
+    },
+    "schema_version": {
+      "const": "0.1.0",
+      "default": "0.1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "score": {
+      "title": "Score",
+      "type": "number"
+    }
+  },
+  "required": [
+    "entity_id",
+    "score",
+    "model_version",
+    "calibrated"
+  ],
+  "title": "PredictionRecord",
+  "type": "object"
+}

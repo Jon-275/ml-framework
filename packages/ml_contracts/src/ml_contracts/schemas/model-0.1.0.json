@@ -1,0 +1,652 @@
+{
+  "$defs": {
+    "AlgorithmSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "algorithm_id": {
+          "pattern": "^[a-z][a-z0-9_.-]{0,127}$",
+          "title": "Algorithm Id",
+          "type": "string"
+        },
+        "capabilities": {
+          "items": {
+            "enum": [
+              "predict",
+              "predict_proba",
+              "forecast",
+              "cluster"
+            ],
+            "type": "string"
+          },
+          "title": "Capabilities",
+          "type": "array"
+        },
+        "implementation_version": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "title": "Implementation Version",
+          "type": "string"
+        },
+        "parameters": {
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          },
+          "title": "Parameters",
+          "type": "object"
+        },
+        "schema_version": {
+          "const": "0.1.0",
+          "default": "0.1.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "task": {
+          "enum": [
+            "classification",
+            "regression",
+            "clustering",
+            "forecasting"
+          ],
+          "title": "Task",
+          "type": "string"
+        }
+      },
+      "required": [
+        "algorithm_id",
+        "implementation_version",
+        "task",
+        "capabilities"
+      ],
+      "title": "AlgorithmSpec",
+      "type": "object"
+    },
+    "ColumnSpec": {
+      "additionalProperties": false,
+      "description": "One dataset column: its storage dtype, whether it may be null, and when it is known.\n\nA feature column is the projection of its :class:`~ml_contracts.FeatureSpec`\n(:func:`column_spec_for`); categories, units and fill values live only in\nthe feature schema.",
+      "properties": {
+        "availability": {
+          "anyOf": [
+            {
+              "enum": [
+                "at_origin",
+                "known_future"
+              ],
+              "type": "string"
+            },
+            {
+              "const": "after_outcome",
+              "type": "string"
+            }
+          ],
+          "default": "at_origin",
+          "title": "Availability"
+        },
+        "dtype": {
+          "enum": [
+            "integer",
+            "float",
+            "string",
+            "boolean",
+            "datetime"
+          ],
+          "title": "Dtype",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+          "title": "Name",
+          "type": "string"
+        },
+        "nullable": {
+          "default": false,
+          "title": "Nullable",
+          "type": "boolean"
+        },
+        "schema_version": {
+          "const": "0.1.0",
+          "default": "0.1.0",
+          "title": "Schema Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "dtype"
+      ],
+      "title": "ColumnSpec",
+      "type": "object"
+    },
+    "DatasetSpec": {
+      "additionalProperties": false,
+      "description": "A dataset: its columns, which of them are features, the target, keys and split.\n\n``feature_schema``, when set, is the source of truth for the features:\n``features`` must list its feature names in order, and each feature column\nmust equal its :func:`column_spec_for` projection. Without it the schema\nis derived from the columns (:meth:`to_feature_schema`). It is left out of\ndumps while unset, so a dataset written before it existed keeps its digest.",
+      "properties": {
+        "columns": {
+          "items": {
+            "$ref": "#/$defs/ColumnSpec"
+          },
+          "minItems": 1,
+          "title": "Columns",
+          "type": "array"
+        },
+        "dataset_id": {
+          "pattern": "^[a-z][a-z0-9_.-]{0,127}$",
+          "title": "Dataset Id",
+          "type": "string"
+        },
+        "entity_columns": {
+          "default": [],
+          "items": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+            "type": "string"
+          },
+          "title": "Entity Columns",
+          "type": "array"
+        },
+        "feature_schema": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FeatureSchema"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "features": {
+          "items": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Features",
+          "type": "array"
+        },
+        "kind": {
+          "const": "dataset",
+          "default": "dataset",
+          "title": "Kind",
+          "type": "string"
+        },
+        "primary_key": {
+          "items": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Primary Key",
+          "type": "array"
+        },
+        "schema_version": {
+          "const": "0.1.0",
+          "default": "0.1.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "split": {
+          "$ref": "#/$defs/SplitSpec"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target"
+        },
+        "time_column": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Time Column"
+        }
+      },
+      "required": [
+        "dataset_id",
+        "columns",
+        "features",
+        "primary_key",
+        "split"
+      ],
+      "title": "DatasetSpec",
+      "type": "object"
+    },
+    "FeatureSchema": {
+      "additionalProperties": false,
+      "description": "Every feature a model reads, plus the entity key and the event time.\n\n``entity_key`` identifies the row (an account id), ``event_time`` is when\nthe features were true (for point-in-time joins); both are required in\nevery row and are not features. ``extra_columns=\"reject\"`` (the default)\nmakes an undeclared column an error, which catches a misspelt feature\nthat would otherwise silently count as missing.",
+      "properties": {
+        "entity_key": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+          "title": "Entity Key",
+          "type": "string"
+        },
+        "event_time": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+          "title": "Event Time",
+          "type": "string"
+        },
+        "extra_columns": {
+          "default": "reject",
+          "enum": [
+            "reject",
+            "ignore"
+          ],
+          "title": "Extra Columns",
+          "type": "string"
+        },
+        "features": {
+          "items": {
+            "$ref": "#/$defs/FeatureSpec"
+          },
+          "minItems": 1,
+          "title": "Features",
+          "type": "array"
+        },
+        "kind": {
+          "const": "feature-schema",
+          "default": "feature-schema",
+          "title": "Kind",
+          "type": "string"
+        },
+        "schema_id": {
+          "pattern": "^[a-z][a-z0-9_.-]{0,127}$",
+          "title": "Schema Id",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "0.1.0",
+          "default": "0.1.0",
+          "title": "Schema Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_id",
+        "features",
+        "entity_key",
+        "event_time"
+      ],
+      "title": "FeatureSchema",
+      "type": "object"
+    },
+    "FeatureSpec": {
+      "additionalProperties": false,
+      "description": "One model input: name, dtype, allowed values, unit, missing policy and availability.\n\nFor a ``categorical`` feature, ``allowed_values`` are the declared values\nand ``aliases`` map other spellings to one of them; both are matched after\n:func:`normalise_category`, and the declared spelling is what the model\nsees. A value matching neither is an error, unless ``unknown_value`` names\na declared catch-all (for example ``\"other\"``).\n\n``availability`` is when the value is known (``\"at_origin\"`` by default).",
+      "properties": {
+        "aliases": {
+          "additionalProperties": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          },
+          "propertyNames": {
+            "maxLength": 2048,
+            "minLength": 1
+          },
+          "title": "Aliases",
+          "type": "object"
+        },
+        "allowed_values": {
+          "default": [],
+          "items": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Allowed Values",
+          "type": "array"
+        },
+        "availability": {
+          "default": "at_origin",
+          "enum": [
+            "at_origin",
+            "known_future"
+          ],
+          "title": "Availability",
+          "type": "string"
+        },
+        "dtype": {
+          "enum": [
+            "float",
+            "integer",
+            "boolean",
+            "categorical",
+            "string",
+            "datetime"
+          ],
+          "title": "Dtype",
+          "type": "string"
+        },
+        "fill_value": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fill Value"
+        },
+        "missing": {
+          "default": "reject",
+          "enum": [
+            "reject",
+            "fill",
+            "keep"
+          ],
+          "title": "Missing",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+          "title": "Name",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "0.1.0",
+          "default": "0.1.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "maxLength": 2048,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit"
+        },
+        "unknown_value": {
+          "anyOf": [
+            {
+              "maxLength": 2048,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unknown Value"
+        }
+      },
+      "required": [
+        "name",
+        "dtype"
+      ],
+      "title": "FeatureSpec",
+      "type": "object"
+    },
+    "ForecastSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "backtest_windows": {
+          "default": 3,
+          "minimum": 2,
+          "title": "Backtest Windows",
+          "type": "integer"
+        },
+        "frequency": {
+          "enum": [
+            "hourly",
+            "daily",
+            "weekly",
+            "monthly"
+          ],
+          "title": "Frequency",
+          "type": "string"
+        },
+        "future_features": {
+          "default": [],
+          "items": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+            "type": "string"
+          },
+          "title": "Future Features",
+          "type": "array"
+        },
+        "horizon": {
+          "exclusiveMinimum": 0,
+          "title": "Horizon",
+          "type": "integer"
+        },
+        "kind": {
+          "const": "forecast",
+          "default": "forecast",
+          "title": "Kind",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "0.1.0",
+          "default": "0.1.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "seasonal_periods": {
+          "default": [],
+          "items": {
+            "minimum": 2,
+            "type": "integer"
+          },
+          "title": "Seasonal Periods",
+          "type": "array"
+        },
+        "series_column": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+          "title": "Series Column",
+          "type": "string"
+        },
+        "target": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+          "title": "Target",
+          "type": "string"
+        },
+        "time_column": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+          "title": "Time Column",
+          "type": "string"
+        }
+      },
+      "required": [
+        "series_column",
+        "time_column",
+        "target",
+        "frequency",
+        "horizon"
+      ],
+      "title": "ForecastSpec",
+      "type": "object"
+    },
+    "JsonValue": {},
+    "SplitSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "label_horizon": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Label Horizon",
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "0.1.0",
+          "default": "0.1.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "seed": {
+          "default": 42,
+          "title": "Seed",
+          "type": "integer"
+        },
+        "strategy": {
+          "enum": [
+            "random",
+            "temporal",
+            "entity",
+            "ordered"
+          ],
+          "title": "Strategy",
+          "type": "string"
+        },
+        "test_fraction": {
+          "default": 0.2,
+          "exclusiveMaximum": 1,
+          "exclusiveMinimum": 0,
+          "title": "Test Fraction",
+          "type": "number"
+        },
+        "validation_fraction": {
+          "default": 0.2,
+          "exclusiveMaximum": 1,
+          "exclusiveMinimum": 0,
+          "title": "Validation Fraction",
+          "type": "number"
+        }
+      },
+      "required": [
+        "strategy"
+      ],
+      "title": "SplitSpec",
+      "type": "object"
+    }
+  },
+  "$id": "urn:ml-platform:contracts:model:0.1.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "algorithm": {
+      "$ref": "#/$defs/AlgorithmSpec"
+    },
+    "baseline_artifact_ref": {
+      "anyOf": [
+        {
+          "maxLength": 2048,
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Baseline Artifact Ref"
+    },
+    "dataset": {
+      "$ref": "#/$defs/DatasetSpec"
+    },
+    "forecast": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ForecastSpec"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "intended_use": {
+      "maxLength": 2048,
+      "minLength": 1,
+      "title": "Intended Use",
+      "type": "string"
+    },
+    "kind": {
+      "const": "model",
+      "default": "model",
+      "title": "Kind",
+      "type": "string"
+    },
+    "lifecycle": {
+      "default": "draft",
+      "enum": [
+        "draft",
+        "development",
+        "active",
+        "paused"
+      ],
+      "title": "Lifecycle",
+      "type": "string"
+    },
+    "model_id": {
+      "pattern": "^[a-z][a-z0-9_.-]{0,127}$",
+      "title": "Model Id",
+      "type": "string"
+    },
+    "model_version": {
+      "maxLength": 2048,
+      "minLength": 1,
+      "title": "Model Version",
+      "type": "string"
+    },
+    "prohibited_uses": {
+      "items": {
+        "maxLength": 2048,
+        "minLength": 1,
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Prohibited Uses",
+      "type": "array"
+    },
+    "promotion_policy_ref": {
+      "anyOf": [
+        {
+          "pattern": "^[a-z][a-z0-9_.-]{0,127}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Promotion Policy Ref"
+    },
+    "schema_version": {
+      "const": "0.1.0",
+      "default": "0.1.0",
+      "title": "Schema Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "model_id",
+    "model_version",
+    "intended_use",
+    "prohibited_uses",
+    "dataset",
+    "algorithm"
+  ],
+  "title": "ModelContract",
+  "type": "object"
+}

@@ -1,0 +1,42 @@
+{
+  "snapshot_id": "uci321-2013-20-21a10ca68d58",
+  "logical_digest": "a11a4c58dab1585402bd148b7b141ac711091886820a07f51ec88df87adcb0e1",
+  "recipe": {
+    "source_url": "https://archive.ics.uci.edu/static/public/321/electricityloaddiagrams20112014.zip",
+    "archive_sha256": "f6c4d0e0df12ecdb9ea008dd6eef3518adb52c559d04a9bac2e1b81dcfc8d4e1",
+    "dataset_id": "uci-321",
+    "creator": "Artur Trindade",
+    "citation": "Trindade, A. (2015). ElectricityLoadDiagrams20112014. UCI Machine Learning Repository. https://doi.org/10.24432/C58C86",
+    "license": "CC BY 4.0",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "meters": [
+      "MT_001",
+      "MT_002",
+      "MT_003",
+      "MT_004",
+      "MT_005",
+      "MT_006",
+      "MT_007",
+      "MT_008",
+      "MT_009",
+      "MT_010",
+      "MT_011",
+      "MT_013",
+      "MT_014",
+      "MT_016",
+      "MT_017",
+      "MT_018",
+      "MT_019",
+      "MT_020",
+      "MT_021",
+      "MT_022"
+    ],
+    "year": 2013,
+    "rows": 175200,
+    "units": "hourly mean kW",
+    "selection": "first 28 days only; >=95% positive hourly values; positive seasonal scale",
+    "aggregation": "four quarter-hour power readings, right-closed/right-labeled hourly mean",
+    "time_basis": "Regular Portuguese source-clock labels encoded as UTC; not physical UTC",
+    "clock_changes": "source-encoded spring zeros and autumn combined readings retained"
+  }
+}

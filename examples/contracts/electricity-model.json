@@ -1,0 +1,74 @@
+{
+  "model_id": "electricity-forecast",
+  "model_version": "0.1.0",
+  "lifecycle": "draft",
+  "intended_use": "Demonstrate multiple-series forecasting on public historical data.",
+  "prohibited_uses": [
+    "live_operational_decisions"
+  ],
+  "dataset": {
+    "dataset_id": "electricity-demo",
+    "columns": [
+      {
+        "name": "meter_id",
+        "dtype": "string"
+      },
+      {
+        "name": "timestamp",
+        "dtype": "datetime"
+      },
+      {
+        "name": "load_kw",
+        "dtype": "float",
+        "availability": "after_outcome"
+      },
+      {
+        "name": "hour",
+        "dtype": "integer",
+        "availability": "known_future"
+      },
+      {
+        "name": "lag_24",
+        "dtype": "float"
+      }
+    ],
+    "features": [
+      "hour",
+      "lag_24"
+    ],
+    "target": "load_kw",
+    "primary_key": [
+      "meter_id",
+      "timestamp"
+    ],
+    "entity_columns": [
+      "meter_id"
+    ],
+    "time_column": "timestamp",
+    "split": {
+      "strategy": "temporal"
+    }
+  },
+  "algorithm": {
+    "algorithm_id": "autoets",
+    "implementation_version": "unresolved",
+    "task": "forecasting",
+    "capabilities": [
+      "forecast"
+    ]
+  },
+  "forecast": {
+    "series_column": "meter_id",
+    "time_column": "timestamp",
+    "target": "load_kw",
+    "frequency": "hourly",
+    "horizon": 24,
+    "seasonal_periods": [
+      24,
+      168
+    ],
+    "future_features": [
+      "hour"
+    ]
+  }
+}

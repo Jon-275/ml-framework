@@ -1,0 +1,16 @@
+{
+  "schema_version": "0.2.0",
+  "kind": "policy",
+  "policy_id": "uci-bike-hour-calendar-accuracy-v1",
+  "model_id": "uci-bike-hour-calendar",
+  "task": "regression",
+  "mode": "automatic",
+  "metric": "mae",
+  "direction": "minimize",
+  "minimum_improvement": 1.0,
+  "minimum_rows": 1,
+  "min_events": 1000,
+  "alpha": 0.05,
+  "bootstrap_resamples": 1000,
+  "calibrated": null
+}

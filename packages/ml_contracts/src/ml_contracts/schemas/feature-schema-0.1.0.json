@@ -1,0 +1,188 @@
+{
+  "$defs": {
+    "FeatureSpec": {
+      "additionalProperties": false,
+      "description": "One model input: name, dtype, allowed values, unit, missing policy and availability.\n\nFor a ``categorical`` feature, ``allowed_values`` are the declared values\nand ``aliases`` map other spellings to one of them; both are matched after\n:func:`normalise_category`, and the declared spelling is what the model\nsees. A value matching neither is an error, unless ``unknown_value`` names\na declared catch-all (for example ``\"other\"``).\n\n``availability`` is when the value is known (``\"at_origin\"`` by default).",
+      "properties": {
+        "aliases": {
+          "additionalProperties": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          },
+          "propertyNames": {
+            "maxLength": 2048,
+            "minLength": 1
+          },
+          "title": "Aliases",
+          "type": "object"
+        },
+        "allowed_values": {
+          "default": [],
+          "items": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Allowed Values",
+          "type": "array"
+        },
+        "availability": {
+          "default": "at_origin",
+          "enum": [
+            "at_origin",
+            "known_future"
+          ],
+          "title": "Availability",
+          "type": "string"
+        },
+        "dtype": {
+          "enum": [
+            "float",
+            "integer",
+            "boolean",
+            "categorical",
+            "string",
+            "datetime"
+          ],
+          "title": "Dtype",
+          "type": "string"
+        },
+        "fill_value": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fill Value"
+        },
+        "missing": {
+          "default": "reject",
+          "enum": [
+            "reject",
+            "fill",
+            "keep"
+          ],
+          "title": "Missing",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+          "title": "Name",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "0.1.0",
+          "default": "0.1.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "maxLength": 2048,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit"
+        },
+        "unknown_value": {
+          "anyOf": [
+            {
+              "maxLength": 2048,
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unknown Value"
+        }
+      },
+      "required": [
+        "name",
+        "dtype"
+      ],
+      "title": "FeatureSpec",
+      "type": "object"
+    }
+  },
+  "$id": "urn:ml-platform:contracts:feature-schema:0.1.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Every feature a model reads, plus the entity key and the event time.\n\n``entity_key`` identifies the row (an account id), ``event_time`` is when\nthe features were true (for point-in-time joins); both are required in\nevery row and are not features. ``extra_columns=\"reject\"`` (the default)\nmakes an undeclared column an error, which catches a misspelt feature\nthat would otherwise silently count as missing.",
+  "properties": {
+    "entity_key": {
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+      "title": "Entity Key",
+      "type": "string"
+    },
+    "event_time": {
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+      "title": "Event Time",
+      "type": "string"
+    },
+    "extra_columns": {
+      "default": "reject",
+      "enum": [
+        "reject",
+        "ignore"
+      ],
+      "title": "Extra Columns",
+      "type": "string"
+    },
+    "features": {
+      "items": {
+        "$ref": "#/$defs/FeatureSpec"
+      },
+      "minItems": 1,
+      "title": "Features",
+      "type": "array"
+    },
+    "kind": {
+      "const": "feature-schema",
+      "default": "feature-schema",
+      "title": "Kind",
+      "type": "string"
+    },
+    "schema_id": {
+      "pattern": "^[a-z][a-z0-9_.-]{0,127}$",
+      "title": "Schema Id",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": "0.1.0",
+      "default": "0.1.0",
+      "title": "Schema Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_id",
+    "features",
+    "entity_key",
+    "event_time"
+  ],
+  "title": "FeatureSchema",
+  "type": "object"
+}

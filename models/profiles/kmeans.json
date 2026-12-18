@@ -1,0 +1,269 @@
+{
+  "schema_version": "0.1.0",
+  "kind": "model",
+  "model_id": "electricity-meter-profiles",
+  "model_version": "0.1.0",
+  "lifecycle": "draft",
+  "intended_use": "Reproducible public-data framework demonstration.",
+  "prohibited_uses": [
+    "live_operational_decisions"
+  ],
+  "dataset": {
+    "schema_version": "0.1.0",
+    "kind": "dataset",
+    "dataset_id": "electricity-meter-profiles",
+    "columns": [
+      {
+        "schema_version": "0.1.0",
+        "name": "series_id",
+        "dtype": "string",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "hour_00",
+        "dtype": "float",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "hour_01",
+        "dtype": "float",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "hour_02",
+        "dtype": "float",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "hour_03",
+        "dtype": "float",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "hour_04",
+        "dtype": "float",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "hour_05",
+        "dtype": "float",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "hour_06",
+        "dtype": "float",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "hour_07",
+        "dtype": "float",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "hour_08",
+        "dtype": "float",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "hour_09",
+        "dtype": "float",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "hour_10",
+        "dtype": "float",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "hour_11",
+        "dtype": "float",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "hour_12",
+        "dtype": "float",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "hour_13",
+        "dtype": "float",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "hour_14",
+        "dtype": "float",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "hour_15",
+        "dtype": "float",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "hour_16",
+        "dtype": "float",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "hour_17",
+        "dtype": "float",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "hour_18",
+        "dtype": "float",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "hour_19",
+        "dtype": "float",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "hour_20",
+        "dtype": "float",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "hour_21",
+        "dtype": "float",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "hour_22",
+        "dtype": "float",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "hour_23",
+        "dtype": "float",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "mean_kw",
+        "dtype": "float",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "coefficient_variation",
+        "dtype": "float",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "weekend_ratio",
+        "dtype": "float",
+        "nullable": false,
+        "availability": "at_origin"
+      }
+    ],
+    "features": [
+      "hour_00",
+      "hour_01",
+      "hour_02",
+      "hour_03",
+      "hour_04",
+      "hour_05",
+      "hour_06",
+      "hour_07",
+      "hour_08",
+      "hour_09",
+      "hour_10",
+      "hour_11",
+      "hour_12",
+      "hour_13",
+      "hour_14",
+      "hour_15",
+      "hour_16",
+      "hour_17",
+      "hour_18",
+      "hour_19",
+      "hour_20",
+      "hour_21",
+      "hour_22",
+      "hour_23",
+      "mean_kw",
+      "coefficient_variation",
+      "weekend_ratio"
+    ],
+    "target": null,
+    "primary_key": [
+      "series_id"
+    ],
+    "entity_columns": [],
+    "time_column": null,
+    "split": {
+      "schema_version": "0.1.0",
+      "strategy": "random",
+      "validation_fraction": 0.2,
+      "test_fraction": 0.2,
+      "seed": 42
+    }
+  },
+  "algorithm": {
+    "schema_version": "0.1.0",
+    "algorithm_id": "sklearn.kmeans",
+    "implementation_version": "1.9.1",
+    "task": "clustering",
+    "capabilities": [
+      "cluster"
+    ],
+    "parameters": {}
+  },
+  "forecast": null,
+  "promotion_policy_ref": null,
+  "baseline_artifact_ref": null
+}

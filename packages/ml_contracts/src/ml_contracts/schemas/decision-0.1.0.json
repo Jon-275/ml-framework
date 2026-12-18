@@ -1,0 +1,90 @@
+{
+  "$id": "urn:ml-platform:contracts:decision:0.1.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "candidate_evaluation_digest": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Candidate Evaluation Digest",
+      "type": "string"
+    },
+    "candidate_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Candidate Sha256",
+      "type": "string"
+    },
+    "decided_at": {
+      "format": "date-time",
+      "title": "Decided At",
+      "type": "string"
+    },
+    "kind": {
+      "const": "decision",
+      "default": "decision",
+      "title": "Kind",
+      "type": "string"
+    },
+    "model_id": {
+      "pattern": "^[a-z][a-z0-9_.-]{0,127}$",
+      "title": "Model Id",
+      "type": "string"
+    },
+    "policy_digest": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Policy Digest",
+      "type": "string"
+    },
+    "reason": {
+      "enum": [
+        "policy_disabled",
+        "incomparable_evidence",
+        "failed_checks",
+        "insufficient_rows",
+        "same_artifact",
+        "no_improvement",
+        "improvement_below_threshold",
+        "better_candidate"
+      ],
+      "title": "Reason",
+      "type": "string"
+    },
+    "reference_evaluation_digest": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Reference Evaluation Digest",
+      "type": "string"
+    },
+    "reference_sha256": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Reference Sha256",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": "0.1.0",
+      "default": "0.1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "eligible",
+        "retain",
+        "blocked"
+      ],
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "model_id",
+    "status",
+    "reason",
+    "candidate_sha256",
+    "reference_sha256",
+    "candidate_evaluation_digest",
+    "reference_evaluation_digest",
+    "policy_digest",
+    "decided_at"
+  ],
+  "title": "PromotionDecision",
+  "type": "object"
+}

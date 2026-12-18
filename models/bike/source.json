@@ -1,0 +1,11 @@
+{
+  "dataset": "UCI 275 hour.csv",
+  "source_url": "https://archive.ics.uci.edu/static/public/275/bike%2Bsharing%2Bdataset.zip",
+  "archive_sha256": "b70182d0d0508e9abbb79306ce5c0cec34869000f8220175ac83d11dbe845401",
+  "rows": 17379,
+  "license": "CC BY 4.0",
+  "citation": "Fanaee-T, H. (2013). Bike Sharing. UCI. https://doi.org/10.24432/C5W894",
+  "features": "calendar only; no casual/registered component counts or observed weather",
+  "time_basis": "source date/hour labels encoded as UTC, not physical UTC conversion",
+  "split": "60/20/20 chronological observed hours; gaps retained, regression not panel forecasting"
+}

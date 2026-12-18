@@ -1,0 +1,98 @@
+{
+  "schema_version": "0.1.0",
+  "kind": "model",
+  "model_id": "synthetic-renewal",
+  "model_version": "0.1.0",
+  "lifecycle": "draft",
+  "intended_use": "Synthetic reproducible workflow demonstration.",
+  "prohibited_uses": [
+    "real_customer_decisions"
+  ],
+  "dataset": {
+    "schema_version": "0.1.0",
+    "kind": "dataset",
+    "dataset_id": "synthetic-renewal",
+    "columns": [
+      {
+        "schema_version": "0.1.0",
+        "name": "account_id",
+        "dtype": "integer",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "observed_at",
+        "dtype": "datetime",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "usage",
+        "dtype": "float",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "value",
+        "dtype": "float",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "segment",
+        "dtype": "string",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "renewed",
+        "dtype": "integer",
+        "nullable": false,
+        "availability": "after_outcome"
+      }
+    ],
+    "features": [
+      "usage",
+      "value",
+      "segment"
+    ],
+    "target": "renewed",
+    "primary_key": [
+      "account_id"
+    ],
+    "entity_columns": [
+      "account_id"
+    ],
+    "time_column": "observed_at",
+    "split": {
+      "schema_version": "0.1.0",
+      "strategy": "random",
+      "validation_fraction": 0.2,
+      "test_fraction": 0.2,
+      "seed": 42
+    }
+  },
+  "algorithm": {
+    "schema_version": "0.1.0",
+    "algorithm_id": "sklearn.logistic-regression",
+    "implementation_version": "1.9.1",
+    "task": "classification",
+    "capabilities": [
+      "predict",
+      "predict_proba"
+    ],
+    "parameters": {
+      "C": 1.0,
+      "max_iter": 300,
+      "random_state": 42
+    }
+  },
+  "forecast": null,
+  "promotion_policy_ref": "synthetic-accuracy-v1",
+  "baseline_artifact_ref": null
+}

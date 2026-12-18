@@ -1,0 +1,266 @@
+"""Transactional active references, immutable release descriptions and retry receipts."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Annotated, Literal, Self
+
+from ml_contracts import (
+    Contract,
+    EvaluationRecord,
+    ForecastEvaluationRecord,
+    ModelContract,
+    PromotionDecision,
+)
+from ml_contracts.base import Digest, Identifier
+from pydantic import Field, model_validator
+
+from .control import LeaseFence, RunJournal
+
+
+class Release(Contract):
+    """An immutable description of one evaluated, servable model release."""
+
+    release_id: Digest
+    model: ModelContract
+    snapshot_id: Identifier
+    artifact_sha256: Digest
+    evaluation: EvaluationRecord | ForecastEvaluationRecord
+    serving_mode: Literal["frozen-tabular", "frozen-origin-selector-v1"]
+
+    @model_validator(mode="after")
+    def coherent_release(self) -> Self:
+        """The artifact, model and evaluation agree, and the serving mode fits the task."""
+        if (
+            self.artifact_sha256 != self.evaluation.artifact_sha256
+            or self.model.model_id != self.evaluation.model_id
+            or self.model.algorithm.task != self.evaluation.task
+        ):
+            raise ValueError("release model, artifact and evaluation disagree")
+        if (self.model.algorithm.task == "forecasting") != (
+            self.serving_mode == "frozen-origin-selector-v1"
+        ):
+            raise ValueError("serving mode does not match release task")
+        return self
+
+
+class ActiveModel(Contract):
+    """A model's active reference: its generation, release and predecessor."""
+
+    model_id: Identifier
+    generation: Annotated[int, Field(ge=1)]
+    release_id: Digest
+    predecessor_id: Digest | None
+
+
+class ReleaseReceipt(Contract):
+    """The idempotent record of one comparison or rollback operation."""
+
+    operation_id: Identifier
+    action: Literal["comparison", "rollback"]
+    decision: PromotionDecision | None
+    active: ActiveModel | None
+    activated: bool
+    candidate: Release | None
+    reference_evaluation: EvaluationRecord | ForecastEvaluationRecord | None
+
+
+class ReleaseRegistry:
+    """Releases, each model's active reference and idempotent operation receipts.
+
+    :meth:`apply` is the one write that changes what is served (a promotion or
+    a rollback of ``active_models``). When the caller holds a scheduler lease
+    it passes the lease's :class:`~ml_adapters.control.LeaseFence`, and the
+    write commits only while that lease generation is still current.
+    """
+
+    def __init__(self, database: Path) -> None:
+        """Open (and migrate) the control database at ``database``."""
+        self.journal = RunJournal(database)
+
+    def check_fence(self, fence: LeaseFence) -> None:
+        """Fail fast when ``fence`` is no longer current; :meth:`apply` checks it again.
+
+        Raises:
+            StaleLeaseError: the lease was taken over, swept or finished.
+        """
+        with self.journal._connect() as conn:
+            conn.execute("BEGIN")  # a read: the authoritative check is in apply
+            fence.check(conn)
+
+    def active(self, model_id: str) -> ActiveModel | None:
+        """The active reference of ``model_id``, or ``None`` before its first activation."""
+        with self.journal._connect() as conn:
+            row = conn.execute(
+                "SELECT generation,release_id,predecessor_id FROM active_models WHERE model_id=?",
+                [model_id],
+            ).fetchone()
+            return (
+                None
+                if row is None
+                else ActiveModel(
+                    model_id=model_id,
+                    generation=int(row[0]),
+                    release_id=row[1],
+                    predecessor_id=row[2],
+                )
+            )
+
+    def release(self, release_id: str) -> Release:
+        """The stored release ``release_id``.
+
+        Raises:
+            ValueError: no such release, or its row does not match its payload.
+        """
+        with self.journal._connect() as conn:
+            row = conn.execute(
+                "SELECT payload FROM releases WHERE release_id=?", [release_id]
+            ).fetchone()
+            if row is None:
+                raise ValueError("unknown release")
+            release = Release.model_validate_json(row[0])
+            if release.release_id != release_id:
+                raise ValueError("release row identity does not match payload")
+            return release
+
+    def promoted_run(self, model_id: str, run_id: str) -> bool:
+        """Whether a committed comparison, activated or not, used run ``run_id`` of ``model_id``.
+
+        Under any operation id: a comparison's receipt records the candidate
+        release, whose evaluation names the run it came from. A rejection
+        counts too: the decision was made on that run's result, so the run id
+        must keep that result (a rebuild needs a new run id).
+        """
+        with self.journal._connect() as conn:
+            rows = conn.execute("SELECT payload FROM release_events").fetchall()
+        for (payload,) in rows:
+            receipt = ReleaseReceipt.model_validate_json(payload)
+            candidate = receipt.candidate
+            if (
+                receipt.action == "comparison"
+                and candidate is not None
+                and candidate.model.model_id == model_id
+                and candidate.evaluation.run_id == run_id
+            ):
+                return True
+        return False
+
+    def receipt(self, operation_id: str, binding: str) -> ReleaseReceipt | None:
+        """The stored receipt of ``operation_id``, or ``None`` if it never ran.
+
+        Raises:
+            ValueError: the operation id is bound to different inputs.
+        """
+        with self.journal._connect() as conn:
+            row = conn.execute(
+                "SELECT binding,payload FROM release_events WHERE operation_id=?", [operation_id]
+            ).fetchone()
+            if row is None:
+                return None
+            if row[0] != binding:
+                raise ValueError("release operation ID already binds different inputs")
+            return ReleaseReceipt.model_validate_json(row[1])
+
+    def apply(
+        self,
+        receipt: ReleaseReceipt,
+        binding: str,
+        expected: ActiveModel | None,
+        *,
+        fence: LeaseFence | None = None,
+    ) -> ReleaseReceipt:
+        """Record ``receipt`` and, when it activates, move the active reference, atomically.
+
+        One write transaction compares and sets the active reference against
+        ``expected``, checks ``fence`` (when given) first, writes the release,
+        the active reference and its readback, and stores the receipt under
+        ``receipt.operation_id``. A repeated operation with the same binding
+        returns the stored receipt and writes nothing.
+
+        Args:
+            receipt: The comparison or rollback outcome to record.
+            binding: Digest of the inputs ``receipt.operation_id`` is bound to.
+            expected: The active reference the decision was made against.
+            fence: The scheduler lease the caller writes under, or ``None``
+                for a manual operation, which holds no lease.
+
+        Raises:
+            StaleLeaseError: ``fence`` is no longer current; nothing is written.
+            ValueError: the operation id binds other inputs, the active
+                generation changed, or the release or readback disagrees.
+        """
+        with self.journal._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if fence is not None:
+                # In the same transaction as the write: no takeover can commit
+                # between this check and the active-reference change below.
+                fence.check(conn)
+            previous = conn.execute(
+                "SELECT binding,payload FROM release_events WHERE operation_id=?",
+                [receipt.operation_id],
+            ).fetchone()
+            if previous is not None:
+                if previous[0] != binding:
+                    raise ValueError("release operation ID already binds different inputs")
+                return ReleaseReceipt.model_validate_json(previous[1])
+            model_id = (
+                receipt.candidate.model.model_id
+                if receipt.candidate
+                else receipt.active.model_id
+                if receipt.active
+                else None
+            )
+            if model_id is None:
+                raise ValueError("release receipt has no model identity")
+            row = conn.execute(
+                "SELECT generation,release_id,predecessor_id FROM active_models WHERE model_id=?",
+                [model_id],
+            ).fetchone()
+            observed = (
+                None
+                if row is None
+                else ActiveModel(
+                    model_id=model_id, generation=row[0], release_id=row[1], predecessor_id=row[2]
+                )
+            )
+            if observed != expected:
+                raise ValueError("active generation changed during comparison")
+            if receipt.candidate is not None:
+                candidate = receipt.candidate
+                existing = conn.execute(
+                    "SELECT payload FROM releases WHERE release_id=?", [candidate.release_id]
+                ).fetchone()
+                if existing is not None and existing[0] != candidate.model_dump_json():
+                    raise ValueError("release identity conflict")
+                conn.execute(
+                    "INSERT OR IGNORE INTO releases VALUES (?,?,?,?)",
+                    [
+                        candidate.release_id,
+                        model_id,
+                        candidate.artifact_sha256,
+                        candidate.model_dump_json(),
+                    ],
+                )
+            if receipt.activated:
+                if receipt.active is None:
+                    raise ValueError("activation requires an active reference")
+                active = receipt.active
+                conn.execute(
+                    (
+                        "INSERT INTO active_models VALUES (?,?,?,?) ON "
+                        "CONFLICT(model_id) DO UPDATE SET "
+                        "generation=excluded.generation,release_id=excluded.release_id,pr"
+                        "edecessor_id=excluded.predecessor_id"
+                    ),
+                    [active.model_id, active.generation, active.release_id, active.predecessor_id],
+                )
+                readback = conn.execute(
+                    "SELECT generation,release_id FROM active_models WHERE model_id=?", [model_id]
+                ).fetchone()
+                if readback != (active.generation, active.release_id):
+                    raise ValueError("activation readback failed")
+            conn.execute(
+                "INSERT INTO release_events VALUES (?,?,?)",
+                [receipt.operation_id, binding, receipt.model_dump_json()],
+            )
+        return receipt

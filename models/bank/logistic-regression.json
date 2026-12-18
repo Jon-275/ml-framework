@@ -1,0 +1,169 @@
+{
+  "schema_version": "0.1.0",
+  "kind": "model",
+  "model_id": "uci-bank-additional-full",
+  "model_version": "0.1.0",
+  "lifecycle": "draft",
+  "intended_use": "Reproducible public-data framework demonstration.",
+  "prohibited_uses": [
+    "live_operational_decisions"
+  ],
+  "dataset": {
+    "schema_version": "0.1.0",
+    "kind": "dataset",
+    "dataset_id": "uci-bank-additional-full",
+    "columns": [
+      {
+        "schema_version": "0.1.0",
+        "name": "source_row",
+        "dtype": "integer",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "age",
+        "dtype": "integer",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "job",
+        "dtype": "string",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "marital",
+        "dtype": "string",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "education",
+        "dtype": "string",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "default",
+        "dtype": "string",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "housing",
+        "dtype": "string",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "loan",
+        "dtype": "string",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "contact",
+        "dtype": "string",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "month",
+        "dtype": "string",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "day_of_week",
+        "dtype": "string",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "pdays",
+        "dtype": "integer",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "previous",
+        "dtype": "integer",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "poutcome",
+        "dtype": "string",
+        "nullable": false,
+        "availability": "at_origin"
+      },
+      {
+        "schema_version": "0.1.0",
+        "name": "subscribed",
+        "dtype": "integer",
+        "nullable": false,
+        "availability": "after_outcome"
+      }
+    ],
+    "features": [
+      "age",
+      "job",
+      "marital",
+      "education",
+      "default",
+      "housing",
+      "loan",
+      "contact",
+      "month",
+      "day_of_week",
+      "pdays",
+      "previous",
+      "poutcome"
+    ],
+    "target": "subscribed",
+    "primary_key": [
+      "source_row"
+    ],
+    "entity_columns": [],
+    "time_column": null,
+    "split": {
+      "schema_version": "0.1.0",
+      "strategy": "ordered",
+      "validation_fraction": 0.2,
+      "test_fraction": 0.2,
+      "seed": 42
+    }
+  },
+  "algorithm": {
+    "schema_version": "0.1.0",
+    "algorithm_id": "sklearn.logistic-regression",
+    "implementation_version": "1.9.1",
+    "task": "classification",
+    "capabilities": [
+      "predict",
+      "predict_proba"
+    ],
+    "parameters": {
+      "C": 1.0,
+      "max_iter": 300,
+      "random_state": 42
+    }
+  },
+  "forecast": null,
+  "promotion_policy_ref": "uci-bank-additional-full-accuracy-v1",
+  "baseline_artifact_ref": null
+}
