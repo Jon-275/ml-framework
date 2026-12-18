@@ -45,7 +45,22 @@ likelihood of renewal. Scores have no calibration claim. The CSV includes all
 1,500 historical observations, including training data. Each row has the
 original key as a JSON array, observation time, horizon, unit, model version,
 run ID and reason code indicating which side of the score threshold it fell
-on. That code explains the assigned class, not a causal effect.
+on. The code explains the assigned class. It cannot establish a causal effect.
+
+Filter the new `partition` column to `validation` when checking the reported comparison.
+For this example, the 1,500 rows include 900 `train`, 300 `validation`, 300 `audit`
+and zero `purged` rows. Training rows contributed to the fit. Reserve audit outcomes
+for a separate final assessment. When outcome windows cross a temporal boundary,
+the splitter can exclude affected rows from all three partitions. These rows remain
+in the CSV as `purged`. The export checks the split digest, counts and full keys
+before writing. The manifest includes the split digest and all four counts.
+
+The report compares the candidate with a constant score derived from the training
+class frequency. It shows the preferred metric direction, policy threshold, recorded
+gain and confidence bound when available, and the reason for the decision. Earlier
+runs may have counted rows as units even when accounts recur. Check the original
+method before using those counts. A favorable comparison still requires a separate
+review against the operating rule. Keep customer actions disabled.
 
 The export checks the input manifest, model, comparison policy and persisted
 predictions, including all row keys. The manifest records file digests. Treat
