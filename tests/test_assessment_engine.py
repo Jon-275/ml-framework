@@ -244,3 +244,21 @@ def test_offset_round_trip_cannot_reopen_a_sealed_panel(tmp_path: Path) -> None:
                 audit.freeze(tmp_path, shifted)
     with closing(connect_sqlite(tmp_path / "assessments" / "audit.sqlite", read_only=True)) as db:
         assert db.execute("SELECT count(*) FROM claims").fetchone() == (12,)
+
+
+def test_retry_mismatch_keeps_private_path_out_of_verbose_errors(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from ml_delivery.cli import main
+
+    plan, _ = audit.example()
+    digest = audit.freeze(tmp_path, plan)
+    source = tmp_path / "plan.json"
+    source.write_text(plan.model_dump_json())
+    (tmp_path / "assessments" / "plans" / digest).write_text(
+        plan.model_copy(update={"seed": 19}).model_dump_json()
+    )
+    args = ["--workspace", str(tmp_path), "--verbose", "freeze-plan", "--input", str(source)]
+    assert main(args) == 2
+    output = capsys.readouterr()
+    assert not output.out and str(tmp_path) not in output.err and digest not in output.err
