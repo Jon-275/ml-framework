@@ -31,6 +31,7 @@ from ml_framework import algorithm_catalog
 from ml_framework.algorithms import probabilities
 from ml_framework.data import table_digest
 from ml_framework.outputs import prediction_digest
+from ml_framework.promotion_evidence import entity_keys
 from ml_framework.training import fit_binary, score_binary
 from pydantic import JsonValue
 
@@ -243,6 +244,7 @@ def run_experiment(
             return cached
         with execution:
             fitted = fit_binary(frame, contract)
+            entities = entity_keys(fitted.split.validation, manifest.spec.entity_columns)
             model_digest = artifacts.save(fitted.model)
             baseline_digest = artifacts.save(fitted.baseline)
             # Use the persisted model for batch scoring, verifying the exact saved bytes.
@@ -330,6 +332,7 @@ def run_experiment(
                     values[0],
                     values[1],
                     {"panel": panel, "candidate": model_digest, "reference": baseline_digest},
+                    entities=entities,
                 )
                 if policy.schema_version == "0.2.0" and policy.mode == "automatic"
                 else None
