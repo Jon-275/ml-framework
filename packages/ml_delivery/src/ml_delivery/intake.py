@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal, localcontext
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 from ml_adapters.control import RunJournal, coordinator_lock
@@ -30,6 +30,9 @@ from ml_framework.data import keys, normalize, row_key, scalar, split_dataset
 from ml_framework.outputs import prediction_digest
 
 from .intake_example import init_decision
+
+if TYPE_CHECKING:
+    from .runner import RunResult
 
 __all__ = [
     "init_decision",
@@ -339,6 +342,77 @@ def freeze_data(workspace: Path, source: Path, mapping: Path, snapshot_id: str) 
         )
 
 
+def _partitions(
+    result: RunResult, frame: pd.DataFrame, spec: DatasetSpec
+) -> tuple[dict[str, str], dict[str, int]]:
+    """Replay the original split by full key, including excluded boundary rows."""
+    split = split_dataset(frame, spec)
+    if (
+        split.digest != result.split_digest
+        or len(split.train) != result.training_rows
+        or len(split.validation) != result.validation_rows
+        or len(split.test) != result.audit_rows_reserved
+        or any(
+            record.expected_rows != len(split.validation)
+            for record in (result.candidate, result.baseline)
+        )
+    ):
+        raise ValueError("recorded split differs from the snapshot")
+    membership = dict.fromkeys(keys(frame, spec), "purged")
+    counts = {"purged": len(membership)}
+    for name, part in (
+        ("train", split.train),
+        ("validation", split.validation),
+        ("audit", split.test),
+    ):
+        counts[name] = len(part)
+        counts["purged"] -= len(part)
+        for key in keys(part, spec):
+            if membership.get(key) != "purged":
+                raise ValueError("invalid split membership")
+            membership[key] = name
+    return membership, counts
+
+
+def _comparison(result: RunResult, policy: PromotionPolicy, counts: dict[str, int]) -> bytes:
+    """Report the recorded comparison without interpreting historical units as accounts."""
+    decision = result.decision
+    direction = "higher" if policy.direction == "maximize" else "lower"
+    gain = decision.gain
+    evidence = "The run has no recorded gain estimate or confidence bound."
+    if gain:
+        evidence = (
+            f"Recorded support was {gain.units} units and {gain.events} events. "
+            "Check the original resampling method before treating units as distinct accounts. "
+            f"Gain {gain.gain:.6g}, one-sided {100 * (1 - gain.alpha):.6g}% lower bound "
+            f"{gain.lower_bound:.6g} from {gain.resamples} resamples."
+        )
+    action = {
+        "better_candidate": "Check the business rule on independent held-out outcomes.",
+        "insufficient_events": "Collect more independent events from both classes.",
+        "insufficient_rows": "Collect more observations before comparing again.",
+        "gain_not_significant": "Keep the current method until the gain is established.",
+        "improvement_below_threshold": "Keep the current method until the gain meets policy.",
+        "no_improvement": "Keep the current method.",
+        "same_artifact": "Choose a distinct candidate.",
+        "missing_gain_evidence": "Check the validation cohort and resampling settings.",
+    }.get(decision.reason, "Review the policy and verify both evaluations before proceeding.")
+    return (
+        f"# Offline comparison for {result.run_id}\n\n"
+        f"Decision {decision.status} ({decision.reason}). {action} "
+        "No operational use is authorized.\n\n"
+        f"{result.candidate.metric} on {result.validation_rows} validation rows "
+        f"({direction} is better). Candidate {result.candidate.score:.6g}, "
+        f"baseline {result.baseline.score:.6g}. "
+        "The baseline assigns the training class frequency to every row. "
+        f"Minimum gain {policy.minimum_improvement:.6g}. {evidence}\n\n"
+        f"The export contains {counts['train']} training, {counts['validation']} validation, "
+        f"{counts['audit']} reserved audit and {counts['purged']} purged rows. "
+        "Use only validation rows for this comparison. Keep audit outcomes sealed. "
+        "Verify calibration separately before interpreting scores as probabilities.\n"
+    ).encode()
+
+
 def export_scores(
     workspace: Path, directory: Path, run_id: str, destination: Path
 ) -> dict[str, Any]:
@@ -388,6 +462,7 @@ def export_scores(
     time = manifest.spec.time_column
     if not time:
         raise ValueError("missing observation time")
+    membership, counts = _partitions(result, frame, manifest.spec)
     by_key = dict(zip(scores.row_key, scores.probability, strict=True))
     records = [
         {
@@ -400,20 +475,15 @@ def export_scores(
             "model_id": model.model_id,
             "model_version": model.model_version,
             "reason_code": "score_at_least_0.5" if by_key[key] >= 0.5 else "score_below_0.5",
+            "partition": membership[key],
         }
         for key, at in zip(expected, frame[time], strict=True)
     ]
     content = format_csv(tuple(records[0]), records, spreadsheet_safe=True).encode("utf-8")
-    comparison = (
-        f"# Offline comparison for {run_id}\n\n"
-        f"{result.candidate.metric} on {result.validation_rows} validation rows. "
-        f"Candidate {result.candidate.score:.6g}, baseline {result.baseline.score:.6g}. "
-        f"Decision {result.decision.status} ({result.decision.reason}).\n\n"
-        "Scores cover the full historical input, including training rows. "
-        "Use the validation comparison for evaluation. These are ranking scores. "
-        "No operational use is authorized.\n"
-    ).encode()
+    comparison = _comparison(result, policy, counts)
     summary = {
+        "partitions": counts,
+        "split_digest": result.split_digest,
         "rows": len(records),
         "run_id": run_id,
         "run_digest": result.digest(),
