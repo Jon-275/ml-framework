@@ -21,7 +21,9 @@ def _precision(value: object) -> object:
     """Reject fractional seconds the JSON datetime parser would truncate."""
     if isinstance(value, str):
         if not re.fullmatch(
-            r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})", value
+            r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?"
+            r"(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)",
+            value,
         ):
             raise ValueError("use ISO timestamps with timezone and at most six fractional digits")
         return datetime.fromisoformat(value)

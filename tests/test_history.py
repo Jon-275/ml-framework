@@ -93,3 +93,9 @@ def test_submicrosecond_json_cannot_advance_visibility() -> None:
     raw = fact(1, 2, 5).model_dump_json().replace("02:00:00Z", "02:00:00.0000001Z")
     with pytest.raises(ValueError):
         Fact.model_validate_json(raw)
+
+
+def test_reject_invalid_offset_instead_of_normalizing() -> None:
+    raw = fact(1, 2, 5).model_dump_json().replace("02:00:00Z", "02:00:00+00:99")
+    with pytest.raises(ValueError):
+        Fact.model_validate_json(raw)
