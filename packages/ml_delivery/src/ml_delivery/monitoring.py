@@ -6,14 +6,15 @@ from statistics import fmean
 from typing import Annotated
 
 from ml_contracts.base import Contract, NonEmpty
-from pydantic import AwareDatetime, ConfigDict, Field, validate_call
+from ml_framework.history import Time
+from pydantic import ConfigDict, Field, validate_call
 
 
 class _Identity(Contract):
     """A prediction and its outcome share the full key and scoring instant."""
 
     key: NonEmpty
-    scored_at: AwareDatetime
+    scored_at: Time
 
     def identity(self) -> tuple[str, datetime]:
         """Match instants across UTC offsets."""
@@ -24,14 +25,14 @@ class Observation(_Identity):
     """A binary score with a predeclared outcome window end."""
 
     score: Annotated[float, Field(ge=0, le=1)]
-    mature_at: AwareDatetime
+    mature_at: Time
 
 
 class Outcome(_Identity):
     """An observed binary label and the instant it became available."""
 
     actual: Annotated[int, Field(ge=0, le=1)]
-    recorded_at: AwareDatetime
+    recorded_at: Time
 
 
 class Band(Contract):
@@ -49,7 +50,7 @@ class Band(Contract):
 class Diagnostics(Contract):
     """Aggregate historical evidence with no individual identifiers."""
 
-    as_of: AwareDatetime
+    as_of: Time
     reference: int
     current: int
     matched: int
@@ -79,7 +80,7 @@ def monitor(
     current: tuple[Observation, ...],
     outcomes: tuple[Outcome, ...],
     *,
-    as_of: AwareDatetime,
+    as_of: Time,
 ) -> Diagnostics:
     """Compare disjoint windows for one classifier using labels known by the cutoff."""
     cutoff = as_of.astimezone(UTC)

@@ -67,3 +67,18 @@ def test_bad_inputs_fail_closed() -> None:
         point(1, float("nan"))
     with pytest.raises(ValueError):
         label(1, 2, 2)
+
+
+@pytest.mark.parametrize(
+    ("row", "field"),
+    [(CURRENT[0], "mature_at"), (LABELS[0], "recorded_at"), (LABELS[0], "scored_at")],
+)
+def test_reject_submicrosecond_score_and_label_times(
+    row: Observation | Outcome, field: str
+) -> None:
+    stamp = row.model_dump(mode="json")[field]
+    raw = row.model_dump_json().replace(
+        f'"{field}":"{stamp}"', f'"{field}":"{stamp[:-1]}.0000009Z"'
+    )
+    with pytest.raises(ValueError, match="six fractional digits"):
+        type(row).model_validate_json(raw)
