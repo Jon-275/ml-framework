@@ -28,7 +28,8 @@ These are illustrative inputs and policy settings.
 
 Use stable pseudonymous keys. Each entity, cutoff and outcome instant must be
 unique even across alternate keys or offsets. Supply timezone-aware ISO timestamps
-at microsecond precision or coarser. Correct previously accepted ambiguous plans
+at microsecond precision or coarser, with whole-minute offsets.
+Correct previously accepted ambiguous plans
 at the source and freeze under new identities. Preserve original records.
 The calculation accepts scores from any model or rule, writes nothing and issues
 no audit seal. Keep reserved outcomes out of this repeatable workflow.
