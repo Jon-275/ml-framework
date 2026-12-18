@@ -651,3 +651,19 @@ def test_rollback_preserves_reserved_requirement(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="reserved"):
         rollback(tmp_path, strong.model_id, "restore")
     assert ReleaseRegistry(tmp_path / "control.sqlite").active(model.model_id) == current.active
+
+
+def test_schedule_reports_blocked_reserved_cohort(tmp_path: Path) -> None:
+    spec, _ = schedule(tmp_path)
+    assert spec.policy
+    spec = spec.model_copy(
+        update={
+            "model": spec.model.model_copy(update={"lifecycle": "active"}),
+            "policy": spec.policy.model_copy(update={"minimum_rows": 25}),
+        }
+    )
+    worker = Scheduler(tmp_path)
+    worker.register(spec)
+    [row] = worker.tick(spec.starts_at)
+    assert row["state"] == "failed" and "insufficient_rows" in str(row["error"])
+    assert ReleaseRegistry(tmp_path / "control.sqlite").active(spec.model.model_id) is None
