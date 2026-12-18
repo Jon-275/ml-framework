@@ -11,6 +11,7 @@ import pandas as pd
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from ml_contracts import canonical_digest
 from ml_contracts.sqlite import connect_sqlite
 from ml_delivery import assessment as audit
 
@@ -24,6 +25,10 @@ def test_engine_handles_existing_delivery_inputs() -> None:
         assert getattr(audit, name) is getattr(engine, name)
     plan, rows = audit.example()
     assert engine.compare(plan, rows[::-1]).digest() == DEMO
+    # Digest of the sorted, persisted observation claims in a v0.1.1 workspace.
+    assert canonical_digest([*sorted(audit._members(plan))]) == (
+        "efba06e83bd3a3a7365db2eee948006ea74b45f39afc784e0bb69002a5187447"
+    )
     wrong = rows[0].model_copy(update={"actual": float("nan")})
     for panel in (rows[:-1], (*rows, rows[0]), (wrong, *rows[1:])):
         with pytest.raises(ValueError):
@@ -36,20 +41,20 @@ def test_original_draw_sequence_and_loss_arithmetic() -> None:
     members = tuple(
         m.model_copy(
             update={
-                "entity": f"u{i % 7}",
+                "entity": f"u{i % 137}",
                 "key": f"k{i}",
                 "outcome_at": m.outcome_at + timedelta(seconds=i),
             }
         )
-        for i in range(31)
+        for i in range(311)
     )
     panel = tuple(
         rows[i % 12].model_copy(update={"key": f"k{i}", "candidate": (i % 19) / 18})
-        for i in range(31)
+        for i in range(311)
     )
     result = audit.compare(plan.model_copy(update={"population": members, "draws": 501}), panel)
-    # Captured independently from v0.1.1 before the move. Seven uneven histories.
-    assert result.digest() == "2ce611d449d94471cb9e9e7b93bffcfecffc26b7b479de9c092e90b05a558abd"
+    # Captured independently from v0.1.1 before the move. 137 uneven histories span two batches.
+    assert result.digest() == "a495e25293d7005f9ea86d1223ca109cea76b29064ac2938476f2bc598c0bdfc"
 
 
 def test_equal_entity_weight_can_reverse_the_sign() -> None:
