@@ -14,18 +14,18 @@ from ml_framework.history import Fact, Query, build_history
 
 account = ("west", "0042")
 start = datetime(2025, 1, 1, tzinfo=UTC)
-queries = [
-    Query(key=(day,), entity=account, cutoff=start.replace(day=day))
-    for day in (3, 5)
-]
+queries = [Query(key=(day,), entity=account, cutoff=start.replace(day=day)) for day in (3, 5)]
 facts = [
-    Fact(entity=account, feature="sessions", effective_at=start,
-         known_at=start.replace(day=day), value=count)
+    Fact(
+        entity=account,
+        feature="sessions",
+        effective_at=start,
+        known_at=start.replace(day=day),
+        value=count,
+    )
     for day, count in [(2, 10), (5, 18)]
 ]
-result = build_history(
-    queries, facts, features=("sessions",), source_revision="usage-v3"
-)
+result = build_history(queries, facts, features=("sessions",), source_revision="usage-v3")
 assert [row.matches[0].value for row in result.rows] == [10, 18]
 print(result.digest)
 ```
