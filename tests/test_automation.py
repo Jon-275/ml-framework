@@ -634,3 +634,20 @@ def test_delayed_first_activation_alerts_once_when_reference_changes(tmp_path: P
     with sqlite3.connect(tmp_path / "control.sqlite") as db:
         assert db.execute("SELECT count(*) FROM active_models").fetchone() == (0,)
         assert db.execute("SELECT count(*) FROM release_events").fetchone() == (0,)
+
+
+def test_rollback_preserves_reserved_requirement(tmp_path: Path) -> None:
+    snapshot, model, _ = setup(tmp_path, "random-forest-regressor")
+    weak = weak_model(model)
+    policy = public_policy(weak, min_events=20)
+    strong = weak.model_copy(
+        update={"algorithm": public_model(weak.dataset, "ridge").algorithm, "lifecycle": "active"}
+    )
+    run_tabular(tmp_path, weak, snapshot, "weak", policy)
+    assert promote_run(tmp_path, weak, policy, "weak").activated
+    run_tabular(tmp_path, strong, snapshot, "strong", policy)
+    current = promote_run(tmp_path, strong, policy, "strong")
+    assert current.activated and current.holdout
+    with pytest.raises(ValueError, match="reserved"):
+        rollback(tmp_path, strong.model_id, "restore")
+    assert ReleaseRegistry(tmp_path / "control.sqlite").active(model.model_id) == current.active

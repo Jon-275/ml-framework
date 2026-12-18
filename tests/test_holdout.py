@@ -114,3 +114,27 @@ def test_regression_checks_readback_of_reserved_claims(tmp_path: Path) -> None:
         registry.authorized_release(model.model_id, receipt.active.release_id)
     with pytest.raises(ValueError, match="reserved"):
         promote_run(tmp_path, model, policy, "fit")
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "DROP TABLE reserved_claims",
+        "DELETE FROM reserved_claims WHERE rowid=1",
+        "UPDATE release_events SET payload=json_remove(payload,'$.holdout')",
+        "DELETE FROM release_events",
+    ],
+)
+def test_incomplete_history_prevents_reuse(tmp_path: Path, fault: str) -> None:
+    model, policy, snap = _fit(tmp_path, True)
+    assert not promote_run(tmp_path, model, policy, "fit").activated
+    with sqlite3.connect(tmp_path / "control.sqlite") as conn:
+        conn.execute(fault)
+    with pytest.raises(ValueError, match="reserved"):
+        promote_run(tmp_path, model, policy, "fit")
+    for stage in ("development", "active"):
+        trial = model.model_copy(update={"lifecycle": stage})
+        run_experiment(tmp_path, trial, policy, snap, stage)
+        with pytest.raises(ValueError, match="reserved"):
+            promote_run(tmp_path, trial, policy, stage)
+    assert ReleaseRegistry(tmp_path / "control.sqlite").active(model.model_id) is None
