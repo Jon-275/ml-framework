@@ -1,6 +1,7 @@
 """Local delivery rehearsal. No service credentials, deployment APIs or real approvals."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from sqlite3 import Connection
@@ -81,6 +82,7 @@ class Rehearsal:
             if db.execute("SELECT config FROM scope").fetchall() != [(self.scope.digest(),)]:
                 raise ValueError("Wrong tenant, target or roles")
             setup = db.execute("SELECT token,ready FROM stage_setup").fetchall()
+            self._token: str | None = None
             if not setup:  # Existing scoped workspaces predate setup tokens.
                 legacy = SQLiteStage(stage, initialize=False)
                 legacy.verify_legacy()
@@ -89,6 +91,7 @@ class Rehearsal:
             if len(setup) != 1 or setup[0][1] not in (0, 1):
                 raise ValueError("Ambiguous staging setup")
             token, ready = setup[0]
+            self._token = token
             if not ready and any(
                 db.execute(query).fetchone()
                 for query in (
@@ -101,6 +104,18 @@ class Rehearsal:
             self.destination = SQLiteStage(stage, initialize=not ready, token=token)
             if not ready:
                 db.execute("UPDATE stage_setup SET ready=1 WHERE token=?", (token,))
+
+    @contextmanager
+    def _control(self) -> Iterator[Connection]:
+        """Bind every decision to the scoped controller inside its write lock."""
+        with transaction(self.path, existing=True) as db:
+            expected = [(self._token, 1)] if self._token is not None else []
+            if (
+                db.execute("SELECT config FROM scope").fetchall() != [(self.scope.digest(),)]
+                or db.execute("SELECT token,ready FROM stage_setup").fetchall() != expected
+            ):
+                raise ValueError("Staging controller changed. Reconcile before continuing.")
+            yield db
 
     def _verify(self, evidence: Evidence) -> None:
         if (
@@ -124,7 +139,7 @@ class Rehearsal:
             distinct_keys=len(rows),
         )
         key = (evidence.run_id, attempt_id)
-        with transaction(self.path) as db:
+        with self._control() as db:
             self._verify(evidence)
             for attempt, binding, receipt in db.execute(
                 "SELECT attempt,evidence,receipt FROM attempts WHERE run=?", (evidence.run_id,)
@@ -137,7 +152,7 @@ class Rehearsal:
                 "INSERT OR IGNORE INTO attempts VALUES(?,?,?,NULL)",
                 (*key, expected.evidence_digest),
             )
-        with transaction(self.path) as db:
+        with self._control() as db:
             self._verify(evidence)
             saved = db.execute(
                 "SELECT receipt FROM attempts WHERE run=? AND attempt=?", key
@@ -183,12 +198,12 @@ class Rehearsal:
 
     def candidate(self, run_id: str) -> Candidate:
         """Rebuild from current source and verified destination records."""
-        with transaction(self.path) as db:
+        with self._control() as db:
             return self._candidate(db, run_id)
 
     def approve(self, candidate: Candidate, reviewer: str, expires: datetime) -> Approval:
         """Record independent review for one candidate and expiry window."""
-        with transaction(self.path) as db:
+        with self._control() as db:
             if (
                 reviewer != self.scope.reviewer
                 or self._candidate(db, candidate.evidence.run_id) != candidate
@@ -208,7 +223,7 @@ class Rehearsal:
         if reviewer != self.scope.reviewer:
             raise ValueError("Only the assigned reviewer can revoke")
         record = Revocation(approval_digest=approval.digest(), reviewer=reviewer, revoked_at=_now())
-        with transaction(self.path) as db:
+        with self._control() as db:
             if not db.execute(
                 """UPDATE approvals SET revocation=?
                               WHERE id=? AND revocation IS NULL""",
@@ -256,7 +271,7 @@ class Rehearsal:
 
     def active(self) -> Deployment | None:
         """Refuse a stale pointer even if it was valid at deployment."""
-        with transaction(self.path) as db:
+        with self._control() as db:
             current = self._current(db)
             if current is None or current.state == "manual":
                 return None
@@ -267,7 +282,7 @@ class Rehearsal:
 
     def deploy(self, approval: Approval, operator: str, expected_generation: int) -> Deployment:
         """Atomically check authority and advance the simulated generation."""
-        with transaction(self.path) as db:
+        with self._control() as db:
             current = self._fence(db, operator, expected_generation)
             self._authorized(db, approval)
             if (
@@ -297,7 +312,7 @@ class Rehearsal:
 
     def rollback(self, operator: str, expected_generation: int) -> Deployment:
         """Restore an authorized predecessor or persist a manual stop."""
-        with transaction(self.path) as db:
+        with self._control() as db:
             current = self._fence(db, operator, expected_generation)
             previous = db.execute(
                 "SELECT payload FROM history WHERE generation=?", (expected_generation - 1,)

@@ -219,13 +219,26 @@ def test_reject_invalid_scope_or_assessment_before_intent(
 
 
 def test_partial_write_leaves_no_rows_and_cannot_silently_move_to_another_attempt(
-    trial: Rehearsal, evidence: dict[str, Evidence], tmp_path: Path
+    trial: Rehearsal, evidence: dict[str, Evidence], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from sqlite3 import IntegrityError
+    """Inject the fault on the writer's connection without altering the on-disk schema."""
+    from collections.abc import Iterator
+    from contextlib import contextmanager
+    from sqlite3 import Connection, IntegrityError
 
-    with closing(connect_sqlite(tmp_path / "stage.sqlite")) as db, db:
-        db.execute("""CREATE TRIGGER fail_after_insert AFTER INSERT ON scores
-                   BEGIN SELECT RAISE(ABORT,'interrupted'); END""")
+    from ml_adapters import staging
+
+    transaction = staging.transaction
+
+    @contextmanager
+    def faulty_write(path: Path, *, existing: bool = False) -> Iterator[Connection]:
+        """Abort the first real insert inside the write transaction."""
+        with transaction(path, existing=existing) as db:
+            db.execute("""CREATE TEMP TRIGGER fail_after_insert AFTER INSERT ON main.scores
+                       BEGIN SELECT RAISE(ABORT,'interrupted'); END""")
+            yield db
+
+    monkeypatch.setattr(staging, "transaction", faulty_write)
     with pytest.raises(IntegrityError):
         trial.stage(evidence["first"], demo_rows(), "initial")
     with closing(connect_sqlite(tmp_path / "stage.sqlite", read_only=True)) as db:
@@ -374,3 +387,41 @@ def test_simultaneous_initializers_share_one_claim(
         trials = list(pool.map(lambda _: open_trial(tmp_path, evidence), range(2)))
     prepare(trials[0], evidence["first"])
     assert trials[1].candidate("first").evidence == evidence["first"]
+
+
+@pytest.mark.parametrize("operation", ["read", "write"])
+def test_recheck_stage_owner_after_open(
+    tmp_path: Path, evidence: dict[str, Evidence], operation: str
+) -> None:
+    """A replacement database must not receive a cross-workspace delivery."""
+    first = open_trial(tmp_path, evidence)
+    other = tmp_path / "other"
+    Rehearsal(
+        other,
+        tenant="other",
+        target="forecast",
+        operator="ops",
+        reviewer="reviewer",
+        resolve=evidence.__getitem__,
+    )
+    destination = tmp_path / "stage.sqlite"
+    (other / "stage.sqlite").replace(destination)
+    with pytest.raises(ValueError, match="Unclaimed"):
+        if operation == "read":
+            first.destination.read(evidence["first"], "attempt")
+        else:
+            first.destination.write(evidence["first"], demo_rows(), "attempt")
+    with closing(connect_sqlite(destination, read_only=True)) as db:
+        assert db.execute("SELECT count(*) FROM scores").fetchone() == (0,)
+        assert db.execute("SELECT count(*) FROM writes").fetchone() == (0,)
+
+
+def test_recheck_controller_after_open(tmp_path: Path, evidence: dict[str, Evidence]) -> None:
+    """Switching controllers even within a tenant cannot reassign the staging area."""
+    first = open_trial(tmp_path, evidence)
+    other = open_trial(tmp_path / "other", evidence)
+    other.path.replace(first.path)
+    with pytest.raises(ValueError, match="controller"):
+        first.stage(evidence["first"], demo_rows(), "attempt")
+    with closing(connect_sqlite(first.path, read_only=True)) as db:
+        assert db.execute("SELECT count(*) FROM attempts").fetchone() == (0,)

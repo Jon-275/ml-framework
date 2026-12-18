@@ -25,9 +25,10 @@ class Destination(Protocol):
 
 
 @contextmanager
-def transaction(path: Path) -> Iterator[Connection]:
+def transaction(path: Path, *, existing: bool = False) -> Iterator[Connection]:
     """Serialize stage changes and decisions across processes."""
-    with closing(connect_sqlite(path, synchronous="FULL")) as db, db:
+    target = path.resolve().as_uri() + "?mode=rw" if existing else path
+    with closing(connect_sqlite(target, synchronous="FULL", uri=existing)) as db, db:
         db.execute("BEGIN IMMEDIATE")
         yield db
 
@@ -80,20 +81,23 @@ def _publish(path: Path, token: str) -> None:
         link(draft, path)  # Never replace a pre-existing file.
 
 
-def _check_setup(path: Path, token: str, pending: bool) -> None:
+def _check_setup(db: Connection, token: str | None, pending: bool = False) -> None:
     """Read the complete schema and binding before accepting a restart."""
-    with closing(connect_sqlite(path, read_only=True)) as db, db:
-        db.execute("BEGIN")
-        schema = {r[0] for r in db.execute("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL")}
-        if schema != {_SCORES, _WRITES, _OWNER} or db.execute(
-            "SELECT token FROM owner"
-        ).fetchall() != [(token,)]:
+    if token is None:
+        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+        if tables != {"scores", "writes"}:
             raise ValueError("Unclaimed stage. Reconcile before continuing.")
-        if pending and (
-            db.execute("SELECT 1 FROM scores").fetchone()
-            or db.execute("SELECT 1 FROM writes").fetchone()
-        ):
-            raise ValueError("Pending stage is not empty. Reconcile before continuing.")
+        return
+    schema = {r[0] for r in db.execute("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL")}
+    if schema != {_SCORES, _WRITES, _OWNER} or db.execute("SELECT token FROM owner").fetchall() != [
+        (token,)
+    ]:
+        raise ValueError("Unclaimed stage. Reconcile before continuing.")
+    if pending and (
+        db.execute("SELECT 1 FROM scores").fetchone()
+        or db.execute("SELECT 1 FROM writes").fetchone()
+    ):
+        raise ValueError("Pending stage is not empty. Reconcile before continuing.")
 
 
 class SQLiteStage:
@@ -101,6 +105,7 @@ class SQLiteStage:
 
     def __init__(self, path: Path, *, initialize: bool, token: str | None = None) -> None:
         self.path = path
+        self._token = token
         if path.is_symlink():
             raise ValueError("Unclaimed stage. Reconcile before continuing.")
         if token is not None:
@@ -112,7 +117,9 @@ class SQLiteStage:
                     _publish(path, token)
             if not path.is_file():
                 raise ValueError("Staging database missing. Reconcile before retrying.")
-            _check_setup(path, token, initialize)
+            with closing(connect_sqlite(path, read_only=True)) as db, db:
+                db.execute("BEGIN")
+                _check_setup(db, token, initialize)
         elif initialize:
             with transaction(path) as db:
                 for statement in (_SCORES, _WRITES):
@@ -123,15 +130,14 @@ class SQLiteStage:
     def verify_legacy(self) -> None:
         """A tokenized stage cannot be reopened as a pre-upgrade destination."""
         with closing(connect_sqlite(self.path, read_only=True)) as db:
-            tables = {r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
-            if tables != {"scores", "writes"}:
-                raise ValueError("Unclaimed stage. Reconcile before continuing.")
+            _check_setup(db, None)
 
     def write(self, evidence: Evidence, rows: tuple[Score, ...], attempt_id: str) -> None:
         """Repeat certification writes without duplicating logical rows."""
         if batch_digest(rows) != evidence.rows_digest:
             raise ValueError("Wrong input batch")
-        with transaction(self.path) as db:
+        with transaction(self.path, existing=True) as db:
+            _check_setup(db, self._token)
             if _read(db, evidence, attempt_id) is not None:
                 return
             prior = db.execute(
@@ -153,4 +159,5 @@ class SQLiteStage:
         """Use an independent connection and a consistent read snapshot."""
         with closing(connect_sqlite(self.path, read_only=True)) as db, db:
             db.execute("BEGIN")
+            _check_setup(db, self._token)
             return _read(db, evidence, attempt_id)
