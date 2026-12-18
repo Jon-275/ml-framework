@@ -221,6 +221,25 @@
         "e3"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "engine",
+      "title": "Compare matched predictions without the delivery runtime",
+      "tier": 1,
+      "files": [
+        "packages/ml_*/**",
+        "tests/**",
+        "docs/**",
+        "README.md",
+        ".devloop/tasks.json",
+        "pyproject.toml",
+        "uv.lock",
+        "scripts/**",
+        "examples/**"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q tests/test_assessment_engine.py tests/test_m3_evaluation_parity.py tests/test_m5_demand_brief.py tests/test_history.py tests/test_monitoring.py tests/test_business_baseline.py tests/test_standalone.py",
+      "depends_on": [],
+      "timeout": 3600
     }
   ]
 }

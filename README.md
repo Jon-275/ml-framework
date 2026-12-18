@@ -11,6 +11,10 @@ Resolve structural errors and reconcile counts before freezing. Run `profile-dat
 before fitting. Review missing features, entity coverage and class support while
 keeping later outcomes sealed. The demonstration below uses synthetic data.
 
+Already have predictions? [Compare two methods on matched observations](docs/comparison.md)
+using the engine alone. The [expense example](examples/compare_predictions.py) shows
+why a lower error can still leave too little evidence.
+
 ## Run a first model
 
 Install uv and Python 3.12. On macOS, install the OpenMP runtime with

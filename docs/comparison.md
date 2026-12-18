@@ -4,7 +4,38 @@ Use independent observations that were unavailable for tuning. This local check
 compares two sets of predictions. The operator supplies the training lineage,
 feature timing and outcomes. Verify them at source before interpreting the result.
 
-From an installed environment, start with the synthetic classification example.
+## Repeat on development data
+
+In the development checkout, install with `uv sync --locked`. The calculation needs
+only the ml-framework and ml-contracts wheels and their base dependencies. Version
+0.1.1 users can access the earlier comparison through `ml_delivery.assessment`.
+Use fresh run IDs after changing runtime source. Preserve the previous environment
+and matching workspace for replay.
+
+```python
+from ml_framework.assessment import compare, example
+
+plan, panel = example()
+result = compare(plan, panel)
+print(result.rows, result.units, result.gain, result.blockers)
+```
+
+This prints `12 6 0.2275 ()` on synthetic probabilities. Run
+`uv run --locked python examples/compare_predictions.py` for an expense forecast.
+Mean absolute error falls from 5 to 2 USD, but six independent units fall short
+of the example minimum of ten. Review the blockers even when gain is positive.
+These are illustrative inputs and policy settings.
+
+Use stable pseudonymous keys. Each entity, cutoff and outcome instant must be
+unique even across alternate keys or offsets. Supply timezone-aware ISO timestamps
+at microsecond precision or coarser. Correct previously accepted ambiguous plans
+at the source and freeze under new identities. Preserve original records.
+The calculation accepts scores from any model or rule, writes nothing and issues
+no audit seal. Keep reserved outcomes out of this repeatable workflow.
+
+## Seal a reserved panel once
+
+With delivery installed, start with the synthetic classification example.
 
 ```sh
 mkdir review

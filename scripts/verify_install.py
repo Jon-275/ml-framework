@@ -22,6 +22,13 @@ for package, version in expected.items():
 if len(expected) == 1:
     assert importlib.util.find_spec("sklearn") is None
     assert importlib.util.find_spec("numpy") is None
+if set(expected) == {"ml_contracts", "ml_framework"}:
+    from ml_framework.assessment import compare, example
+    plan, rows = example()
+    assert compare(plan, rows).digest() == "eca989ae037fd44be17a0d73303b9ceb09d41d6003d2e1fe3ddbd644ec35e482"
+    assert "pandas" not in sys.modules
+    for name in ("ml_delivery", "ml_adapters", "ml_http", "sklearn", "duckdb"):
+        assert importlib.util.find_spec(name) is None, name
 inventory = {d.name: d.version for d in md.distributions()}
 assert not any(k.lower().startswith(("gtm-", "gtm_")) for k in inventory)
 print(json.dumps(dict(inventory=inventory, seconds=time.perf_counter()-start,
@@ -69,13 +76,12 @@ def verify(folder: Path) -> None:
             for p in build.glob("*")
             if p.is_file() and not p.name.startswith(".")
         }
-        for profile in ("contracts", "tabular", "forecast"):
+        for profile in ("contracts", "engine", "tabular", "forecast"):
             venv = folder / f"{build.name}-{profile}"
             run("uv", "venv", "--python", sys.executable, venv, cwd=folder)
             binary = venv / "bin"
-            packages = (
-                {"ml_contracts": versions["ml_contracts"]} if profile == "contracts" else versions
-            )
+            profiles = {"contracts": ("ml_contracts",), "engine": ("ml_contracts", "ml_framework")}
+            packages = {name: versions[name] for name in profiles.get(profile, PACKAGES)}
             wheels = [
                 str(build / f"{name}-{version}-py3-none-any.whl")
                 + ("[forecast]" if name == "ml_delivery" and profile == "forecast" else "")
@@ -104,7 +110,7 @@ def verify(folder: Path) -> None:
             invalid = folder / "invalid.json"
             invalid.write_text("{}")
             run(binary / "ml-contracts", "validate", "model", invalid, cwd=folder, expected=1)
-            if profile != "contracts":
+            if "ml_delivery" in packages:
                 run(binary / "ml-delivery", "--help", cwd=folder)
             if profile == "forecast":
                 run(

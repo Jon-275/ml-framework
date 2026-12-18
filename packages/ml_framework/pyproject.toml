@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ml-framework"
-version = "0.1.1"
+version = "0.1.2.dev0"
 requires-python = ">=3.12,<3.13"
 license = "Apache-2.0"
 dependencies = ["ml-contracts>=0.1.1,<0.2", "numpy>=2,<3", "pandas>=2.2,<4"]
