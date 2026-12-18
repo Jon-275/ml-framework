@@ -12,11 +12,16 @@ from .data import DatasetSpec, DataSnapshotRef
 from .errors import ErrorEnvelope
 from .features import FeatureSchema
 from .forecast_evidence import ForecastEvaluationRecord
+from .intake import DecisionSpec, FieldMapping, OperationsSpec, OutputSpec
 from .model import ForecastSpec, ModelContract
 from .prediction import PredictionRecord
 from .promotion import EvaluationRecord, PromotionDecision, PromotionPolicy
 
 CONTRACT_TYPES: dict[str, type[ContractBase]] = {
+    "decision-spec": DecisionSpec,
+    "field-mapping": FieldMapping,
+    "operations-spec": OperationsSpec,
+    "output-spec": OutputSpec,
     "model": ModelContract,
     "dataset": DatasetSpec,
     "forecast": ForecastSpec,

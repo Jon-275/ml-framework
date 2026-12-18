@@ -1,0 +1,58 @@
+{
+  "$id": "urn:ml-platform:contracts:output-spec:0.1.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The local output's row identity and measurement.",
+  "properties": {
+    "destination": {
+      "pattern": "^[a-z][a-z0-9_.-]{0,127}$",
+      "title": "Destination",
+      "type": "string"
+    },
+    "kind": {
+      "const": "output-spec",
+      "default": "output-spec",
+      "title": "Kind",
+      "type": "string"
+    },
+    "mode": {
+      "const": "create-only",
+      "default": "create-only",
+      "title": "Mode",
+      "type": "string"
+    },
+    "primary_key": {
+      "items": {
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Primary Key",
+      "type": "array"
+    },
+    "reconciliation": {
+      "const": "exact-keys-and-digest",
+      "default": "exact-keys-and-digest",
+      "title": "Reconciliation",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": "0.1.0",
+      "default": "0.1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "unit": {
+      "pattern": "^[a-z][a-z0-9_.-]{0,127}$",
+      "title": "Unit",
+      "type": "string"
+    }
+  },
+  "required": [
+    "primary_key",
+    "unit",
+    "destination"
+  ],
+  "title": "OutputSpec",
+  "type": "object"
+}

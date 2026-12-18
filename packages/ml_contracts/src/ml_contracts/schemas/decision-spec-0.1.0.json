@@ -1,0 +1,86 @@
+{
+  "$id": "urn:ml-platform:contracts:decision-spec:0.1.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Purpose and bounds of a decision. Model references are local IDs.",
+  "properties": {
+    "decision_id": {
+      "pattern": "^[a-z][a-z0-9_.-]{0,127}$",
+      "title": "Decision Id",
+      "type": "string"
+    },
+    "horizon_days": {
+      "exclusiveMinimum": 0,
+      "maximum": 36500,
+      "title": "Horizon Days",
+      "type": "integer"
+    },
+    "intended_use": {
+      "maxLength": 2048,
+      "minLength": 1,
+      "title": "Intended Use",
+      "type": "string"
+    },
+    "kind": {
+      "const": "decision-spec",
+      "default": "decision-spec",
+      "title": "Kind",
+      "type": "string"
+    },
+    "model_ids": {
+      "items": {
+        "pattern": "^[a-z][a-z0-9_.-]{0,127}$",
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Model Ids",
+      "type": "array"
+    },
+    "outcome": {
+      "maxLength": 2048,
+      "minLength": 1,
+      "title": "Outcome",
+      "type": "string"
+    },
+    "population": {
+      "maxLength": 2048,
+      "minLength": 1,
+      "title": "Population",
+      "type": "string"
+    },
+    "prohibited_uses": {
+      "items": {
+        "maxLength": 2048,
+        "minLength": 1,
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Prohibited Uses",
+      "type": "array"
+    },
+    "schema_version": {
+      "const": "0.1.0",
+      "default": "0.1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "users": {
+      "maxLength": 2048,
+      "minLength": 1,
+      "title": "Users",
+      "type": "string"
+    }
+  },
+  "required": [
+    "decision_id",
+    "intended_use",
+    "prohibited_uses",
+    "users",
+    "population",
+    "outcome",
+    "horizon_days",
+    "model_ids"
+  ],
+  "title": "DecisionSpec",
+  "type": "object"
+}
