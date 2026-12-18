@@ -22,3 +22,18 @@ For a demand rehearsal, `ml_delivery.brief.demand_evidence(pilot, expires)` prov
 ## Who controls a release
 
 GTM owns operational approvals, threshold choices and customer actions. The ML workspace tracks reproducible local evidence. A staging receipt or local model activation must never update the GTM production pointer. Record the exact ML revision, evidence digest and reviewer decision in the consumer's release record. An ML code rollback and a business decision rollback are separate operations.
+
+### If setup stops before the first delivery
+
+Use a local filesystem that supports hard links. Reopen the same workspace with
+the original tenant, target and roles. Setup reserves that scope before creating
+the staging database. A retry can finish an interrupted setup only if the
+destination is absent or the reserved, empty database matches the original claim.
+An unclaimed file from an older interrupted setup needs manual reconciliation.
+Preserve both databases and any journal files together. Never delete the staging
+database to force a retry.
+
+A workspace created before ownership tokens can still show its verified
+candidate history through `candidate(run_id)`. It cannot authorize serving,
+new deliveries, approvals or rollbacks. Keep the original files for review.
+Start a fresh rehearsal and repeat delivery and approval with verified evidence.
