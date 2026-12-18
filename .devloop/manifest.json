@@ -1,0 +1,7 @@
+{
+  "files": [
+    ".agents/skills/council-build/SKILL.md",
+    ".agents/skills/council-review/SKILL.md",
+    ".agents/skills/stateful-change/SKILL.md"
+  ]
+}

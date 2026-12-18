@@ -1,0 +1,29 @@
+[framework]
+version = "0.15"
+
+[pr]
+exclude = ["uv.lock", "packages/ml_contracts/src/ml_contracts/schemas/*.json"]
+test_paths = ["tests/*", "packages/*/tests/*"]
+
+[tiers]
+1 = ["packages/*/src/*", "scripts/*", "pyproject.toml", "uv.lock", "models/*"]
+3 = ["docs/*", "README.md", "tests/*", "packages/*/tests/*"]
+
+[verify]
+commands = [
+    { name = "lock", run = ["uv", "lock", "--check"] },
+    { name = "lint", run = [".venv/bin/ruff", "check", "."] },
+    { name = "format", run = [".venv/bin/ruff", "format", "--check", "."] },
+    { name = "types", run = [".venv/bin/mypy"] },
+    { name = "imports", run = [".venv/bin/lint-imports", "--no-cache"] },
+    { name = "schemas", run = [".venv/bin/python", "scripts/export_schemas.py", "--check"] },
+    { name = "offline tests", run = [".venv/bin/python", "-m", "pytest", "-q", "-m", "not network"], slow = true },
+    { name = "installed release", run = [".venv/bin/python", "scripts/verify_install.py"], slow = true },
+]
+
+[agents]
+tools = ["codex"]
+skills_targets = [".agents/skills"]
+
+[skills]
+include = ["council-build", "council-review", "stateful-change"]
