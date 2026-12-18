@@ -87,3 +87,9 @@ def test_matches_independent_filtering(points: list[tuple[int, int]]) -> None:
         assert row.matches == (
             max(visible, key=lambda f: (f.effective_at, f.known_at), default=None),
         )
+
+
+def test_submicrosecond_json_cannot_advance_visibility() -> None:
+    raw = fact(1, 2, 5).model_dump_json().replace("02:00:00Z", "02:00:00.0000001Z")
+    with pytest.raises(ValueError):
+        Fact.model_validate_json(raw)
