@@ -1,0 +1,107 @@
+"""Regression checks for a fixed-capacity historical comparison."""
+
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+from ml_delivery.business_baseline import Outcome, Ranking, Selection, freeze_selection, review
+
+START = datetime(2025, 1, 1, tzinfo=UTC)
+END = START + timedelta(days=90)
+PLAN = Selection(
+    cutoff=START,
+    window_end=END,
+    capacity=2,
+    rule_version="rule-v1",
+    candidate_version="model-v1",
+    rankings=tuple(
+        Ranking(entity=k, available_at=START, reference=r, candidate=c)
+        for k, r, c in (("c", 0.1, 0.8), ("b", 0.7, 0.7), ("a", 0.8, 0.7), ("d", 0.2, 0.2))
+    ),
+)
+LABELS = tuple(
+    Outcome(entity=k, cutoff=START, window_end=END, lost=k in ("a", "c"), mature_at=END)
+    for k in "abcd"
+)
+
+
+@settings(max_examples=15)
+@given(st.lists(st.sampled_from(["retry", "interrupt", "reverse"]), min_size=1, max_size=8))
+def test_published_ranking_survives_retries(actions: list[str]) -> None:
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        labels = LABELS
+        for action in actions:
+            if action == "interrupt":
+                with patch("os.link", side_effect=OSError), pytest.raises(OSError):
+                    freeze_selection(root, PLAN)
+            elif action == "retry":
+                assert freeze_selection(root, PLAN) == PLAN.digest()
+            else:
+                labels = labels[::-1]
+        digest = freeze_selection(root, PLAN)
+        result = review(root, digest, labels, observed_through=END)
+        assert result == review(root, digest, LABELS, observed_through=END)
+        assert result.reference.hits == 1 and result.reference.precision == 0.5
+        assert result.reference.loss_share_found == 0.5
+        assert result.candidate.hits == 2 and result.candidate.precision == 1
+        assert result.candidate.loss_share_found == 1
+        assert result.capacity == 2 and result.entities == 4 and result.losses == 2
+        assert result.exclusions == 0 and result.authorized is False
+
+
+def test_selection_is_bound_before_labels(tmp_path: Path) -> None:
+    key = freeze_selection(tmp_path, PLAN)
+    path = next(tmp_path.rglob(key))
+    first, *others = PLAN.rankings
+    for change in (
+        {"rule_version": "rule-v2"},
+        {"candidate_version": "model-v2"},
+        {"capacity": 1},
+        {"rankings": (first.model_copy(update={"reference": 0.11}), *others)},
+        {"rankings": (first.model_copy(update={"candidate": 0.81}), *others)},
+    ):
+        path.write_text(PLAN.model_copy(update=change).model_dump_json())
+        with pytest.raises(ValueError):
+            review(tmp_path, key, LABELS, observed_through=END)
+        with pytest.raises(ValueError):
+            freeze_selection(tmp_path, PLAN)
+
+
+def test_require_complete_available_scores(tmp_path: Path) -> None:
+    first, *others = PLAN.rankings
+    for change in (
+        {"rankings": (first, first)},
+        {"rankings": (first.model_copy(update={"available_at": END}), *others)},
+        {"capacity": 5},
+        {"capacity": 0},
+        {"cutoff": END},
+    ):
+        with pytest.raises(ValueError):
+            freeze_selection(tmp_path, PLAN.model_copy(update=change))
+
+
+def test_exact_outcome_identity_and_maturity(tmp_path: Path) -> None:
+    key = freeze_selection(tmp_path, PLAN)
+    first, *others = LABELS
+    for rows in (
+        LABELS[:-1],
+        (*LABELS, first),
+        (first.model_copy(update={"entity": "e"}), *others),
+        (first.model_copy(update={"cutoff": END}), *others),
+        (first.model_copy(update={"window_end": START}), *others),
+        (first.model_copy(update={"mature_at": START}), *others),
+        (first.model_copy(update={"mature_at": END + timedelta(days=1)}), *others),
+    ):
+        with pytest.raises(ValueError):
+            review(tmp_path, key, rows, observed_through=END)
+    with pytest.raises(ValueError):
+        review(tmp_path, key, LABELS, observed_through=END.replace(tzinfo=None))
+    none = tuple(row.model_copy(update={"lost": False}) for row in LABELS)
+    result = review(tmp_path, key, none, observed_through=END)
+    assert result.reference.loss_share_found is None and result.candidate.loss_share_found is None
+    assert result.candidate.precision == 0
