@@ -75,3 +75,11 @@ activation. This local workflow does not approve a production deployment.
 Run `uv sync --locked` and `.venv/bin/python scripts/verify_install.py` to verify
 direct and source-archive builds. The report under `work/` records wheel hashes,
 package inventories, import time and peak memory on the current machine.
+
+## Review a decision
+
+- [Inspect CSV data and export classification scores](docs/import-and-export.md)
+- [Evaluate a frozen panel](docs/comparison.md)
+- [Read the evidence and compare results](docs/review-workflow.md)
+- [Backtest electricity demand](docs/demand-pilot.md)
+- [Simulate delivery and recovery](docs/staging-rehearsal.md)

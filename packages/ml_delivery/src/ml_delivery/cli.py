@@ -404,6 +404,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="print a traceback to stderr for an unexpected error",
     )
     sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
+    report = sub.add_parser("report", help="print a Markdown review without raw predictions")
+    report.add_argument("--candidate", required=True, help="result digest from evaluate")
+    report.add_argument("--previous", help="prior result digest")
+    report.add_argument("--format", choices=["markdown"], default="markdown", help="output format")
     add_intake_commands(sub)
     for name, summary in (
         ("freeze-plan", "save an immutable audit plan"),
@@ -577,7 +581,11 @@ def _status(workspace: Path, run_id: str) -> dict[str, object]:
 
 def _dispatch(args: argparse.Namespace) -> None:
     """Run the command in ``args`` and print its JSON result on stdout."""
-    if args.command in INTAKE_COMMANDS:
+    if args.command == "report":
+        from .brief import audit_brief
+
+        print(audit_brief(args.workspace, args.candidate, args.previous), end="")
+    elif args.command in INTAKE_COMMANDS:
         execute_intake(args)
     elif args.command in ("freeze-plan", "evaluate", "inspect"):
         from .assessment import audit_command
