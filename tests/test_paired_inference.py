@@ -46,3 +46,59 @@ def test_review_routes() -> None:
     """Keep the decision reachable from both entry points."""
     for name in ("README.md", "sampling.md"):
         assert "](inference.md)" in GUIDE.with_name(name).read_text()
+
+
+def test_forecast_rates_keep_both_denominators_and_unknowns() -> None:
+    """Invalid and withheld observations cannot inflate power or hide an empty denominator."""
+    from scripts.check_forecast_support import Trial, rates, wilson
+
+    good = Trial("recommend", True, 24, False, 1000, 0.0, ())
+    skipped = Trial("withheld", True, 3, True, 1000, 0.0, ("insufficient independent series",))
+    invalid = Trial("invalid", False, 0, False, 0, 0.0, ("ValueError",))
+    result = rates([good, skipped, invalid])
+    assert result["supported"] == result["recommended"] == result["invalid"] == 1
+    assert result["legacy_eligible"] == 2 and result["withheld"] == 1
+    assert result["all_rate"] == wilson(1, 3)
+    assert result["supported_rate"] == wilson(1, 1)
+    assert rates([skipped])["supported_rate"] is None
+    assert wilson(0, 0) is None
+    assert wilson(0, 1000) == pytest.approx((0, 0, 0.00382675849))
+    assert wilson(500, 1000) == pytest.approx((0.5, 0.4690696004, 0.5309303996))
+    with pytest.raises(ValueError):
+        wilson(4, 3)
+
+
+def test_forecast_acceptance_does_not_reward_blanket_withholding() -> None:
+    """A positive control must clear both the support and power thresholds."""
+    from scripts.check_forecast_support import Trial, accepted
+
+    withheld = Trial("withheld", True, 24, True, 1000, 0.0, ("unsupported dependence",))
+    good = Trial("recommend", True, 24, True, 1000, 0.0, ())
+    assert not accepted("useful", [withheld] * 1000)
+    assert not accepted("useful", [good] * 999)
+    assert accepted("useful", [good] * 1000)
+    assert accepted("shock", [withheld] * 1000)
+    assert not accepted("overlap", [withheld] * 1000)
+
+
+def test_frozen_forecast_scenarios_on_disjoint_test_seeds() -> None:
+    """Exercise the actual decisions and reasons without consuming a registered draw."""
+    from scripts.check_forecast_support import CASES, trial
+
+    assert [case.name for case in CASES] == [
+        "null",
+        "useful",
+        "adverse",
+        "shock",
+        "overlap",
+        "sparse",
+        "mixed",
+        "floor",
+    ]
+    for index, case in enumerate(CASES):
+        result = trial(index, 10_000)
+        assert result.draws == 1000 and result.error <= 1e-12
+        if case.name in ("shock", "overlap", "sparse") or result.series == 3:
+            assert result.status == "withheld"
+        else:
+            assert result.status in ("retain", "recommend")
