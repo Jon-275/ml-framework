@@ -4,6 +4,10 @@ Use this N12 protocol to decide whether to retain serial scoring and one
 local writer. The profiles are synthetic. They establish no business
 benefit, support ceiling or service guarantee. This plan precedes timing.
 
+For the original stage study use checkout `bc9bfe1`. For its alternatives
+use `b3657f4`. Both used the earlier 1.0.0 workspace lock. The recovery
+study used the local 1.1.0rc1 lock. Keep each study with its own inputs.
+
 ## Check the host first
 
 Run from the locked Python 3.12 checkout. The [profile tool](../../../examples/capacity_profiles.py)

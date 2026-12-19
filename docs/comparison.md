@@ -96,7 +96,8 @@ an interior horizon. Run `devloop tasks verify --task evidence-descriptor` for t
 
 ## Seal a reserved panel once
 
-With delivery installed, start with the synthetic classification example.
+From the synced checkout root run `. .venv/bin/activate` in your shell.
+Keep that shell open. Start with the synthetic classification example.
 
 ```sh
 mkdir review
@@ -141,7 +142,9 @@ Incomplete panels are refused. There are no silent exclusions.
 If the report export is missing, `inspect` exits with code 2 and reports
 `IO_ERROR`. Keep the plan digest outside the workspace. For a lost export
 or interrupted evaluation, stop other writers and copy the entire workspace. Use the
-same software and the original plan digest. In the enhancement checkout run
+same software and the original plan digest. Activate the environment with
+`. .venv/bin/activate` from the synced checkout root. Then change to the
+directory containing the copy of `trial/` and run
 
 ```sh
 ml-delivery --workspace trial recover-assessment --plan "$plan_digest"
