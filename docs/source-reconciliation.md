@@ -237,9 +237,14 @@ reads the saved data in three one-row batches on retry.
 ### Verify recovery after a writer stops
 
 Run `devloop tasks verify --task snapshot-recovery` in a synced checkout.
-The [recovery drill](../tests/test_snapshot_recovery.py) at `cb964c9`
+The [recovery drill](../tests/test_snapshot_recovery.py) at `29249ff`
 uses three disposable workspaces. A [child writer](../tests/fixtures/snapshot_writer.py)
-exits without cleanup. Each new process reads all 20 synthetic orders again.
+exits without cleanup. Each retry reads all 20 synthetic orders again.
+
+On December 19, 2026 UTC, local automated checks matched every expected
+count below. The Devloop core and security reviewers checked the drill.
+The first exit followed a readback of keys `001`, `002` and `003` with
+amounts 1, 2 and 3 in the open transaction, before commit.
 
 | Interruption | Visible snapshots before retry | After each of two retries |
 | --- | ---: | ---: |
@@ -264,7 +269,9 @@ the drill ran `ml-delivery tabular-run` on the surviving snapshot. It
 repeated the command after both retries and the rejected edit.
 The CLI result matched the journal, including the snapshot reference
 and manifest digest. `ml-delivery status` reported one successful attempt.
-The model stayed inactive. These local process exits do not establish
+The release registry showed no active model after either run.
+M08b passed locally with no remaining exceptions.
+These local process exits do not establish
 power-loss durability or independent operator replay.
 
 ## Qualify a consumer adapter
