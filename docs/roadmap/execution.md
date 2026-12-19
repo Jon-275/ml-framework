@@ -36,6 +36,65 @@ attempt. A checkpoint with no matching active lease raises `LeaseLostError` and
 cannot update the retry or completed job. M18b must separate planning from execution
 without changing these rules.
 
+## Plan work separately
+
+Use `Scheduler.plan` when a local operator needs to inspect due work
+before a worker starts it. Planning updates `control.sqlite`. It
+advances schedules, coalesces missed dates, sweeps expired leases
+across the workspace and records pending notices. It starts no jobs
+and sends no notices. A storage error stops planning. Correct an
+invalid schedule with `schedule-add --replace`.
+
+With a trusted workspace, registered schedules and the usual locked
+environment, use the [scheduler API](../../packages/ml_delivery/src/ml_delivery/scheduling.py).
+
+```python
+from ml_delivery.scheduling import Scheduler
+
+scheduler = Scheduler(workspace)
+plan = scheduler.plan(at=cutoff, schedule_id=schedule_id)
+print(len(plan.items))
+```
+
+Use a timezone-aware `cutoff`. Omit `schedule_id` for all enabled
+schedules. The ordered candidates include pending and failed occurrences.
+Some failures may still be waiting for backoff or have no attempts left.
+The plan contains no job configuration or lease. Keep it private in
+memory. After an interruption, reopen the workspace and plan again.
+
+When ready to deliver pending notices and run eligible jobs, call
+`outcomes = scheduler.run_plan(plan)` in the same workspace. A fresh
+scheduler can use the plan. Each claim checks the stored definition,
+scope, due time, current attempt, enabled state and retry limits inside
+one write transaction. A pause committed before the claim wins.
+A previous plan cannot spend a later attempt. Inspect `schedule-status`
+if a job did not run. An empty list says only that no jobs ran.
+
+The CLI still uses `tick`. It holds both locks across notice retries,
+planning, immediate delivery of new planning notices and serial work.
+Separate calls release the locks between phases. Their notices remain
+in the durable queue for the next delivery pass.
+
+### Check the handoff
+
+Run `devloop tasks verify --task scheduler-planning` in the locked
+checkout. The [handoff tests](../../tests/test_scheduler_planning.py)
+use disposable workspaces and local callbacks. Two schedules start at
+09:00 UTC on January 1, 2026. Run through January 3 at the same hour.
+Expect four coalesced occurrences and two successes in occurrence ID
+order. A separate historical clustering replay starts with 180 rows.
+It reserves 36 and uses the same 144-row snapshot for both paths.
+No model activation or external receiver is involved.
+
+On December 19, 2026 UTC, the local engineering review at `49e7170`
+passed all 95 focused checks. Both CLI commands matched the split
+API on the stored job records and outcomes. The replay produced the
+same snapshot manifest and run result within the same build. A pause
+at claim time prevented execution without spending a generation.
+Interrupted planning and claim writes rolled back. These results
+cover a single host. Shared scheduling and process-loss drills remain
+separate work.
+
 ## Which sender can record a result?
 
 Under a write lock, check the notice again even if a previous scan selected it.
