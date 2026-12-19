@@ -962,6 +962,24 @@
         "automated-acceptance"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "bounded-search",
+      "title": "Recover a charged regression search without resetting time or reusing slots",
+      "tier": 1,
+      "files": [
+        "packages/ml_delivery/src/ml_delivery/selection.py",
+        "tests/test_search_resume.py",
+        "docs/roadmap/search.md",
+        "docs/roadmap/tasks.csv",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q -m \"not network\" tests/test_search_resume.py tests/test_search_design.py tests/test_roadmap.py",
+      "depends_on": [
+        "search-budget",
+        "inference-readback"
+      ],
+      "timeout": 3600
     }
   ]
 }

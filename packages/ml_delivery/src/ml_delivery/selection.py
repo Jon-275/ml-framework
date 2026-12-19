@@ -1,0 +1,339 @@
+"""Private serial development search. One trusted directory and operator per search."""
+
+import math
+import os
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from statistics import median
+from tempfile import NamedTemporaryFile
+from typing import Annotated, Literal
+
+import numpy as np
+import pandas as pd
+from ml_adapters.control import coordinator_lock, model_job_lock
+from ml_contracts import Contract, ModelContract, canonical_digest
+from ml_contracts.base import Digest, PositiveInt
+from ml_framework import training_steps, validation
+from ml_framework.data import keys, normalize, table_digest
+from ml_framework.history import Time
+from ml_framework.tabular import Regressor, make_regressor, regression_values
+from numpy.typing import NDArray
+from pydantic import Field
+
+from .runner import runtime_digest
+
+type Clock = Callable[[], int]
+type Predictions = tuple[tuple[int, float], ...]
+type State = Literal["started", "completed", "interrupted", "failed", "timed_out"]
+_SECOND = 1_000_000_000
+
+
+class Plan(Contract):
+    """Reviewed temporal regression candidates in dispatch order, one start each."""
+
+    candidates: Annotated[tuple[ModelContract, ...], Field(min_length=1)]
+    folds: Annotated[int, Field(ge=2)]
+    seconds: PositiveInt
+    seed: int
+    mature: tuple[Time, ...]
+    as_of: Time
+    outer: Digest
+    source: Digest
+    lock: Digest
+
+
+@dataclass(frozen=True)
+class _Panel:
+    data: pd.DataFrame
+    folds: tuple[tuple[tuple[int, ...], tuple[int, ...]], ...]
+    truth: dict[int, float]
+    baseline: float
+    pin: str
+
+
+def _prepare(plan: Plan, rows: pd.DataFrame) -> _Panel:
+    """Require the original key order and rebuild the purged folds from development only."""
+    spec = plan.candidates[0].dataset
+    if (
+        not spec.target
+        or not spec.time_column
+        or spec.split.strategy != "temporal"
+        or not spec.split.label_horizon
+        or spec.primary_key != (spec.time_column,)
+        or any(m.dataset != spec or m.algorithm.task != "regression" for m in plan.candidates)
+        or len({m.algorithm.digest() for m in plan.candidates}) != len(plan.candidates)
+    ):
+        raise ValueError("require distinct temporal regression configurations")
+    data = normalize(rows, spec)
+    times = data[spec.time_column].tolist()
+    if (
+        keys(rows, spec) != keys(data, spec)
+        or len(plan.mature) != len(times)
+        or any(not t < label <= plan.as_of for t, label in zip(times, plan.mature, strict=True))
+    ):
+        raise ValueError("check development order and label times")
+    folds = tuple(
+        (tuple(map(int, f.train)), tuple(map(int, f.test)))
+        for f in validation.splits(
+            len(data),
+            time=times,
+            label_horizon=spec.split.label_horizon,
+            n_folds=plan.folds,
+            random_state=plan.seed,
+        )
+    )
+    truth = {}
+    errors = []
+    for train, test in folds:
+        if max(plan.mature[i] for i in train) >= times[min(test)]:
+            raise ValueError("training outcome was not yet available")
+        typical = median(float(data[spec.target].iloc[i]) for i in train)
+        for i in test:
+            if i in truth:
+                raise ValueError("overlapping validation keys")
+            truth[i] = float(data[spec.target].iloc[i])
+            errors.append(abs(truth[i] - typical))
+    baseline = math.fsum(errors) / len(errors)
+    if not math.isfinite(baseline):
+        raise ValueError("invalid development baseline")
+    pin = canonical_digest(
+        {
+            "rule": "pooled-mae-median-first-v1",
+            "plan": plan.digest(),
+            "runtime": runtime_digest(),
+            "data": table_digest(data, spec),
+            "keys": [k for k in keys(data, spec)],
+            "folds": [[list(train), list(test)] for train, test in folds],
+        }
+    )
+    return _Panel(data, folds, truth, baseline, pin)
+
+
+def freeze(plan: Plan, rows: pd.DataFrame) -> str:
+    """Return the pin to retain independently before allocating a trial directory."""
+    return _prepare(Plan.model_validate(plan), rows).pin
+
+
+class Attempt(Contract):
+    """One charged start. Predictions use positions in the pinned development table."""
+
+    ordinal: int
+    state: State
+    predictions: Predictions = ()
+    score: float | None = None
+
+
+class _Ledger(Contract):
+    pin: Digest
+    first: int
+    updated: int
+    attempts: tuple[Attempt, ...]
+
+
+@dataclass(frozen=True)
+class Result:
+    """Final development selection. No selected configuration when all starts failed."""
+
+    pin: str
+    attempts: tuple[Attempt, ...]
+    ordinal: int | None
+    winner: ModelContract | None
+    baseline: float
+    completed: int
+    failed: int
+    interrupted: int
+    timed_out: int
+    unused: int
+
+
+def _clock() -> Clock:
+    """Charge downtime by wall time and guard process elapsed time with a monotonic clock."""
+    start = time.time_ns()
+    origin = time.monotonic_ns()
+    last = start
+
+    def now() -> int:
+        nonlocal last
+        wall = time.time_ns()
+        if wall < last:
+            raise RuntimeError("clock moved backwards")
+        last = wall
+        return max(wall, start + time.monotonic_ns() - origin)
+
+    return now
+
+
+def _score(panel: _Panel, predictions: Predictions) -> float:
+    """Validate the complete keyed result before allowing it to rank."""
+    if [i for i, _ in predictions] != list(panel.truth):
+        raise ValueError("validation keys differ")
+    value = math.fsum(abs(panel.truth[i] - y) for i, y in predictions) / len(predictions)
+    if not math.isfinite(value):
+        raise ValueError("nonfinite validation loss")
+    return value
+
+
+def _trial(model: ModelContract, panel: _Panel, now: Clock, deadline: int) -> Predictions:
+    """Train on fold-local copies and give the predictor validation features only."""
+    spec = model.dataset
+    predictions: list[tuple[int, float]] = []
+    for train, test in panel.folds:
+        if now() >= deadline:
+            raise TimeoutError
+        pipeline = make_regressor(model.algorithm, spec)
+        rows = panel.data.iloc[list(train)].copy()
+        labels = rows[spec.target].to_numpy(dtype=np.float64)
+
+        def fit(
+            features: pd.DataFrame,
+            estimator: Regressor = pipeline,
+            target: NDArray[np.float64] = labels,
+        ) -> None:
+            """Recheck time immediately before fitting."""
+            if now() >= deadline:
+                raise TimeoutError
+            estimator.fit(features, target)
+
+        training_steps.fit_features(training_steps.features(rows, spec), fit)
+        inputs = training_steps.features(panel.data.iloc[list(test)], spec).copy()
+        if now() >= deadline:
+            raise TimeoutError
+        values = regression_values(pipeline, inputs)
+        predictions.extend((i, float(y)) for i, y in zip(test, values, strict=True))
+    return tuple(predictions)
+
+
+class _Record(Contract):
+    ledger: _Ledger
+    checksum: Digest
+
+
+def _save(path: Path, ledger: _Ledger) -> None:
+    """Publish the complete prefix atomically and sync its directory entry."""
+    payload = _Record(ledger=ledger, checksum=ledger.digest()).model_dump_json().encode()
+    with NamedTemporaryFile(dir=path.parent, delete_on_close=False) as output:
+        output.write(payload)
+        output.flush()
+        os.fsync(output.fileno())
+        output.close()
+        os.replace(output.name, path)
+    directory = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def _read(path: Path, plan: Plan, panel: _Panel) -> _Ledger:
+    """Validate every saved result before recovery or returning a cached winner."""
+    raw = path.read_bytes()
+    try:
+        record = _Record.model_validate_json(raw)
+        ledger = record.ledger
+        if (
+            ledger.digest() != record.checksum
+            or record.model_dump_json().encode() != raw
+            or ledger.pin != panel.pin
+            or ledger.first > ledger.updated
+            or not 1 <= len(ledger.attempts) <= len(plan.candidates)
+        ):
+            raise ValueError
+        for ordinal, a in enumerate(ledger.attempts):
+            if a.ordinal != ordinal or (
+                a.state == "started" and ordinal != len(ledger.attempts) - 1
+            ):
+                raise ValueError
+            if a.state == "completed":
+                if a.score != _score(panel, a.predictions):
+                    raise ValueError
+            elif a.score is not None or a.predictions:
+                raise ValueError
+    except (ValueError, ArithmeticError):
+        raise ValueError("cannot resume search. Preserve the ledger and check the inputs") from None
+    return ledger
+
+
+def _result(plan: Plan, panel: _Panel, ledger: _Ledger) -> Result:
+    """Derive the winner from persisted, verified trials with ordinal tie breaking."""
+    attempts = ledger.attempts
+    states = [a.state for a in attempts]
+    best = min(((a.score, a.ordinal) for a in attempts if a.score is not None), default=None)
+    return Result(
+        panel.pin,
+        attempts,
+        best[1] if best else None,
+        plan.candidates[best[1]] if best else None,
+        panel.baseline,
+        states.count("completed"),
+        states.count("failed"),
+        states.count("interrupted"),
+        states.count("timed_out"),
+        len(plan.candidates) - len(attempts),
+    )
+
+
+def run(
+    workspace: Path, plan: Plan, rows: pd.DataFrame, pin: str, *, resume: bool = False
+) -> Result:
+    """Run a pinned plan once or recover it explicitly. Only trusted local inputs are supported.
+
+    A charged start is never retried. Storage and unexpected estimator failures propagate.
+    The deadline disqualifies late results but cannot preempt an in-process estimator.
+    """
+    plan = Plan.model_validate(plan)
+    panel = _prepare(plan, rows)
+    if panel.pin != pin:
+        raise ValueError("development identity differs")
+    path = workspace / "search.json"
+    with model_job_lock(workspace), coordinator_lock(workspace):
+        if path.is_symlink():
+            raise ValueError("invalid ledger path")
+        now = _clock()
+        if resume:
+            ledger = _read(path, plan, panel)
+            if now() < ledger.updated:
+                raise ValueError("clock precedes ledger")
+        else:
+            if path.exists():
+                raise FileExistsError("search already exists")
+            first = now()
+            ledger = _Ledger(pin=pin, first=first, updated=first, attempts=())
+        deadline = ledger.first + plan.seconds * _SECOND
+
+        def commit(attempts: tuple[Attempt, ...], instant: int) -> _Ledger:
+            """Persist a single transition before starting any more work."""
+            changed = _Ledger(pin=pin, first=ledger.first, updated=instant, attempts=attempts)
+            _save(path, changed)
+            return changed
+
+        prior = ledger.attempts
+        if prior and prior[-1].state == "started":
+            interrupted = Attempt(ordinal=len(prior) - 1, state="interrupted")
+            ledger = commit((*prior[:-1], interrupted), now())
+        for ordinal in range(len(ledger.attempts), len(plan.candidates)):
+            stamp = now() if ledger.attempts else ledger.first
+            if stamp >= deadline:
+                if ledger.updated < deadline:
+                    ledger = commit(ledger.attempts, stamp)
+                break
+            charged = Attempt(ordinal=ordinal, state="started")
+            ledger = commit((*ledger.attempts, charged), stamp)
+            try:
+                predictions = _trial(plan.candidates[ordinal], panel, now, deadline)
+                score = _score(panel, predictions)
+                end = Attempt(
+                    ordinal=ordinal, state="completed", predictions=predictions, score=score
+                )
+            except InterruptedError:
+                end = Attempt(ordinal=ordinal, state="interrupted")
+            except TimeoutError:
+                end = Attempt(ordinal=ordinal, state="timed_out")
+            except (ValueError, ArithmeticError):
+                end = Attempt(ordinal=ordinal, state="failed")
+            finished = now()
+            if finished >= deadline:
+                end = Attempt(ordinal=ordinal, state="timed_out")
+            ledger = commit((*ledger.attempts[:-1], end), finished)
+        return _result(plan, panel, _read(path, plan, panel))
