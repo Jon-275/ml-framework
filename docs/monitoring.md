@@ -65,7 +65,9 @@ results when reviewing a later cutoff.
 Compare a fixed binary classifier with a version that adjusts its probabilities.
 [Calibration](../packages/ml_framework/src/ml_framework/calibration.py) fits an
 increasing isotonic curve on a separate window. Higher scores can share a
-probability. Scores outside the calibration range receive the nearest endpoint.
+probability. The fit can combine almost equal scores. If only one distinct
+score remains, preparation stops. Scores outside the fitted range receive
+the nearest endpoint.
 Check `review.support` for that range, the number clipped and both windows’ class counts.
 
 Before looking at final outcomes, freeze the model, full feature table, scoring
@@ -96,16 +98,23 @@ members = tuple(
     for k, t in zip(keys(features, spec), features.observed_at, strict=True)
 )
 plan = CalibrationPlan(
-    model_digest=model.digest(), members=members, selection_keys=(),
-    fit_at=members[29].mature_at, calibrated_at=members[39].mature_at,
+    model_digest=model.digest(),
+    members=members,
+    selection_keys=(),
+    fit_at=members[29].mature_at,
+    calibrated_at=members[39].mature_at,
 )
 
 
 def outcomes(start: int, stop: int) -> tuple[Outcome, ...]:
     """Read only the requested synthetic outcomes."""
     return tuple(
-        Outcome(key=m.key, scored_at=m.scored_at, recorded_at=m.mature_at,
-                actual=int(table.renewed.iloc[i]))
+        Outcome(
+            key=m.key,
+            scored_at=m.scored_at,
+            recorded_at=m.mature_at,
+            actual=int(table.renewed.iloc[i]),
+        )
         for i, m in enumerate(members[start:stop], start)
     )
 
