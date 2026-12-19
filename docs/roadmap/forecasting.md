@@ -166,3 +166,72 @@ before running a correction separately. Keep the regular-grid runner
 for its existing models and receipts. These fiscal comparisons are
 descriptive. They provide no interval, promotion decision or financial
 approval. See the [limits on inference](inference.md).
+
+## Check errors and interval coverage
+
+Use [report_horizons](../../packages/ml_framework/src/ml_framework/forecast_horizons.py)
+to check how often a signed close fell inside a specified band. Use
+the same private development inputs as `compare_vintages`. The report
+rebuilds the comparisons in memory. It writes no files.
+
+Before seeing outcomes, save one symmetric half-width per horizon
+in integer minor units. Use the same bands for all methods. Pass the
+tuple as `half_widths`. A width of zero tests for an exact match.
+Use `None` to mask an unsupported horizon. A missing slot or pin
+invalidates the report. Correct the original inputs privately and
+rerun. Retain the width policy with the calendar, pins and snapshot.
+The band digest binds the widths to each issue's forecasts. It cannot
+establish when the policy was chosen.
+
+Read `periods` in issue and horizon order. Read `horizons` from
+horizon one. Each summary counts all matched rows, unsupported rows
+and rows with zero seasonal scale. A flat history may also be
+unsupported. Never add these two counts together. A zero scale
+precludes division by scale and has no effect on fixed-width bands.
+
+A masked period or horizon has no metrics. Its rows count toward
+`matched` and `unsupported` with the reason “no band declared”.
+The `total` estimates use supported rows only. When none qualify,
+the total also has no metrics. Review all raw point predictions
+separately with `compare_vintages`.
+
+For each method, count one observation per supported series and
+target. Add prediction minus actual for signed error. Add individual
+absolute errors before they can cancel. Divide each sum by the
+supported count to get bias and mean absolute error (MAE). Count
+an actual on either endpoint as a hit. Coverage is hits divided by
+the same count. Add period sums and counts before calculating rates.
+
+### Reproduce the report
+
+Use the two-series ledger above. For this arithmetic exercise only,
+set `half_widths=(5, 10)` cents. The [independent ledger check](../../tests/test_forecast_horizons.py)
+uses literal forecasts and tests both endpoints.
+
+```sh
+uv run --locked python -m pytest -q tests/test_forecast_horizons.py
+```
+
+| Method | Actual cents | Predicted cents | Signed error | Sum of absolute errors | Hits / supported |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Naive | 335 | 220 | −115 | 151 | 4 / 12 |
+| Seasonal | 335 | 190 | −145 | 181 | 3 / 12 |
+| Drift | 335 | 320 | −15 | 277/3 | 7 / 12 |
+
+Drift has bias −5/4 cent and MAE 277/36 cents. At horizon one,
+P6, P8 and P10 contribute +9, −10 and +6 cents of signed error.
+Their absolute error sums are 9, 40/3 and 6. Four of six actuals
+fall within five cents. At horizon two, three of six fall within
+ten cents. With `(5, None)`, six rows are unsupported and pooled
+drift coverage becomes 4/6. With `(None, None)`, all 12 are masked.
+
+These are descriptive checks of fixed bands on repeated observations.
+They establish no nominal coverage, calibration or method superiority.
+The [paired cluster interval](sampling.md#check-a-paired-cluster-interval)
+addresses a different question about independent clusters.
+
+On December 19, 2026 UTC, the local engineering review at `01a21c8`
+passed 161 focused checks. The three totals, both masks and all
+six periods matched. A later P11 review changed the drift error
+sum to −50 cents and preserved the bands. A failed calculation
+withheld the report. Replaying the original inputs reproduced it.
