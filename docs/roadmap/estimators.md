@@ -192,8 +192,8 @@ example registration. Removal cannot undo code executed during import.
 uv run --locked python -m pytest -q tests/test_estimator_providers.py tests/test_estimator_inventory.py tests/test_training_transforms.py tests/test_forecasting_catalog.py tests/test_consumer_interfaces.py tests/test_roadmap.py
 ```
 
-On December 19, 2026 UTC, the local engineering review passed all 106 tests
-at `56348ad`. Synthetic conflicts in both orders failed before provider
+On December 19, 2026 UTC, the local engineering review passed all 108 tests
+at `97749c6`. Synthetic conflicts in both orders failed before provider
 import. The healthy peer registered and constructed a regression estimator.
 An unreadable competing declaration and missing dependency versions
 prevented registration. Failed imports and interrupted publication left
