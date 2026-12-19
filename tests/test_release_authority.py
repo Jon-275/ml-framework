@@ -263,6 +263,11 @@ def test_faults_and_restoration(tmp_path: Path) -> None:
             assert saved(tmp_path) == after
         with pytest.raises(ValueError, match="withheld"):
             promote_run(tmp_path, model, policy, "next", "stale", reviewer=READER)
+        a.approve(tmp_path, proposed_change(tmp_path, model, "again"), READER, END)
+        with registry.journal._connect() as db:
+            db.execute("DELETE FROM release_approvals WHERE operation='back'")
+        with pytest.raises(ValueError, match="Missing original"):
+            rollback(tmp_path, key, "again", reviewer=READER)
 
 
 def test_regression_and_changed_pins(tmp_path: Path) -> None:

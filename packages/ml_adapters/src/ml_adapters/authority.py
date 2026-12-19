@@ -237,6 +237,24 @@ def verify_history(db: sqlite3.Connection, root: Path, change: Change) -> None:
     """Match every referenced snapshot to the approved run that produced it."""
     pins = [change]
     if change.current:
+        generation, release, previous = change.current
+        events = db.execute(
+            """SELECT operation_id,json_extract(payload,'$.action'),
+            json_extract(payload,'$.active.release_id'),json_extract(payload,'$.active.predecessor_id')
+            FROM release_events WHERE json_extract(payload,'$.activated')=1
+            AND json_extract(payload,'$.active.model_id')=?
+            AND json_extract(payload,'$.active.generation')=?""",
+            (change.model_id, generation),
+        ).fetchall()
+        if len(events) != 1 or events[0][2:] != (release, previous):
+            raise ValueError("Missing current generation")
+        current = spent(db, change.model_id, events[0][0])
+        if (
+            current.action != events[0][1]
+            or (current.current is None and generation != 1)
+            or (current.current and current.current[:2] != (generation - 1, previous))
+        ):
+            raise ValueError("Current generation disagrees with approval")
         targets = change.current[1:] if change.action == "rollback" else (change.current[1],)
         for target in targets:
             row = db.execute(
