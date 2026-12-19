@@ -273,9 +273,10 @@ def _runner_inventory() -> tuple[dict[str, ScheduledJobRunner], set[str]]:
     points = tuple(entry_points(group=JOB_RUNNER_GROUP))
     counts = Counter(point.name for point in points)
     conflicts = {kind for kind, count in counts.items() if count > 1}
+    public_kinds = {"sla-check", "outbox-drain"}
     if conflicts:
         # Only disclose the kinds the job contract accepts, never arbitrary metadata.
-        affected = sorted(conflicts.intersection({"sla-check", "outbox-drain"}))
+        affected = sorted(conflicts.intersection(public_kinds))
         logger.error(
             "Multiple scheduled job providers for %d job kinds. Affected jobs: %s. "
             "Other names withheld: %d.",
@@ -291,7 +292,9 @@ def _runner_inventory() -> tuple[dict[str, ScheduledJobRunner], set[str]]:
             runners[point.name] = point.load()
         except Exception as error:  # a broken plugin must not stop the scheduler
             logger.error(
-                "scheduled job runner %s did not load: %s", point.name, withheld_error(error)
+                "scheduled job runner %s did not load: %s",
+                point.name if point.name in public_kinds else "(name withheld)",
+                withheld_error(error),
             )
     return runners, conflicts
 

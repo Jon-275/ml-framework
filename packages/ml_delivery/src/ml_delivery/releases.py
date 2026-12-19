@@ -212,8 +212,6 @@ def _tabular_evidence(
             raise ValueError("incumbent dataset/task is incompatible")
         _, old_frame = SnapshotStore(workspace / "snapshots").load(incumbent.snapshot_id)
         old_split = split_dataset(old_frame, incumbent.model.dataset)
-        if set(keys(old_split.train, model.dataset)) & set(keys(split.validation, model.dataset)):
-            raise ValueError("incumbent training overlaps candidate validation")
         if model.dataset.split.strategy == "entity":
             columns = model.dataset.entity_columns
             trained = set(entity_keys(old_split.train, columns) or ())
@@ -221,7 +219,9 @@ def _tabular_evidence(
                 raise TrainingEntityOverlap(
                     "incumbent training entities overlap candidate validation"
                 )
-        elif model.dataset.split.strategy == "temporal":
+        if set(keys(old_split.train, model.dataset)) & set(keys(split.validation, model.dataset)):
+            raise ValueError("incumbent training overlaps candidate validation")
+        if model.dataset.split.strategy == "temporal":
             time = model.dataset.time_column
             assert time is not None
             if old_split.train[time].max() >= split.validation[time].min():
