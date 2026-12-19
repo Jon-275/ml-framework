@@ -1,6 +1,6 @@
 version,title,owner,gate,rollback,receipt,ci_seconds,rounds
 0.1.2,Comparison and correctness,Release engineering,"Both scheduler and entity decisions resolved. Merge the reviewed stack, preserve old seals and reproduce all five packages and both GTM jobs in isolation.",Restore 0.1.1 and its workspace. Keep GTM pinned.,,,
-0.2.0,Stable interfaces,Architecture,"Import boundaries, inventory and a second domain fixture pass. Explicitly resolve the consumer upper bound below 0.2 before claiming compatibility.",Keep the legacy facade and supported 0.1.x environment available.,,,
+0.2.0,Stable interfaces,Architecture,Document the storage decision and the supported API. A second consumer must pass. Resolve the version limit below 0.2 before claiming compatibility.,Keep the legacy facade and supported 0.1.x environment available.,,,
 0.3.0,Data and lineage,Data engineering,"A second operator replays a corrected snapshot with identical historical features, counts and split. All invalid batches fail before publication.",Retain prior snapshot and recipe as a pair.,,,
 0.4.0,Statistical evidence,Statistics,"Independent oracle reproduces uncertainty, calibration and simulation. Unsupported causal and sampling designs refuse inference.",Disable new methods while preserving old reports.,,,
 0.5.0,Model lifecycle,Modeling,"Catalog aliases, search budgets, forecast vintages and explanation fidelity pass consumer fixtures without tuning on reserved labels.","Restore old catalog, environment and model artifacts together.",,,

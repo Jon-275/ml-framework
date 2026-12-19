@@ -29,27 +29,27 @@ The summary shows each version’s status, completed task count, remaining perso
 Use `--ready` to choose work, then `--task` for the acceptance test, scope and dependencies.
 To see a milestone's full scope, filter the task register by its three-character ID prefix.
 
-## First two decisions
+## Current decisions
 
-1. **Qualify 0.1.2.** Start M03a and M03b separately. Decide whether an account used in training
-   may appear in a later validation set before changing M03c. Run M20a in parallel to explain the
-   measured slowdown. M03d rehearses recovery. M28a tests the combined changes in isolation.
-   A new defect or an unacceptable performance result needs a fix and fresh proof before sign-off.
-2. **Define the 0.2 API.** Start M04a, M26a and M27a while the fixes are reviewed. Require
-   independent finance replay before extracting the next interface. Bring in the weekly GTM
-   contract after the entity decision. Test old imports, a new install and a downgrade before
-   removing old interfaces. Keep GTM on its current version until its own adoption review.
+1. **Qualify 0.1.2.** The [local candidate](0.1.2.md) addresses scheduler conflicts,
+   validation across snapshots and comparison performance. Check the package and consumer
+   rehearsals before publication. Keep the current consumer version until its own review.
+2. **Define the 0.2 API.** Start M04a, M26a, M25a and M27a. Use an independent finance
+   comparison to test the interface. Verify existing imports, a new install and a downgrade.
+3. **Revisit infrastructure choices.** M19d compares [storage options](storage.md) before
+   the storage interface is fixed. For other design decisions, record the workload, compare
+   alternatives on the same inputs and document what evidence would change the choice.
 
 ## Delivery sequence
 
 | Target | Main work | Decision before proceeding to release |
 | --- | --- | --- |
 | 0.1.2 | Comparison and correctness · M01–M03, M20a, M28a | Can we trust identity, replay and cost on the existing contract? |
-| 0.2.0 | APIs and pilot designs · M04, M23a, M25a, M26a–b, M27a | Can a second consumer work with the minimal engine? |
+| 0.2.0 | APIs, storage and pilot designs · M04, M19d, M23a, M25a, M26a–b, M27a | Can a second consumer work with the minimal engine? |
 | 0.3.0 | Intake, features and lineage · M05–M08, M28b | Can we replay a historical decision after a correction? |
 | 0.4.0 | Inference and simulation · M09–M12, M27b | Do independent estimates agree, and when must we withhold inference? |
 | 0.5.0 | Training, forecasting and diagnostics · M13–M17, M25b | Can we train and select without consuming final evidence? |
-| 0.6.0 | Runtime, storage and monitoring · M18–M19, M20b–c, M21 | Does scale justify added complexity with the same answers and recovery? |
+| 0.6.0 | Runtime, storage and monitoring · M18, M19a–c, M20b–c, M21 | Does scale justify added complexity with the same answers and recovery? |
 | 0.7.0 | Governance and recovery · M22, M23b–c, M24a–b | Who may operate and recover the local installation, at what scale? |
 | 0.8.0 | Independent application trials · M25c, M26c, M27c | Can independent teams reproduce results and decide whether to adopt? |
 | 0.9.0 | Release candidate · M28c, M24c | Do supported installations survive upgrade and incident trials? |

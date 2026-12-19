@@ -14,7 +14,10 @@ same account stay together. Missing or blank validation identifiers stop the
 comparison. With no entity columns, the framework assumes independent rows.
 
 Choose the split separately. An entity split keeps an account out of other
-partitions within that snapshot. A temporal split allows older observations of
+partitions within that snapshot. When comparing with an active model, validation
+must also exclude the complete entity keys used to train that model. The check
+covers both training sets. It makes no claim about all earlier uses of an account.
+Random validation checks observation keys. A temporal split allows older observations of
 the same account to contribute to training. Resampling cannot correct a leak
 across a time boundary or identify dependence between related accounts.
 

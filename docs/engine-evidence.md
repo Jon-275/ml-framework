@@ -72,7 +72,9 @@ The baseline returned `alias 12 ()`, `same digest True` and `cutoff shift 0:00:3
 
 The [regression suite](../tests/test_assessment_engine.py) pins the report digest from the release, the digest of sorted persisted claims, and a 311-row panel with 137 unequal histories spanning two bootstrap batches. It also checks equal-entity weighting, group support, repeated freezes, privacy and an additive index upgrade. The [existing fault tests](../tests/test_m3_evaluation_parity.py) cover concurrent claims, partial overlap, substitution, interruption after commit and the CLI.
 
-### Open scheduler finding
+### Scheduler finding at c6fbffa
+
+Run this historical example on that revision. The [later fix](roadmap/0.1.2.md) omits duplicate names.
 
 This test substitutes two local providers. It performs no discovery on the host and runs no jobs. Both orders returned one entry, with the last provider winning. The test demonstrates an ambiguity when duplicate providers exist. It does not establish a duplicate in the current GTM installation.
 
@@ -86,7 +88,7 @@ for a, b in ((first, second), (second, first)):
     points = [SimpleNamespace(name="same", load=lambda item=item: item) for item in (a, b)]
     with patch.object(scheduling, "entry_points", return_value=points):
         runners = scheduling.discover_job_runners()
-        print(len(runners), runners["same"] is b)
+        print(len(runners), runners.get("same") is b)
 ```
 
 ## Performance and scaling

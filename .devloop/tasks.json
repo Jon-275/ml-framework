@@ -259,6 +259,25 @@
         "engine"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "correctness",
+      "title": "Check scheduler isolation, entity validation and comparison identity",
+      "tier": 1,
+      "files": [
+        "packages/ml_delivery/src/ml_delivery/scheduling.py",
+        "packages/ml_delivery/src/ml_delivery/releases.py",
+        "packages/ml_framework/src/ml_framework/assessment.py",
+        "tests/**",
+        "docs/**",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q tests/test_job_providers.py tests/test_automation.py tests/test_holdout.py tests/test_assessment_engine.py tests/test_m3_evaluation_parity.py tests/test_roadmap.py",
+      "depends_on": [
+        "engine",
+        "roadmap"
+      ],
+      "timeout": 3600
     }
   ]
 }
