@@ -64,7 +64,8 @@ Use the [analyst walkthroughs](../onboarding.md) to check an installation with s
    [Verify paired simulation inputs](simulation.md) before you
    [compare terminal outcomes](simulation.md#compare-two-policies-on-shared-paths).
    [Reconcile the simulated ledger](simulation.md#reconcile-a-synthetic-cash-flow-ledger) to check each balance.
-5. **Protect retries.** The [execution rules](execution.md) describe job leases,
+5. **Resolve saved models.** Check the [estimator inventory](estimators.md) before loading a provider.
+6. **Protect retries.** The [execution rules](execution.md) describe job leases,
    notice delivery and crash recovery. Preserve these rules when separating planning
    from execution.
 
