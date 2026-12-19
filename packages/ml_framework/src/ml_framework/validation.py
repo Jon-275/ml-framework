@@ -342,7 +342,6 @@ def _time_holdout(
     test_size: float | int,
     label_horizon: int,
     group_arr: np.ndarray | None,
-    y_arr: np.ndarray | None,
     random_state: int,
 ) -> Split:
     """Hold out the latest periods: a share of them (float) or a count (int).
@@ -366,7 +365,8 @@ def _time_holdout(
     cutoff = n_times - n_test_times
     train_mask, test_mask = _purged_sides(period, cutoff, n_times, label_horizon)
     if group_arr is not None:
-        _, held_idx = _group_holdout(group_arr, y_arr, share, random_state)
+        # Group stratification would let future outcomes select training rows.
+        _, held_idx = _group_holdout(group_arr, None, share, random_state)
         held_out = np.zeros(period.shape[0], dtype=bool)
         held_out[held_idx] = True
         train_mask &= ~held_out
@@ -408,7 +408,7 @@ def _holdout(
     if time_arr is not None:
         unique_times, period = np.unique(time_arr, return_inverse=True)
         return _time_holdout(
-            period, len(unique_times), test_size, label_horizon, group_arr, y_arr, random_state
+            period, len(unique_times), test_size, label_horizon, group_arr, random_state
         )
     if group_arr is not None:
         return _group_holdout(group_arr, y_arr, test_size, random_state)
@@ -437,7 +437,8 @@ def splits(
 
     Args:
         n: Number of rows.
-        y: Class labels to stratify by. Leave out for regression targets.
+        y: Class labels for stratification without time. With time, only the
+            length is checked. Leave out for regression targets.
         groups: Entity id per row (e.g. account id). An entity is never on both
             sides of a split. Integer and text IDs are distinct.
         time: One sortable period per row. Aware datetimes are compared in

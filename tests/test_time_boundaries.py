@@ -332,3 +332,51 @@ def test_truncated_sequence_is_not_a_shortage_of_valid_folds(name: str) -> None:
             groups=Truncated([0]) if name == "groups" else None,
         )
     assert type(err.value) is ValueError
+
+
+@pytest.mark.parametrize("size", [0.25, 3])
+@pytest.mark.parametrize("horizon", [2, 3])
+def test_temporal_holdout_selects_groups_without_labels(size: float | int, horizon: int) -> None:
+    groups = np.tile(np.arange(8), 12)
+    time = np.repeat(np.arange(12), 8)
+    labels = (time + groups) % 2
+    changed = labels.copy()
+    future = time >= 9
+    changed[future] = np.random.default_rng(0).permutation(labels[future])
+    opaque = labels.astype(object)
+    opaque[future] = "private_marker"
+    held = np.isin(groups, [3, 4])
+    train = ~held & (time + horizon <= 9)
+    test = held & future
+    for y in (None, labels, changed, groups % 2, opaque):
+        (fold,) = splits(
+            len(time),
+            groups=groups,
+            time=time,
+            y=y,
+            test_size=size,
+            label_horizon=horizon,
+            random_state=42,
+        )
+        np.testing.assert_array_equal(fold.train, np.flatnonzero(train))
+        np.testing.assert_array_equal(fold.test, np.flatnonzero(test))
+        if horizon == 3:
+            assert np.median((10 * time + groups)[fold.train]) == 33.5
+
+
+def test_group_only_holdout_still_stratifies() -> None:
+    groups = np.tile(np.arange(8), 12)
+    (plain,) = splits(len(groups), groups=groups, test_size=0.25)
+    (stratified,) = splits(len(groups), groups=groups, y=groups % 2, test_size=0.25)
+    assert set(groups[plain.test]) == {3, 4}
+    assert set(groups[stratified.test]) == {6, 7}
+
+
+def test_temporal_holdout_cannot_rescue_an_empty_side_using_labels() -> None:
+    groups = [0, 0, 1, 1]
+    for labels in (None, groups):
+        with pytest.raises(InsufficientFoldsError, match="empty side"):
+            splits(4, time=[1, 1, 0, 0], groups=groups, y=labels, label_horizon=1, test_size=1)
+    with pytest.raises(ValueError, match="y has 3 entries") as err:
+        splits(4, time=[1, 1, 0, 0], groups=groups, y=[0, 0, 1], label_horizon=1, test_size=1)
+    assert type(err.value) is ValueError

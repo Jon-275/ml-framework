@@ -287,3 +287,30 @@ def test_holdout_trainers_use_only_the_training_periods(algorithm: str) -> None:
             )
         check_learned(result.model, frame[train])
     assert len(identities) == 1
+
+
+def test_refitting_grouped_time_holdout_after_permuting_test_labels() -> None:
+    frame = panel()
+    period = (frame.time - START).dt.days
+    held = frame.account.isin(["a00", "a06", "a07"])
+    train = ~held & (period < 16)
+    test = held & (period >= 18)
+    assert train.sum() == 144 and test.sum() == 18
+    changed = frame.copy()
+    changed.loc[test, "outcome"] = np.random.default_rng(0).permutation(frame.loc[test, "outcome"])
+    assert not changed.outcome.equals(frame.outcome)
+    spec = dataset()
+    # Recompute the split each time so reuse cannot hide a change in membership.
+    for variant in (frame, changed, perturb(changed, ~train)):
+        (fold,) = validation.splits(
+            len(variant),
+            y=variant.outcome.to_numpy(),
+            groups=variant.account.to_numpy(),
+            time=variant.time.to_numpy(),
+            label_horizon=3,
+            test_size=6,
+            random_state=42,
+        )
+        np.testing.assert_array_equal(fold.train, np.flatnonzero(train))
+        np.testing.assert_array_equal(fold.test, np.flatnonzero(test))
+        check_learned(fit_fold(variant, fold, spec), frame[train])
