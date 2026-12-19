@@ -27,6 +27,9 @@ REF = tuple(point(str(i), 0.1, T - 31 * DAY) for i in range(100))
 def test_threshold_and_support(moved: int, expected: str) -> None:
     scores = tuple(point(str(i), 0.2 if i < moved else 0.1) for i in range(100))
     labels = tuple(revise(str(i), 30, 0) for i in range(100))
+    before = assess(REF, scores, labels, as_of=END - timedelta(microseconds=1))
+    assert before.immature == 100 and not before.gap_review
+    assert before.drift == expected and before.brier is None
     report = assess(REF, scores, labels, as_of=END)
     assert report.drift == expected
     assert report.variation == moved / 100
