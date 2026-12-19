@@ -89,7 +89,7 @@ ranking and equal-series forecast errors answer different questions. Check
 A forecast evaluation window alone cannot establish the individual horizons.
 Keep upstream exclusions and reserved audit rows separate from scored observations.
 
-On December 19, 2026 UTC, local M10a checks at `f5cd692` reproduced the example,
+On December 19, 2026 UTC, local M10a checks at `9e145e3` reproduced the example,
 preserved both historical digest fixtures and refused a one-microsecond change to
 an interior horizon. Run `devloop tasks verify --task evidence-descriptor` for the
 [readback tests](../tests/test_evidence_descriptor.py) and export checks.
