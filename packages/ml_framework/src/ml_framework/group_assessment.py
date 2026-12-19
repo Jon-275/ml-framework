@@ -2,8 +2,10 @@
 
 from collections import defaultdict
 from statistics import fmean
+from typing import Annotated
 
 from ml_contracts.base import Contract, Digest, Identifier
+from pydantic import Field
 
 from .assessment import Assessment, Member, Plan, Prediction, _paired_loss, compare
 
@@ -99,3 +101,56 @@ def describe_groups(
         excluded_keys=tuple(sorted(missing)),
         groups=tuple(groups),
     )
+
+
+class GroupPolicy(Contract):
+    """Freeze a maximum tolerated loss increase for each required group before fitting."""
+
+    plan_digest: Digest
+    independent: bool
+    limits: tuple[tuple[Identifier, Annotated[float, Field(ge=0)]], ...]
+
+
+class GroupReview(Contract):
+    """A safeguard for a single comparison with no operational authority."""
+
+    report: GroupReport
+    policy: GroupPolicy
+    looks: int
+    blockers: tuple[str, ...]
+
+
+def review_groups(
+    plan: Plan,
+    rows: tuple[Prediction, ...],
+    policy: GroupPolicy,
+    expected_policy: Digest,
+    expected_assessment: Digest,
+    *,
+    looks: int,
+) -> GroupReview:
+    """Check the retained policy and assessment, withholding on repeated looks.
+
+    The caller must retain independent digests and account for all prior looks.
+    The observed effect is descriptive. It gives no family-wide confidence bound.
+    """
+    policy = GroupPolicy.model_validate(policy)
+    if policy.digest() != expected_policy or policy.plan_digest != plan.digest():
+        raise ValueError("group policy or plan differs from the frozen comparison")
+    limits = dict(policy.limits)
+    if len(limits) != len(policy.limits) or limits.keys() != set(plan.required_groups):
+        raise ValueError("declare one harm limit per required group")
+    report = describe_groups(plan, rows, independent=policy.independent)
+    if report.assessment is None or report.assessment.digest() != expected_assessment:
+        raise ValueError("group review needs a complete matching assessment")
+    blockers = list(report.assessment.blockers)
+    if type(looks) is not int or looks < 1:
+        raise ValueError("declare the number of looks")
+    if looks != 1:
+        blockers.append("multiple looks require a separate design")
+    for group in report.groups:
+        if group.name in limits:
+            blockers.extend(f"{group.name} {reason}" for reason in group.reasons)
+            if group.gain is not None and group.gain < -limits[group.name]:
+                blockers.append(f"{group.name} harm exceeds limit")
+    return GroupReview(report=report, policy=policy, looks=looks, blockers=tuple(blockers))

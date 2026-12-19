@@ -123,3 +123,59 @@ def test_same_unit_is_weighted_once() -> None:
     )
     small = report.groups[-1]
     assert (small.rows, small.units, small.candidate_loss) == (7, 6, 5.5 / 6)
+
+
+@pytest.mark.parametrize(
+    ("limit", "looks", "safe", "blocked"),
+    [(0.0, 1, False, True), (0.75, 1, False, False), (0.0, 1, True, False), (0.0, 2, True, True)],
+)
+def test_frozen_group_limits(limit: float, looks: int, safe: bool, blocked: bool) -> None:
+    from ml_delivery.brief import group_brief
+    from ml_framework.group_assessment import GroupPolicy, review_groups
+
+    plan, rows = group_case()
+    policy = GroupPolicy(
+        plan_digest=plan.digest(), independent=True, limits=(("small", limit), ("large", 0.0))
+    )
+    frozen = policy.digest()
+    if safe:
+        rows = tuple(row.model_copy(update={"candidate": row.actual}) for row in rows)
+    expected = compare(plan, rows)
+    review = review_groups(plan, rows, policy, frozen, expected.digest(), looks=looks)
+    assert bool(review.blockers) == blocked
+    assert review.report.assessment == expected
+    assert ("Withhold" in group_brief(review)) == blocked
+    assert "no activation authority" in group_brief(review)
+    assert not hasattr(review, "activated")
+    with pytest.raises(ValueError):
+        review_groups(
+            plan,
+            rows,
+            policy.model_copy(update={"independent": False}),
+            frozen,
+            expected.digest(),
+            looks=1,
+        )
+    with pytest.raises(ValueError):
+        review_groups(plan, rows, policy, frozen, "0" * 64, looks=1)
+
+
+@pytest.mark.parametrize(("size", "overlap"), [(0, False), (4, False), (6, True)])
+def test_group_limits_cannot_override_gaps(size: int, overlap: bool) -> None:
+    from ml_framework.group_assessment import GroupPolicy, review_groups
+
+    plan, rows = group_case(size, overlap)
+    for limits in [
+        (("small", 1.0), ("large", 1.0)),
+        (("large", 1.0),),
+        (("small", 1.0), ("small", 1.0)),
+    ]:
+        policy = GroupPolicy(plan_digest=plan.digest(), independent=True, limits=limits)
+        result = compare(plan, rows)
+        if len(dict(limits)) != 2:
+            with pytest.raises(ValueError):
+                review_groups(plan, rows, policy, policy.digest(), result.digest(), looks=1)
+        else:
+            assert review_groups(
+                plan, rows, policy, policy.digest(), result.digest(), looks=1
+            ).blockers
