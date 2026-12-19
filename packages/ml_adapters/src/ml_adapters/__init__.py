@@ -9,7 +9,7 @@ from .snapshots import (
     replace_source,
 )
 
-__version__ = "1.0.0"
+__version__ = "1.1.0rc1"
 __all__ = [
     "DuckDBSource",
     "FileSource",

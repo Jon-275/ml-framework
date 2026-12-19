@@ -27,22 +27,22 @@ DEPS = {
 
 def test_release_graph() -> None:
     """An optional extra must not select a different internal generation."""
-    assert tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"] == "1.0.0"
+    assert tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"] == "1.1.0rc1"
     lock = tomllib.loads((ROOT / "uv.lock").read_text())["package"]
     assert {p["name"]: p["version"] for p in lock if p["name"] in DEPS} == dict.fromkeys(
-        DEPS, "1.0.0"
+        DEPS, "1.1.0rc1"
     )
     for package, expected in DEPS.items():
-        assert md.version(package) == "1.0.0"
+        assert md.version(package) == "1.1.0rc1"
         deps = [Requirement(line) for line in md.requires(package) or ()]
         internal = [d for d in deps if d.name.startswith("ml-")]
         assert len(internal) == len(expected)
         assert set(internal) == {
-            Requirement(line.replace(";", "==1.0.0;") if ";" in line else line + "==1.0.0")
+            Requirement(line.replace(";", "==1.1.0rc1;") if ";" in line else line + "==1.1.0rc1")
             for line in expected
         }
         for dep in internal:
-            for other in ("0.1.1", "0.2.0.dev0", "1.0.0rc1", "1.0.1", "1.1.0"):
+            for other in ("0.1.1", "0.2.0.dev0", "1.0.0rc1", "1.0.0", "1.0.1", "1.1.0"):
                 assert not dep.specifier.contains(other, prereleases=True)
 
 
