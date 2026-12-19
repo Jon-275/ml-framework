@@ -56,7 +56,8 @@ on local files and databases. Plan for one modeling job at a time.
   packages, compatibility checks and [repository scripts](scripts/).
 - Use [the execution roadmap](docs/roadmap/README.md) to plan changes. The
   [architecture review](docs/engine-review.md) explains the design and its
-  [measured limits](docs/engine-evidence.md). Follow [AGENTS.md](AGENTS.md) for local checks.
+  [measured limits](docs/engine-evidence.md). Use the [design and writing requirements](.agents/skills/repo-clarity/SKILL.md)
+  and follow [AGENTS.md](AGENTS.md) for local checks.
 
 ## Evaluate a result
 

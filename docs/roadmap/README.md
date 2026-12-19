@@ -31,14 +31,14 @@ To see a milestone's full scope, filter the task register by its three-character
 
 ## First two decisions
 
-1. **Qualify 0.1.2.** Start M03a and M03b separately. Decide whether the incumbent must exclude
-   returning entities before changing validation in M03c. Run M20a in parallel to explain the
-   measured slowdown. M03d rehearses recovery. M28a joins the paths in a disposable workspace.
+1. **Qualify 0.1.2.** Start M03a and M03b separately. Decide whether an account used in training
+   may appear in a later validation set before changing M03c. Run M20a in parallel to explain the
+   measured slowdown. M03d rehearses recovery. M28a tests the combined changes in isolation.
    A new defect or an unacceptable performance result needs a fix and fresh proof before sign-off.
-2. **Set the 0.2 boundary.** Start M04a, M26a and M27a while the fixes are reviewed. Require
+2. **Define the 0.2 API.** Start M04a, M26a and M27a while the fixes are reviewed. Require
    independent finance replay before extracting the next interface. Bring in the weekly GTM
    contract after the entity decision. Test old imports, a new install and a downgrade before
-   retiring any facade. Keep GTM's existing pin until its own adoption review.
+   removing old interfaces. Keep GTM on its current version until its own adoption review.
 
 ## Delivery sequence
 
@@ -61,17 +61,14 @@ M20, M23 and M24 assess E7 readiness. Enabling a managed service requires a sepa
 
 ## What every change must include
 
-1. **A clear home.** Follow the [repository guide](../../README.md#repository-guide). Give each
-   module one responsibility. Keep calculations independent of storage and commands. Check
-   [import boundaries](../../pyproject.toml) and preserve supported imports when moving code.
-2. **A test.** Capture existing behavior before a refactor. For a fix, reproduce the failure
-   first. Cover the expected result, a rejected input and any compatibility or recovery risk.
-3. **A short explanation.** Update the relevant guide with the code. Use plain language,
-   define unfamiliar terms and give a runnable example for user-facing changes. Explain the
-   expected result, limitations and what to do if the check fails. Remove obsolete instructions.
-4. **Independent review.** Ask a reviewer to find the implementation and its tests from the
-   guide, run the example and explain the result. Resolve unclear names or missing steps before
-   marking the work Done.
+Use the [organization and clarity skill](../../.agents/skills/repo-clarity/SKILL.md) during
+design and review. Start with the [package map](../../README.md#repository-guide).
+
+- Before coding, identify the owner, affected callers and behavior to preserve.
+- Capture existing behavior before a refactor. For a fix, reproduce the failure first.
+- Update the guide with the code. Have a reviewer find the implementation and its tests,
+  run the example where applicable and explain the result. Resolve unclear names or missing
+  steps before marking the work Done.
 
 ## Maintain the registers
 
@@ -113,5 +110,5 @@ Work can overlap across releases. A release enters Review only after all its wor
 earlier publications have receipts. Held flags a direct hold. Waiting covers other unfinished gates.
 The release owner checks the gate and rollback against the exact revision, then records
 `v0.1.2@abcdef1` (substitute the actual version and published Git revision) only after verifying
-the remote tag, release and downloaded artifacts against their checksums. Recorded is a manual assertion. Nothing here authorizes
-publication, live writes, automatic promotion, managed deployment or a consumer upgrade.
+the remote tag, release and downloaded files against their checksums. Recorded reflects the owner’s
+confirmation. This plan grants no authority to publish, write to live systems or upgrade consumers.

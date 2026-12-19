@@ -248,6 +248,8 @@
       "files": [
         "README.md",
         "docs/roadmap/**",
+        "AGENTS.md",
+        ".agents/skills/repo-clarity/**",
         "tests/test_roadmap.py",
         "scripts/roadmap.py",
         ".devloop/tasks.json"

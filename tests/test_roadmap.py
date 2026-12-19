@@ -140,12 +140,23 @@ def test_release_receipts_are_sequential(plan: Path) -> None:
 
 
 def test_guide_navigation() -> None:
-    for page in (ROOT / "README.md", ROOT / "docs/roadmap/README.md"):
-        links = re.findall(r"\]\(([^)#]+)", page.read_text())
-        assert links
-        for link in links:
-            if "://" not in link:
-                assert (page.parent / link).exists(), link
+    skill = ROOT / ".agents/skills/repo-clarity/SKILL.md"
+    guides = [ROOT / name for name in ("README.md", "docs/roadmap/README.md", "AGENTS.md")]
+    for page in guides:
+        text = re.sub(
+            r"<!-- devloop:begin .*?<!-- devloop:end .*?-->", "", page.read_text(), flags=re.S
+        )
+        local = {
+            (page.parent / link).resolve()
+            for link in re.findall(r"\]\(([^)#]+)", text)
+            if "://" not in link
+        }
+        assert skill in local, page
+        for path in local:
+            assert path.exists(), path
+    name = skill.parent.name
+    assert f"name: {name}" in skill.read_text().split("---", 2)[1].splitlines()
+    assert f"${name}" in (skill.parent / "agents/openai.yaml").read_text()
     assert "docs/roadmap/README.md" in (ROOT / "README.md").read_text()
     for package in (ROOT / "packages").glob("ml_*"):
         assert f"packages/{package.name}/src/{package.name}/" in (ROOT / "README.md").read_text()

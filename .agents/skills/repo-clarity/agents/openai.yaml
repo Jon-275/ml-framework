@@ -1,0 +1,4 @@
+interface:
+  display_name: "Repository Organization and Clarity"
+  short_description: "Design and review code structure and plain-language guides"
+  default_prompt: "Use $repo-clarity to review this change for clear ownership, readable code and usable documentation."
