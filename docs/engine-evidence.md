@@ -119,10 +119,14 @@ n = int(sys.argv[1])
 plan, records = example()
 m = plan.population[0]
 members = tuple(
-    m.model_copy(update={
-        "key": f"k{i}", "entity": f"u{i//2}",
-        "outcome_at": m.outcome_at + timedelta(seconds=i % 2),
-    }) for i in range(n)
+    m.model_copy(
+        update={
+            "key": f"k{i}",
+            "entity": f"u{i // 2}",
+            "outcome_at": m.outcome_at + timedelta(seconds=i % 2),
+        }
+    )
+    for i in range(n)
 )
 plan = plan.model_copy(update={"population": members})
 rows = tuple(records[i % 12].model_copy(update={"key": f"k{i}"}) for i in range(n))
@@ -152,17 +156,23 @@ from ml_contracts.sqlite import connect_sqlite
 
 with TemporaryDirectory() as folder, closing(connect_sqlite(Path(folder) / "claims.db")) as db:
     db.execute("CREATE TABLE claims(member TEXT PRIMARY KEY, plan TEXT NOT NULL, result TEXT)")
-    db.executemany("INSERT INTO claims VALUES (?,?,?)", (
-        (f"{i:064x}", f"{i//100:064x}", f"{i//100:064x}") for i in range(200_000)
-    ))
+    db.executemany(
+        "INSERT INTO claims VALUES (?,?,?)",
+        ((f"{i:064x}", f"{i // 100:064x}", f"{i // 100:064x}") for i in range(200_000)),
+    )
     db.commit()
     for indexed in (False, True):
         if indexed:
             db.execute("CREATE INDEX claims_by_plan ON claims(plan)")
-        print(db.execute("PRAGMA page_count").fetchone()[0] * db.execute("PRAGMA page_size").fetchone()[0])
-        for sql in ("SELECT member FROM claims WHERE plan=? AND result=?",
-                    "UPDATE claims SET result=? WHERE plan=?"):
-            args = ("0"*64,)*2
+        print(
+            db.execute("PRAGMA page_count").fetchone()[0]
+            * db.execute("PRAGMA page_size").fetchone()[0]
+        )
+        for sql in (
+            "SELECT member FROM claims WHERE plan=? AND result=?",
+            "UPDATE claims SET result=? WHERE plan=?",
+        ):
+            args = ("0" * 64,) * 2
             print(db.execute("EXPLAIN QUERY PLAN " + sql, args).fetchall())
             times = []
             for _ in range(22):
