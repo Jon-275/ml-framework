@@ -229,7 +229,7 @@ checks the length of `y` but ignores label values. Group selection still
 uses the seed and group sizes across the full panel. Without a time axis,
 labels can still guide stratification.
 
-The [holdout checks](../tests/test_time_boundaries.py) at `3094317` used
+The [holdout checks](../tests/test_time_boundaries.py) at `40375af` used
 eight accounts over 12 periods, seed 42 and a three-period label horizon.
 With the last three periods reserved, shuffling their labels at `c7cb2f8`
 changed the held accounts from 3 and 4 to 3 and 5. The corrected split
