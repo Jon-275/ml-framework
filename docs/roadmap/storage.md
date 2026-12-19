@@ -1,9 +1,8 @@
 # Choose storage by workload
 
-**Decision for the local candidate.** Keep the current files readable. Start a PostgreSQL
-trial for shared scheduling and release decisions before committing to a storage interface.
-Keep the evaluation engine independent of database drivers. The local trial below measures
-write conflicts. It does not establish a production capacity or authorize a migration.
+[The local trial](#local-operator-trial) supports retaining SQLite for a single operator.
+Keep the evaluation engine independent of database drivers. The shared scheduler
+prototype remains an experiment. M19d awaits workload and recovery targets.
 
 | Workload | Current implementation | Requirement for a replacement |
 | --- | --- | --- |
@@ -49,6 +48,75 @@ committed values after rollback. In a separate check, leave an idle writable con
 open after creating the same fixture. Open a second writer in a new Python process and
 update ID 2. SQLite accepted the commit. DuckDB refused the file lock. Keep analytical
 writes under a single owner until a different arrangement passes this test.
+
+## Local operator trial
+
+The first deployment is one local operator. Retain SQLite for control and claims,
+DuckDB for analytical tables and the current artifact files. A local database service
+adds setup and recovery work with no measured advantage here. Keep shared scheduling
+experimental. No production data moved and no driver was added to the engine.
+
+On December 19, 2026 UTC, the automated architecture trial at `8fe4302` used Python
+3.12.16 on macOS arm64. The [measurements](control-trials.csv) compare native SQLite
+3.53.1 with PostgreSQL 17.12 in Rancher Desktop using psycopg 3.3.10, a loopback port,
+an ephemeral volume and fsync enabled. This compares two installation choices. The
+virtual machine and network contribute to PostgreSQL time.
+
+| Store | Workers | Claim p95, ms | Queue p95, ms | Lock statements p95, ms | Jobs per second |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| SQLite | 1 | 0.78 | 124.80 | <0.01 | 722.8 |
+| PostgreSQL | 1 | 2.93 | 380.98 | 0.89 | 238.2 |
+| SQLite | 2 | 0.85 | 95.62 | <0.01 | 919.4 |
+| PostgreSQL | 2 | 3.73 | 226.76 | 1.12 | 397.5 |
+| SQLite | 8 | 10.84 | 105.26 | 9.34 | 844.9 |
+| PostgreSQL | 8 | 32.07 | 207.19 | 28.69 | 424.0 |
+
+Each cell is the median of three runs. Alternate which store runs first. For each
+worker count, distribute 96 independent daily SLA jobs by index modulo worker count.
+Release all threads together. Call `Scheduler._claim` and `_finish` for every assigned
+job, storing its index and a pending notice. Exclude planning, job execution, delivery
+and the outer host lock. No timed job required an application retry.
+
+Use the normal SQLite connection per transaction. For the PostgreSQL trial give each
+thread a persistent session. Copy the five tables below, widen generations to bigint,
+use a transaction with a locking occurrence read (`FOR UPDATE`) and translate notice
+inserts to `ON CONFLICT DO NOTHING`. Keep the counter update and attempt insert in
+the claim transaction. No other scheduler paths are qualified for this adapter.
+
+- Measure queue time from the common start until entering the claim. Measure claim time
+  through commit. Compute inclusive p95 over 96 jobs. Divide 96 by time to final finish.
+- Time SQLite’s immediate begin, or sum PostgreSQL’s locking read and counter update.
+  These durations include statement execution and transport. They bound the wait in
+  those statements. The PostgreSQL counter update alone reached 27.93 ms at eight
+  workers. All claimants update the same row. Changing stores leaves that bottleneck.
+- For a separate fourth run, execute 100 comparisons of the synthetic example between
+  claiming and finishing the first job. Verify each digest. One-worker throughput fell
+  to 501.7 and 191.9 jobs per second respectively. These timings describe the fixture
+  and host load only. The combined Python process peaked at 142.7 MiB. Docker reported
+  61.21 MiB for the server at the end. These are different measurements.
+- Separately call the public SQLite `tick` with a local stub returning success for
+  each job. The three 96-job runs took 478, 484 and 504 ms rounded. Hold one job
+  open and start seven more workers on its workspace. All seven received a busy
+  error. The first job succeeded and the next tick found no repeats.
+
+## Fault and recovery checks
+
+After each of the 24 trials, have all workers contest one more job. Exactly one
+won each time. Stop renewing its lease, advance the test clock 901 seconds, sweep
+and retry at 1,000 seconds. The new generation was larger. The old fence and stale
+finish both failed. The replacement finished once. On a final job, interrupt before
+commit, then immediately after commit. The first interruption left it running.
+The second left it succeeded and closed to another claim. Every trial finished with
+98 distinct results, 98 successful attempts and 99 notices including the expired lease.
+
+For the six regular eight-worker runs, compare every row in schedules, scheduler state,
+occurrences, attempts and notices across the copy. Restoring these tables to a local
+database and checking integrity took 3.83–5.29 ms. Reopen with the scheduler and confirm
+no new claim. The three PostgreSQL dumps restored into fresh databases in 59.78–63.80 ms
+including row comparison. Separately, copy a quiescent SQLite workspace with a sealed
+example. Inspect the original digest and check zero repeats in the restored workspace.
+Copy and checks took 6.76–7.88 ms. These small synthetic trials leave full migration,
+live worker loss and active model recovery for M19c and M24.
 
 ## M19d decision criteria
 

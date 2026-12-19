@@ -38,9 +38,9 @@ To see a milestone's full scope, filter the task register by its three-character
    [consumer upgrade rehearsal](upgrade.md) passed locally. GTM needs a separate
    dependency update. Check the [supported interfaces](interfaces.md) and
    [workspace access policy](trust.md) before using the development packages.
-3. **Revisit infrastructure choices.** M19d compares [storage options](storage.md) before
-   the storage interface is fixed. For other design decisions, record the workload, compare
-   alternatives on the same inputs and document what evidence would change the choice.
+3. **Keep local operation simple.** The [scheduler trial](storage.md) favors SQLite for
+   one local operator. Confirm service targets before closing M19d. Shared scheduling
+   needs its own assessment. Continue M05a and M09a while those targets are open.
 
 ## Delivery sequence
 
