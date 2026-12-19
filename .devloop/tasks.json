@@ -243,7 +243,7 @@
     },
     {
       "id": "roadmap",
-      "title": "Check execution scope, dependency gates and offline reporting",
+      "title": "Check execution scope, dependency gates and release sequencing",
       "tier": 1,
       "files": [
         "README.md",

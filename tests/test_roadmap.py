@@ -1,7 +1,6 @@
 """Run the actual offline interface against isolated, editable registers."""
 
 import csv
-import json
 import shutil
 import subprocess
 import sys
@@ -81,7 +80,7 @@ def test_bad_record_fails_before_output(plan: Path, index: int, change: dict[str
     tasks = rows(plan, "tasks")
     tasks[index].update(change)
     save(plan, "tasks", tasks)
-    result = run(plan, "--board")
+    result = run(plan, "--ready")
     assert result.returncode and not result.stdout and "tasks" in result.stderr
 
 
@@ -99,17 +98,15 @@ def test_unsafe_and_truncated_input(plan: Path) -> None:
         assert result.returncode and not result.stdout and "private" not in result.stderr
 
 
-def test_queue_board_and_holds(plan: Path) -> None:
+def test_queue_and_holds(plan: Path) -> None:
     assert "M02a" in run(plan, "--ready").stdout
     tasks = rows(plan, "tasks")
-    tasks[1].update(status="Held", hold="Need </script><img> clearance")
+    tasks[1].update(status="Held", hold="Need pilot clearance")
     save(plan, "tasks", tasks)
     assert "M02a" not in run(plan, "--ready").stdout
-    html = run(plan, "--board").stdout
-    assert html == run(plan, "--board").stdout and "</script><img>" not in html
-    data = json.loads(html.split('id="records">')[1].split("</script>")[0])
-    assert data["tasks"][1]["hold"] == tasks[1]["hold"]
-    assert data["tasks"][2]["state"] == "Waiting"
+    assert "Need pilot clearance" in run(plan).stdout
+    assert "Waiting" in run(plan, "--task", "M02b").stdout
+    assert run(plan).stdout == run(plan).stdout
     count = len(tasks) - 1
     assert f"{count}–{2 * count} person-days" in run(plan).stdout
 

@@ -2,7 +2,6 @@
 
 import argparse
 import csv
-import json
 import re
 import sys
 from datetime import date
@@ -140,7 +139,6 @@ def load() -> dict[str, list[Row]]:
             require(not r[key] or re.fullmatch("[0-9]+", r[key]), "releases " + key)
         previous = bool(r["receipt"])
     return {
-        "milestones": milestones,
         "releases": releases,
         "tasks": tasks,
         "total": [summarize(tasks)],
@@ -151,18 +149,14 @@ def main() -> None:
     """Render a validated snapshot without interpreting user-supplied values."""
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
-    for mode in ("check", "board", "ready"):
+    for mode in ("check", "ready"):
         modes.add_argument("--" + mode, action="store_true")
     modes.add_argument("--task", metavar="ID")
     args = parser.parse_args()
     data = load()
     tasks = data["tasks"]
     total = data["total"][0]
-    if args.board:
-        template = (ROOT / "board.html").read_text(encoding="utf-8")
-        require(template.count("%%DATA%%") == 1, "board template")
-        print(template.replace("%%DATA%%", json.dumps(data).replace("<", r"\u003c")))
-    elif args.task is not None:
+    if args.task is not None:
         selected = [t for t in tasks if t["id"] == args.task]
         require(selected, "unknown task")
         for key, value in selected[0].items():

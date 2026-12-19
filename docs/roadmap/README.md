@@ -13,19 +13,16 @@ From the repository root with Python 3.12, use the following offline commands.
 python3 scripts/roadmap.py
 python3 scripts/roadmap.py --ready
 python3 scripts/roadmap.py --task M03b
-mkdir -p work/plan
-python3 scripts/roadmap.py --board >work/plan/board.tmp && mv work/plan/board.tmp work/plan/roadmap.html
 ```
 
-Open [the generated board](../../work/plan/roadmap.html) locally after building it. Filter by state,
-release, role, priority or phase and expand a row. Header counts cover the whole plan. Milestones show
-the first applicable state in Held, Review, Active, Ready, Waiting, Done order. Search a task ID to find
-its dependents. Refresh by rebuilding after each edit. The tracked HTML file is the template.
+The summary shows each version's gate status, completed tasks, remaining person-days and holds.
+Use `--ready` to choose work, then `--task` for the acceptance test, scope and dependencies.
+To see a milestone's full scope, filter the task register by its three-character ID prefix.
 
 Start from the [review](../engine-review.md) and [evidence](../engine-evidence.md). The planning
 baseline is v0.1.1. M01 and M02 have local evidence on the architecture and engine branches.
 M01 records the assessment after the extraction as well as its baseline. The dependency order
-describes the work, not Git ancestry. Preserve the [earlier M1–M7 plan](../implementation-plan.md)
+describes the work independently of Git ancestry. Preserve the [earlier M1–M7 plan](../implementation-plan.md)
 and [E-series evidence](../evidence-roadmap.md) under their original IDs.
 
 ## First two decisions
@@ -43,16 +40,16 @@ and [E-series evidence](../evidence-roadmap.md) under their original IDs.
 
 | Target | Main work | Decision before proceeding to release |
 | --- | --- | --- |
-| 0.1.2 | M01–M03, M20a, M28a | Can we trust identity, replay and cost on the existing contract? |
-| 0.2.0 | M04, M23a, M25a, M26a–b, M27a | Can a second consumer work with the minimal engine? |
-| 0.3.0 | M05–M08, M28b | Can we replay a historical decision after a correction? |
-| 0.4.0 | M09–M12, M27b | Do independent estimates agree, and when must we withhold inference? |
-| 0.5.0 | M13–M17, M25b | Can we train and select without consuming final evidence? |
-| 0.6.0 | M18–M21 remaining | Does scale justify added complexity with the same answers and recovery? |
-| 0.7.0 | M22–M24 through M24b | Who may operate and recover the local installation, at what scale? |
-| 0.8.0 | M25c, M26c, M27c | Can independent teams reproduce results and decide whether to adopt? |
-| 0.9.0 | M28c, M24c | Do supported installations survive upgrade and incident trials? |
-| 1.0.0 | M28d | Are stable interfaces, support, restore and final artifacts signed off? |
+| 0.1.2 | Comparison and correctness · M01–M03, M20a, M28a | Can we trust identity, replay and cost on the existing contract? |
+| 0.2.0 | APIs and pilot designs · M04, M23a, M25a, M26a–b, M27a | Can a second consumer work with the minimal engine? |
+| 0.3.0 | Intake, features and lineage · M05–M08, M28b | Can we replay a historical decision after a correction? |
+| 0.4.0 | Inference and simulation · M09–M12, M27b | Do independent estimates agree, and when must we withhold inference? |
+| 0.5.0 | Training, forecasting and diagnostics · M13–M17, M25b | Can we train and select without consuming final evidence? |
+| 0.6.0 | Runtime, storage and monitoring · M18–M19, M20b–c, M21 | Does scale justify added complexity with the same answers and recovery? |
+| 0.7.0 | Governance and recovery · M22, M23b–c, M24a–b | Who may operate and recover the local installation, at what scale? |
+| 0.8.0 | Independent application trials · M25c, M26c, M27c | Can independent teams reproduce results and decide whether to adopt? |
+| 0.9.0 | Release candidate · M28c, M24c | Do supported installations survive upgrade and incident trials? |
+| 1.0.0 | Stable local engine · M28d | Are stable interfaces, support, restore and final artifacts signed off? |
 
 ## Maintain the registers
 
@@ -81,7 +78,7 @@ and [E-series evidence](../evidence-roadmap.md) under their original IDs.
   consistency only. A person must inspect each reference. Before publication, reopen invalid work
   and reset affected descendants together. After publication preserve receipts and plan a correction.
 - Run `python3 scripts/roadmap.py --check` and `uv run --locked python -m pytest -q tests/test_roadmap.py`.
-  Review the diff for changed scope, sign-offs and estimates. Commit and rebuild the board.
+  Review the diff for changed scope, sign-offs and estimates. Commit the updated registers.
 
 ## Review and release
 
