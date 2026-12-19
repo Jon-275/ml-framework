@@ -169,12 +169,15 @@ def test_serial_and_late_result(tmp_path: Path) -> None:
     entered = Event()
     release = Event()
     time = 1
+    calls = 0
 
     def predict(*args: object) -> list[float]:
-        nonlocal time
+        nonlocal time, calls
+        calls += 1
         entered.set()
         assert release.wait(10)
-        time += 60_000_000_000
+        if calls == 2:
+            time += 60_000_000_000
         return [1.0, 2.0, 3.0]
 
     with (
@@ -190,6 +193,7 @@ def test_serial_and_late_result(tmp_path: Path) -> None:
         finally:
             release.set()
         result = first.result(timeout=10)
+    assert calls == 2
     assert result.timed_out == 1 and result.unused == 2 and result.winner is None
 
 
@@ -287,3 +291,79 @@ def test_invalid_predictions_and_saved_score(tmp_path: Path) -> None:
         with pytest.raises(ValueError):
             search.run(tmp_path, PLAN, ROWS, pin, resume=True)
         assert path.read_text() == data
+
+
+@pytest.mark.parametrize("solver", ["sag", "saga", "auto"])
+def test_solver_must_be_reproducible(solver: str) -> None:
+    other = candidate(1)
+    other.algorithm.parameters["solver"] = solver
+    with pytest.raises(ValueError):
+        search.freeze(PLAN.model_copy(update={"candidates": (other,)}), ROWS)
+
+
+def test_refuse_equivalent_and_paused_candidates() -> None:
+    alias = candidate(1.0)
+    alias = alias.model_copy(
+        update={"algorithm": alias.algorithm.model_copy(update={"algorithm_id": "sklearn.ridge"})}
+    )
+    default = candidate(1.0)
+    del default.algorithm.parameters["alpha"]
+    for other in (
+        alias,
+        default,
+        candidate(1),
+        candidate(2).model_copy(update={"lifecycle": "paused"}),
+    ):
+        with pytest.raises(ValueError):
+            search.freeze(PLAN.model_copy(update={"candidates": (candidate(1.0), other)}), ROWS)
+
+
+def test_factory_is_never_reusable() -> None:
+    from ml_framework import algorithm_catalog
+    from ml_framework.model_registry import AlgorithmRegistration, register_algorithm
+
+    def factory(*args: object) -> object:
+        raise AssertionError
+
+    with pytest.deprecated_call():
+        register_algorithm(
+            AlgorithmRegistration(algorithm_id="search-test", task="regression", factory=factory)
+        )
+    try:
+        model = candidate(1)
+        algorithm = model.algorithm.model_copy(update={"algorithm_id": "search-test"})
+        with pytest.raises(ValueError):
+            search.freeze(
+                PLAN.model_copy(
+                    update={"candidates": (model.model_copy(update={"algorithm": algorithm}),)}
+                ),
+                ROWS,
+            )
+    finally:
+        algorithm_catalog.unregister("search-test")
+
+
+@pytest.mark.parametrize("integer", [False, True])
+def test_targets_before_charging(integer: bool) -> None:
+    target = DATA.columns[-1].model_copy(
+        update={"dtype": "integer" if integer else "float", "nullable": True}
+    )
+    spec = DATA.model_copy(update={"columns": (*DATA.columns[:-1], target)})
+    plan = PLAN.model_copy(
+        update={"candidates": (candidate(1).model_copy(update={"dataset": spec}),)}
+    )
+    with pytest.raises(ValueError):
+        search.freeze(plan, ROWS.assign(y=[2**54 + 1] * 11))
+    for index in (0, 4, 10):
+        missing = ROWS.copy()
+        missing.loc[index, "y"] = float("nan")
+        with pytest.raises(ValueError):
+            search.freeze(plan, missing)
+
+
+def test_frame_metadata_must_not_reach_estimator(tmp_path: Path) -> None:
+    data = ROWS.copy()
+    data.attrs["PRIVATE"] = data.y.tolist()
+    with pytest.raises(ValueError, match="metadata"):
+        search.run(tmp_path, PLAN, data, search.freeze(PLAN, ROWS))
+    assert not (tmp_path / "search.json").exists()

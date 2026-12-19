@@ -15,14 +15,15 @@ import pandas as pd
 from ml_adapters.control import coordinator_lock, model_job_lock
 from ml_contracts import Contract, ModelContract, canonical_digest
 from ml_contracts.base import Digest, PositiveInt
-from ml_framework import training_steps, validation
+from ml_framework import algorithm_catalog, training_steps, validation
+from ml_framework.algorithms import check_implementation_version, contract_overrides
 from ml_framework.data import keys, normalize, table_digest
 from ml_framework.history import Time
-from ml_framework.tabular import Regressor, make_regressor, regression_values
+from ml_framework.tabular import REGRESSION_PARAMETERS, Regressor, make_regressor, regression_values
 from numpy.typing import NDArray
 from pydantic import Field
 
-from .runner import runtime_digest
+from .runner import factory_built, runtime_digest
 
 type Clock = Callable[[], int]
 type Predictions = tuple[tuple[int, float], ...]
@@ -53,6 +54,26 @@ class _Panel:
     pin: str
 
 
+def _alpha(model: ModelContract) -> float:
+    """Admit only the deterministic built-in solver qualified by the search protocol."""
+    algorithm = model.algorithm
+    if (
+        model.lifecycle == "paused"
+        or algorithm.task != "regression"
+        or set(algorithm.capabilities) != {"predict"}
+        or factory_built(model)
+    ):
+        raise ValueError("ineligible development model")
+    entry, _ = algorithm_catalog.resolve(algorithm.algorithm_id, "regression")
+    if entry.id != "ridge":
+        raise ValueError("only the built-in ridge grid is supported")
+    check_implementation_version(algorithm, entry.id)
+    params = contract_overrides(algorithm, entry.id, "regression", REGRESSION_PARAMETERS)
+    if params.get("solver") != "lsqr":
+        raise ValueError("require an explicit deterministic lsqr solver")
+    return float(params.get("alpha", entry.defaults["regression"]["alpha"]))
+
+
 def _prepare(plan: Plan, rows: pd.DataFrame) -> _Panel:
     """Require the original key order and rebuild the purged folds from development only."""
     spec = plan.candidates[0].dataset
@@ -63,10 +84,19 @@ def _prepare(plan: Plan, rows: pd.DataFrame) -> _Panel:
         or not spec.split.label_horizon
         or spec.primary_key != (spec.time_column,)
         or any(m.dataset != spec or m.algorithm.task != "regression" for m in plan.candidates)
-        or len({m.algorithm.digest() for m in plan.candidates}) != len(plan.candidates)
+        or len({_alpha(m) for m in plan.candidates}) != len(plan.candidates)
     ):
         raise ValueError("require distinct temporal regression configurations")
+    if rows.attrs or rows.columns.name is not None:
+        raise ValueError("remove unrelated table metadata before selection")
     data = normalize(rows, spec)
+    target = data[spec.target]
+    if target.isna().any() or any(
+        isinstance(value, (int, np.integer)) and int(value) != float(value)
+        for series in (rows[spec.target], target)
+        for value in series
+    ):
+        raise ValueError("require complete targets without integer precision loss")
     times = data[spec.time_column].tolist()
     if (
         keys(rows, spec) != keys(data, spec)
