@@ -906,6 +906,24 @@
         "backfill-walkthrough"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "inference-readback",
+      "title": "Verify local tabular readback in a fresh interpreter",
+      "tier": 2,
+      "files": [
+        "examples/check_inference.py",
+        "tests/test_inference_readback.py",
+        "docs/history.md",
+        "docs/roadmap/tasks.csv",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q -m \"not network\" tests/test_inference_readback.py tests/test_training_transforms.py tests/test_shared_training.py tests/test_roadmap.py",
+      "depends_on": [
+        "shared-training",
+        "automated-acceptance"
+      ],
+      "timeout": 3600
     }
   ]
 }
