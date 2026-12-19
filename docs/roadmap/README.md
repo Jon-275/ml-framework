@@ -53,8 +53,8 @@ Use the [analyst walkthroughs](../onboarding.md) to check an installation with s
    and [how to preserve times and IDs](../history.md#check-time-and-identity-boundaries).
    A second operator can [reproduce a backfill](../history.md#reproduce-a-backfill-independently).
 4. **Declare the sampling unit.** The [sampling plan](sampling.md) covers the two
-   different weighting rules and the next coverage experiment. Use the same paired
-   observations for both models.
+   weighting rules and the [cluster interval](sampling.md#check-a-paired-cluster-interval).
+   Review the [coverage limits](sampling.md#m09b-coverage-results) before drawing conclusions.
 5. **Protect retries.** The [execution rules](execution.md) describe job leases,
    notice delivery and crash recovery. Preserve these rules when separating planning
    from execution.

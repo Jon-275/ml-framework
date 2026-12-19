@@ -27,7 +27,8 @@ Preserve both conventions for old receipts. Neither calculation tests independen
 
 ## When to withhold inference
 
-These are review requirements. Automated enforcement is future work.
+Review these conditions before using any method. The experimental interval below
+checks the submitted pairs and declarations. Legacy methods retain their original checks.
 
 - Require independent sampling units, or a declared independent cluster that contains
   every related row. A center, account or series ID cannot rule out common shocks,
@@ -43,6 +44,46 @@ These are review requirements. Automated enforcement is future work.
 - Report all existing blockers. Use one primary endpoint. Keep other groups and
   horizons descriptive pending the M09c multiplicity decision. A predictive gain
   establishes no treatment effect.
+
+## Check a paired cluster interval
+
+Use the experimental [resampling module](../../packages/ml_framework/src/ml_framework/resampling.py)
+for one predeclared loss difference. It runs in memory. Existing assessment and promotion
+results keep their original methods. With Python 3.12 after `uv sync --locked`, run
+this synthetic example from the repository root.
+
+```sh
+uv run --locked python - <<'PY'
+from ml_framework.resampling import ClusterPlan, Member, PairedLoss, cluster_interval
+
+roster = tuple(Member(f"row{i}", f"site{i}") for i in range(30))
+plan = ClusterPlan(roster, "site", "independent", "points", (33, 5))
+pairs = tuple(PairedLoss(member, i, 0) for i, member in enumerate(roster))
+result = cluster_interval(plan, pairs)
+print(result.gain, result.lower_95, result.usable, result.blockers)
+print(cluster_interval(plan, pairs[:-1]).blockers)
+PY
+```
+
+The reference loss averages 14.5 points and the candidate loss is zero. Expect a
+gain of 14.5, a one-sided lower bound near 11.93, 1,999 usable draws and no blockers.
+Removing the last observation gives `missing pair` and withholds both estimates.
+
+Freeze unique observation IDs and cluster assignments before scoring. The first
+appearance of each cluster in the roster sets sampling order. Observed pairs may
+arrive in any order. Use finite Python floats or exactly representable integers,
+a common loss unit and a nonempty tuple of unsigned 32-bit seed words. Use public
+labels and seed material because the result repeats them. The caller checks
+source completeness, identity aliases, outcome maturity and independence.
+Declare `unknown` or `common_shock` when independence cannot be justified.
+
+Check all blockers. Compare roster and submitted row counts with the number of
+distinct IDs matched on cluster with a usable loss difference. A repeated pair
+blocks inference even if counts match by ID. Clusters count distinct valid roster
+assignments. Preflight refusals attempt zero draws. An overflow during sampling
+counts as an excluded draw. Any exclusion or draw count mismatch withholds the
+bound. Correct inputs against the frozen roster and retain the failed result.
+Never discard rows or replace seeds to obtain a bound.
 
 ## Frozen M09b experiment
 
@@ -75,6 +116,48 @@ Do not use these simulated observations to tune a model.
 If a case fails, retain the run, withhold the claim and register any revised method
 under a new design before drawing new data.
 
+## M09b coverage results
+
+On December 19, 2026 UTC, the local automated review ran the frozen design once
+at `3c18f86` with Python 3.12.16 and NumPy 2.5.4. Each row reports 2,000 replications
+with 100 independent clusters. Coverage counts lower bounds at or below truth.
+The final column gives the largest absolute difference in loss units across
+the point estimate, every draw and the lower bound, rounded to four significant digits.
+
+| True gain | Rows per cluster | Coverage | Bound above zero | Max difference |
+| --- | --- | --- | --- | --- |
+| 0.0 | 1 | 1,874 (93.70%) | 126 (6.30%) | 3.331e-16 |
+| 0.0 | 8 | 1,900 (95.00%) | 100 (5.00%) | 2.22e-16 |
+| 0.25 | 1 | 1,887 (94.35%) | 1,469 (73.45%) | 4.441e-16 |
+| 0.25 | 8 | 1,881 (94.05%) | 1,599 (79.95%) | 3.331e-16 |
+
+All four cases met the registered 1,860 to 1,940 coverage count and 1e−12 arithmetic
+limits. Each case used all 3,998,000 attempted draws with zero exclusions or
+refusals. The [reference calculation](../../scripts/check_cluster_interval.py)
+averaged reductions separately, counted cluster multiplicities on identical indices
+and selected the 100th smallest draw. All five negative controls refused before sampling.
+
+The shortest null case produced positive bounds 6.30% of the time. The nominal
+95% bound does not guarantee exact coverage. These results apply only to the four
+synthetic designs. Coverage at the 30-cluster floor remains untested.
+
+Run `devloop tasks verify --task cluster-interval` for the [routine checks](../../tests/test_resampling.py).
+For a separate reproduction, use a clean synced checkout at the recorded revision.
+This writes aggregate records to a fresh private directory. Keep failed runs.
+
+```sh
+run=$(mktemp -d) && (
+  umask 077
+  echo "$run"
+  git rev-parse HEAD > "$run/revision" &&
+  uv run --locked python scripts/check_cluster_interval.py > "$run/results.jsonl" 2> "$run/errors"
+)
+```
+
+Require exit zero, the start record, all controls, four ordered case records and
+a final `complete` record with `passed` true. Inspect refusals and incomplete logs
+before proceeding. Retry only an operational interruption with the unchanged design.
+
 ## Reproduce the weighting check
 
 From the synced checkout run the following tests.
@@ -86,4 +169,4 @@ uv run --locked python -m pytest -q tests/test_entity_evidence.py tests/test_pro
 
 On December 19, 2026 UTC, the automated M09a review compared both existing functions
 with the same 110-row panel. Both signs matched within 1e−12. Both functions counted
-11 units. All requested tabular draws were usable. The simulation above is registered for later validation.
+11 units. All requested tabular draws were usable. M09b tested the design after this check.
