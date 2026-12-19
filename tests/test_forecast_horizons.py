@@ -275,3 +275,24 @@ def test_future_revision_and_late_failure(monkeypatch: pytest.MonkeyPatch) -> No
             report()
         assert calls == 18 and "PRIVATE" not in str(error.value)
     assert report() == original
+
+
+def test_exact_match_bands_are_distinct_from_masks() -> None:
+    amounts = (fp.Amount(series="A", value=0), fp.Amount(series="B", value=0))
+    flat = fp.CloseHistory(
+        source_revision="flat",
+        closes=tuple(c.model_copy(update={"amounts": amounts}) for c in HISTORY.closes),
+    )
+    exact = report((0, 0), history=flat)
+    mixed = report((0, None), history=flat)
+    for full, partial in zip(exact.identities, mixed.identities, strict=True):
+        assert full.forecast_digest == partial.forecast_digest
+        assert full.band_digest != partial.band_digest
+    assert exact.total.metrics is not None and mixed.total.metrics is not None
+    assert exact.total.zero_scale == mixed.total.zero_scale == 12
+    assert exact.total.unsupported == 0 and mixed.total.unsupported == 6
+    assert mixed.horizons[1].metrics is None
+    for metrics, count in ((exact.total.metrics, 12), (mixed.total.metrics, 6)):
+        for stat in (metrics.naive, metrics.seasonal, metrics.drift):
+            assert stat.hits == stat.count == count
+            assert stat.coverage == 1 and stat.mae == stat.bias == 0
