@@ -30,9 +30,11 @@ conflicts. Never delete a claim to make a panel available again.
   conflicts. A unique provider still needs review before installation.
 - [Notifiers](../../packages/ml_delivery/src/ml_delivery/notifiers.py) take a command as
   arguments and the webhook token from the environment. HTTPS or loopback transport
-  cannot establish that a recipient is approved. Commands inherit the scheduler
-  environment. Use a secret-free process for commands. Never combine command
-  notifiers with a token-bearing webhook in the same process.
+  cannot establish that a recipient is approved. Command children now start
+  with only a fixed search path of `/usr/bin:/bin`. Use absolute executable paths
+  and explicit nonsecret arguments. Check commands that relied on the old search
+  path, home directory or virtual environment before resuming the scheduler.
+  Commands still have the operator’s host privileges. Only run trusted programs.
 - [Artifact loading](../../packages/ml_adapters/src/ml_adapters/artifacts.py) checks the
   expected digest before deserialization. Independent trust in the producer is essential.
 - [Development replay and audit inspection](../comparison.md) answer different questions.
@@ -41,15 +43,17 @@ conflicts. Never delete a claim to make a panel available again.
 On December 19, 2026 UTC, the automated security reviewer tested both full profiles
 from each build of `f48dd0c`. With a mocked webhook and a synthetic marker in
 `ML_DELIVERY_NOTIFY_WEBHOOK_TOKEN`, a local command received that marker in all four
-runs. No real secret or external destination was used. Treat isolation as an operator
-responsibility until M23b tests a restricted command environment.
+runs. No real secret or external destination was used. That revision predates M23b.
 
 For a failed check, stop the affected job, preserve restricted evidence and have the
 owner review it before retrying. Keep private paths, raw records, credentials and
-tracebacks out of shared tickets. M23b will test enforcement and unauthorized access.
+tracebacks out of shared tickets. The log
+notifier records notice fields. Only put approved content in notices. A configured
+delivery failure identifies the receiver type and position. Check its settings
+before retrying. Deduplicate retries by notice ID.
 
 To reproduce safely, use a disposable environment with a synthetic marker as the
-only variable. This runs a local Python child and fails if inheritance changes.
+only variable. This runs a local Python child and fails if the marker reaches it.
 Keep this example separate from real webhook settings.
 
 ```sh
@@ -58,8 +62,42 @@ import sys
 from ml_contracts import RetrainingNotice
 from ml_delivery.notifiers import CommandNotifier
 
-check = "import os; assert os.environ['ML_DELIVERY_NOTIFY_WEBHOOK_TOKEN'] == 'sample'"
+check = "import os; assert 'ML_DELIVERY_NOTIFY_WEBHOOK_TOKEN' not in os.environ"
 command = CommandNotifier([sys.executable, "-I", "-c", check], timeout_seconds=10)
 command.notify(RetrainingNotice(event="completed", job_id="sample", message="OK"))
 PY
 ```
+
+## Review a completed binary run
+
+The [local review path](../../packages/ml_delivery/src/ml_delivery/review_access.py)
+requires an authenticated reader and a current decision from the operator.
+The host and operator provide that control. Anyone with direct file or Python
+access can bypass this path. Keep the working directory private.
+
+1. Stop writers, checkpoint the database and copy the complete generation
+   to a new private directory. Use its canonical absolute path. Keep the
+   original receipt separately, including the attempt, binding and digest.
+2. Build a `Request` from the copy, reader, purpose, action and receipt. Get
+   the independent `Grant` from the operator. Never construct the grant from
+   an incoming request. Inspection and export require separate permissions.
+3. Call `review(grant, request, now)` with the current UTC time. The result
+   contains only training, validation and reserved row counts. Both files
+   must verify. No estimator loads and no scores are recomputed. Any further
+   sharing or activation requires a separate decision.
+4. Withhold the grant when permission ends. Either deadline stops access.
+   Keep all receipts, artifacts and claims together until approved disposal.
+   On a mismatch, preserve the failed copy and restore a complete backup.
+
+Artifact reads and duplicate saves refuse a linked file or special device.
+A concurrent publication briefly has two names. Retry after it finishes.
+If an interruption leaves two names, stop and recover from a complete
+verified copy. Never remove a link from the evidence to force acceptance.
+
+On December 19, 2026 UTC `devloop tasks verify --task review-access` at
+`7f4e596` passed the [M23b checks](../../tests/test_review_access.py).
+The 180-row fixture returned 108 training, 36 validation and 36 reserved
+rows without changing retained files. A local child received neither test
+marker. Only the mocked webhook received the bearer header. Failed start,
+timeout, nonzero exit and a mocked webhook error left one pending notice.
+A new worker delivered the same notice ID after the simulated retry delay.
