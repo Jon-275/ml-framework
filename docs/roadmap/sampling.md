@@ -158,6 +158,25 @@ Require exit zero, the start record, all controls, four ordered case records and
 a final `complete` record with `passed` true. Inspect refusals and incomplete logs
 before proceeding. Retry only an operational interruption with the unchanged design.
 
+### Arithmetic review after the experiment
+
+Separate tests exposed a sign reversal at the recorded revision. Give each
+of 30 clusters three reference and candidate pairs in points, (10¹⁸, 2),
+(0, 10¹⁸) and (1, 0). Subtracting in floating point lost the 2 and returned
++1/3 for both gain and bound. The correct result for both is −1/3.
+
+Use the correction in `dbcea44` for new work. It keeps exact fractions of
+the submitted numbers through cluster and overall averaging. When converting
+cluster means to floats can affect a draw near zero, it recomputes that draw
+from the fractions on the same indices. This can cost more on extreme inputs.
+The registered cases used one zero loss per pair. The table records the original
+run only. The automated review checked the correction separately with synthetic regressions,
+including cancellation across clusters and a continuous random stream across batches.
+
+The revised runner distinguishes I/O failures (`io`) from computation failures
+(`computation`) when output remains writable. A missing final record still means
+an incomplete run. Confirm the cause before any retry.
+
 ## Reproduce the weighting check
 
 From the synced checkout run the following tests.
