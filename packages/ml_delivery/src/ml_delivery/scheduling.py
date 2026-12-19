@@ -51,6 +51,7 @@ import socket
 import sqlite3
 import threading
 import uuid
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -262,18 +263,29 @@ def load_schedule(payload: str | bytes) -> Schedule:
 def discover_job_runners() -> dict[str, ScheduledJobRunner]:
     """Every job runner installed under :data:`~ml_contracts.scheduled_jobs.JOB_RUNNER_GROUP`.
 
-    A runner whose entry point cannot be loaded is left out and logged; a job
-    of that kind then fails with code ``job_failed`` naming the missing runner.
+    Omit ambiguous and broken providers. Discovery never loads a conflicting entry point.
     """
+    return _runner_inventory()[0]
+
+
+def _runner_inventory() -> tuple[dict[str, ScheduledJobRunner], set[str]]:
+    """Count registrations before importing providers, even for a one-shot inventory."""
+    points = tuple(entry_points(group=JOB_RUNNER_GROUP))
+    counts = Counter(point.name for point in points)
+    conflicts = {kind for kind, count in counts.items() if count > 1}
+    if conflicts:
+        logger.error("Multiple scheduled job providers for %d job kinds", len(conflicts))
     runners: dict[str, ScheduledJobRunner] = {}
-    for point in entry_points(group=JOB_RUNNER_GROUP):
+    for point in points:
+        if point.name in conflicts:
+            continue
         try:
             runners[point.name] = point.load()
         except Exception as error:  # a broken plugin must not stop the scheduler
             logger.error(
                 "scheduled job runner %s did not load: %s", point.name, withheld_error(error)
             )
-    return runners
+    return runners, conflicts
 
 
 @dataclass(frozen=True)
@@ -426,6 +438,7 @@ class Scheduler:
         self._rng = rng or random.Random()
         self.worker_id = worker_id or f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
         self.notify_timeout = notify_timeout
+        self._conflicting_runners: set[str] = set()
         self._job_runners = dict(job_runners) if job_runners is not None else None
         self._on_timeout = on_timeout
         self._active: Lease | None = None
@@ -444,7 +457,7 @@ class Scheduler:
     def job_runners(self) -> dict[str, ScheduledJobRunner]:
         """The runners for job schedules: those given, or the installed entry points."""
         if self._job_runners is None:
-            self._job_runners = discover_job_runners()
+            self._job_runners, self._conflicting_runners = _runner_inventory()
         return self._job_runners
 
     def register(self, spec: Schedule, *, replace: bool = False) -> None:
@@ -1517,6 +1530,11 @@ class Scheduler:
                 runner reported a failure.
         """
         runner = self.job_runners().get(spec.job.kind)
+        if spec.job.kind in self._conflicting_runners:
+            raise ScheduledJobError(
+                f"multiple providers for {spec.job.kind!r} under {JOB_RUNNER_GROUP}. "
+                "Keep one registration and restart the scheduler."
+            )
         if runner is None:
             raise ScheduledJobError(
                 f"no runner is installed for scheduled job kind {spec.job.kind!r} (install the "
