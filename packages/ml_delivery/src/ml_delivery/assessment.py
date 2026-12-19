@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sqlite3
@@ -51,7 +52,7 @@ def _json(raw: bytes) -> bytes:
 def _save(path: Path, data: str) -> None:
     """Publish a complete record once, without replacing another worker's result."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    with NamedTemporaryFile(dir=path.parent, mode="w") as tmp:
+    with NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8") as tmp:
         tmp.write(data)
         tmp.flush()
         os.fsync(tmp.fileno())
@@ -91,6 +92,28 @@ def _members(plan: Plan) -> set[str]:
     }
 
 
+def _upgrade(db: sqlite3.Connection) -> None:
+    """Upgrade inside the caller's write transaction without copying old exports."""
+    if not db.in_transaction:
+        raise RuntimeError("audit upgrade needs a transaction")
+    version = db.execute("PRAGMA user_version").fetchone()[0]
+    if version == 1:
+        return
+    if version != 0:
+        raise ValueError("unsupported audit database version")
+    db.execute("""CREATE TABLE IF NOT EXISTS claims(
+                  member TEXT PRIMARY KEY, plan TEXT NOT NULL, result TEXT)""")
+    db.execute("CREATE INDEX IF NOT EXISTS claims_by_plan ON claims(plan)")
+    db.execute("CREATE INDEX IF NOT EXISTS claims_by_result ON claims(result)")
+    # An explicit legacy list prevents a lost new body from looking like an old seal.
+    db.execute("CREATE TABLE historical_reports(plan TEXT PRIMARY KEY, result TEXT NOT NULL)")
+    db.execute("INSERT INTO historical_reports SELECT DISTINCT plan,result FROM claims")
+    db.execute("""CREATE TABLE reports(
+               plan TEXT PRIMARY KEY, result TEXT NOT NULL UNIQUE,
+               body BLOB NOT NULL, checksum TEXT NOT NULL)""")
+    db.execute("PRAGMA user_version=1")
+
+
 def evaluate(workspace: Path, digest: str, rows: tuple[Prediction, ...]) -> Assessment:
     """Seal all observations and their result together, even across policy changes."""
     root = workspace / "assessments"
@@ -100,22 +123,35 @@ def evaluate(workspace: Path, digest: str, rows: tuple[Prediction, ...]) -> Asse
         raise ValueError("Legacy audit claims present. Preserve this workspace for review.")
     with closing(connect_sqlite(root / "audit.sqlite", synchronous="FULL")) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        db.execute("""CREATE TABLE IF NOT EXISTS claims(
-                      member TEXT PRIMARY KEY, plan TEXT NOT NULL, result TEXT)""")
-        db.execute("CREATE INDEX IF NOT EXISTS claims_by_plan ON claims(plan)")
+        _upgrade(db)
+        if db.execute(
+            "SELECT 1 FROM reports WHERE plan=? UNION ALL "
+            "SELECT 1 FROM historical_reports WHERE plan=? UNION ALL "
+            "SELECT 1 FROM claims WHERE plan=? LIMIT 1",
+            (digest, digest, digest),
+        ).fetchone():
+            raise ValueError("audit observations already consumed")
         try:
             db.executemany(
                 "INSERT INTO claims(member,plan) VALUES(?,?)",
                 ((member, digest) for member in members),
             )
-        except sqlite3.IntegrityError:
+        except sqlite3.IntegrityError as error:
+            if error.sqlite_errorcode != sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY:
+                raise
             raise ValueError("audit observations already consumed") from None
         result = compare(plan, rows)
         result_id = result.digest()
         db.execute("UPDATE claims SET result=? WHERE plan=?", (result_id, digest))
+        data = result.model_dump_json()
+        raw = data.encode("utf-8")
+        db.execute(
+            "INSERT INTO reports VALUES(?,?,?,?)",
+            (digest, result_id, raw, hashlib.sha256(raw).hexdigest()),
+        )
     # Finish the seal before disclosing the first byte of a report. If publication
     # fails, these observations remain consumed and cannot be used for tuning.
-    _save(root / "results" / result_id, result.model_dump_json())
+    _save(root / "results" / result_id, data)
     return result
 
 
