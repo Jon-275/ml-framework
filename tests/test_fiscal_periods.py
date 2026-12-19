@@ -183,7 +183,7 @@ def test_irregular_periods_and_origin_boundaries() -> None:
         forecast_targets(calendar, issued_at=JAN, first="P10", horizon=1)
     with pytest.raises(ValueError):
         forecast_targets(calendar, issued_at=JAN - TICK, first="P10", horizon=4)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="contiguous"):
         history_at(
             calendar,
             CloseHistory(source_revision="empty", closes=()),
@@ -329,3 +329,58 @@ def test_missing_and_repeated_series_are_counted_together() -> None:
             origin=REVIEW,
         )
     assert "PRIVATE" not in str(failure.value)
+
+
+def test_selection_binds_calendar_cutoff_and_policy_separately() -> None:
+    """Hold the selected closes fixed while changing one part of the selection."""
+    history = fixture()
+    later = Period(label="2026-03", start=MAR, end=MAR + timedelta(days=31))
+    extended = CALENDAR.model_copy(update={"periods": (*CALENDAR.periods, later)})
+    views = [
+        history_at(CALENDAR, history, periods=PERIODS, origin=REVIEW),
+        history_at(extended, history, periods=PERIODS, origin=REVIEW),
+        history_at(CALENDAR, history, periods=PERIODS, origin=REVIEW + TICK),
+        review_at(CALENDAR, history, periods=PERIODS, revisions=PINS, cutoff=REVIEW),
+    ]
+    assert all(view.closes == history.closes for view in views)
+    assert len({view.source_digest for view in views}) == 1
+    assert len({view.selection_digest for view in views}) == 4
+
+
+def test_later_incomplete_revision_invalidates_the_extract() -> None:
+    """Never present a damaged extract as valid for an earlier cutoff."""
+    change = correction()
+    partial = change.model_copy(update={"amounts": change.amounts[:1]})
+    history = CloseHistory(source_revision="broken", closes=(*fixture().closes, partial))
+    with pytest.raises(ValueError, match="1 missing"):
+        history_at(CALENDAR, history, periods=PERIODS, origin=REVIEW)
+    with pytest.raises(ValueError, match="1 missing"):
+        review_at(CALENDAR, history, periods=PERIODS, revisions=PINS, cutoff=REVIEW)
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_unknown_field_names_are_not_diagnostics(nested: bool) -> None:
+    """Reject private keys before they reach exception paths or structured fields."""
+    import json
+
+    from ml_contracts.errors import ErrorEnvelope
+    from pydantic import ValidationError
+
+    payload = json.loads(fixture().model_dump_json())
+    item = payload["closes"][0]["amounts"][0] if nested else payload
+    item["PRIVATE_KEY\nSECOND_LINE"] = "PRIVATE_VALUE"
+    with pytest.raises(ValidationError) as error:
+        CloseHistory.model_validate_json(json.dumps(payload))
+    messages = [e.model_dump_json() for e in ErrorEnvelope.from_validation_error(error.value)]
+    assert messages
+    for output in [*messages, str(error.value)]:
+        assert "PRIVATE" not in output and "SECOND_LINE" not in output
+
+
+def test_json_arrays_replay_while_python_lists_fail() -> None:
+    """Require strict tuple inputs in Python and accept JSON arrays on replay."""
+    history = fixture()
+    assert CloseHistory.model_validate_json(history.model_dump_json()) == history
+    assert FiscalCalendar.model_validate_json(CALENDAR.model_dump_json()) == CALENDAR
+    with pytest.raises(ValueError, match="tuple"):
+        CloseHistory.model_validate(dict(source_revision="source", closes=list(history.closes)))

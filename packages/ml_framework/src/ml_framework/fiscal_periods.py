@@ -1,6 +1,7 @@
 """Select complete fiscal closes at an origin or against explicit review revisions."""
 
 from collections import Counter, defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from itertools import pairwise
@@ -14,6 +15,7 @@ from pydantic import (
     ConfigDict,
     Field,
     TypeAdapter,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -36,6 +38,19 @@ class _Record(Contract):
     """Use strict frozen records and omit private input values from validation messages."""
 
     model_config = _PRIVATE
+
+    @model_validator(mode="before")
+    @classmethod
+    def declared_fields(cls, value: object, info: ValidationInfo) -> object:
+        """Reject unknown keys before validation can expose them in error paths."""
+        if not isinstance(value, Mapping):
+            return value
+        if any(key not in cls.model_fields for key in value):
+            raise ValueError("unexpected fiscal field")
+        # A before validator materializes JSON arrays as lists. Keep Python inputs strict.
+        if info.mode == "json":
+            return {k: tuple(v) if isinstance(v, list) else v for k, v in value.items()}
+        return value
 
 
 class Unit(_Record):
