@@ -1087,6 +1087,23 @@
         "inspect-binary-run"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "worker-recovery",
+      "title": "Recover job and receiver receipts after abrupt local process loss",
+      "tier": 2,
+      "files": [
+        "tests/test_worker_recovery.py",
+        "docs/roadmap/execution.md",
+        "docs/roadmap/tasks.csv",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q -m \"not network\" tests/test_worker_recovery.py tests/test_execution_states.py tests/test_job_providers.py tests/test_scheduler_planning.py tests/test_roadmap.py",
+      "depends_on": [
+        "inspect-binary-run",
+        "scheduler-planning"
+      ],
+      "timeout": 3600
     }
   ]
 }
