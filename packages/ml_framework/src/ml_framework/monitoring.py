@@ -66,6 +66,8 @@ class Diagnostics(Contract):
 class WindowMember(_Identity):
     """One planned score time and its outcome window end, before prediction."""
 
+    model_config = ConfigDict(hide_input_in_errors=True)
+    key: NonEmpty = Field(repr=False)
     mature_at: Time
 
 
@@ -115,7 +117,6 @@ def _align(
     current: tuple[Observation | WindowMember, ...], outcomes: tuple[Outcome, ...], cutoff: datetime
 ) -> _Alignment:
     """Join checked rows by full identity. Maturity takes priority over availability."""
-    _check(current, cutoff)
     labels = {label.identity(): label for label in outcomes}
     if len(labels) != len(outcomes) or labels.keys() - {row.identity() for row in current}:
         raise ValueError("require at most one outcome per current observation")
@@ -150,6 +151,14 @@ def summarize(
     Reject duplicate identities, orphan outcomes and invalid scoring windows.
     Keep immature and missing counts separate. Empty estimates are null.
     """
+    _check(current, as_of)
+    return _summarize(current, outcomes, as_of)
+
+
+def _summarize(
+    current: tuple[Observation, ...], outcomes: tuple[Outcome, ...], as_of: datetime
+) -> WindowSummary:
+    """Aggregate after validating the roster and any reference window."""
     aligned = _align(current, outcomes, as_of)
     after = [0] * 5
     matched: list[list[tuple[float, int]]] = [[] for _ in after]
@@ -191,9 +200,10 @@ def monitor(
     """Compare disjoint windows for one classifier using labels known by the cutoff."""
     cutoff = as_of.astimezone(UTC)
     _check(reference, cutoff)
-    summary = summarize(current, outcomes, as_of=cutoff)
+    _check(current, cutoff)
     if max(row.identity()[1] for row in reference) >= min(row.identity()[1] for row in current):
         raise ValueError("reference observations must precede current observations")
+    summary = _summarize(current, outcomes, cutoff)
     before = [0] * 5
     for row in reference:
         before[_band(row.score)] += 1

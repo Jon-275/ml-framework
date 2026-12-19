@@ -131,3 +131,32 @@ def test_summary_recovery_and_refusals() -> None:
     assert late.brier == pytest.approx(0.85 / 3)
     assert early == summarize(CURRENT, LABELS, as_of=cutoff)
     assert summarize(CURRENT, (), as_of=cutoff).brier is None
+
+
+def test_member_identity_stays_private() -> None:
+    from ml_framework.monitoring import WindowMember
+
+    item = WindowMember(key="private-key", scored_at=T, mature_at=T + DAY)
+    assert "private-key" not in repr(item)
+    with pytest.raises(ValueError) as caught:
+        WindowMember.model_validate({"key": "private-key", "scored_at": T})
+    assert "private-key" not in str(caught.value)
+
+
+def test_legacy_window_error_before_label_join() -> None:
+    with pytest.raises(ValueError, match="reference observations must precede"):
+        monitor(CURRENT, CURRENT, (label(8, 9, 1),), as_of=T + 5 * DAY)
+
+
+def test_distinct_keys_at_one_instant() -> None:
+    from ml_framework.monitoring import summarize
+
+    first = point(0, 0.1)
+    second = point(0, 0.9).model_copy(update={"key": "other"})
+    one = label(0, 1, 1)
+    two = label(0, 1, 0).model_copy(update={"key": "other"})
+    result = summarize((first, second), (two, one), as_of=T + 2 * DAY)
+    assert result.matched == 2 and result.bands[0].observed_rate == 1
+    assert result.bands[-1].observed_rate == 0
+    with pytest.raises(ValueError):
+        summarize((first,), (two,), as_of=T + 2 * DAY)

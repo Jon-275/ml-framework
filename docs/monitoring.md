@@ -39,7 +39,8 @@ Check the model, timestamps, completeness and source data independently. Keep ev
 ## Review one scoring window
 
 The development engine includes [the monitoring calculations](../packages/ml_framework/src/ml_framework/monitoring.py).
-Existing delivery imports remain available. With the two development wheels installed,
+Existing delivery imports remain available. With the development wheels for
+`ml-framework` and `ml-contracts` installed,
 use `summarize` when no earlier score distribution is needed.
 
 ```python
