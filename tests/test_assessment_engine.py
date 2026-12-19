@@ -262,3 +262,28 @@ def test_retry_mismatch_keeps_private_path_out_of_verbose_errors(
     assert main(args) == 2
     output = capsys.readouterr()
     assert not output.out and str(tmp_path) not in output.err and digest not in output.err
+
+
+@settings(deadline=None, max_examples=30)
+@given(st.lists(st.floats(min_value=0, max_value=1), min_size=12, max_size=12))
+def test_prediction_identity_matches_contract_digest(values: list[float]) -> None:
+    plan, rows = audit.example()
+    panel = tuple(
+        row.model_copy(update={"candidate": value, "reference": -0.0})
+        for row, value in zip(rows, values, strict=True)
+    )
+    expected = canonical_digest({row.key: row.digest() for row in panel})
+    assert audit.compare(plan, panel[::-1]).panel_digest == expected
+
+
+def test_prevalidated_predictions_need_no_json_reparse(monkeypatch: pytest.MonkeyPatch) -> None:
+    plan, rows = audit.example()
+
+    def unexpected(*args: object, **kwargs: object) -> None:
+        raise AssertionError("redundant JSON round trip per prediction")
+
+    monkeypatch.setattr(audit.Prediction, "model_validate_json", unexpected)
+    assert audit.compare(plan, rows).digest() == DEMO
+    bad = rows[0].model_copy(update={"candidate": float("nan")})
+    with pytest.raises(ValueError):
+        audit.compare(plan, (bad, *rows[1:]))
