@@ -5,9 +5,16 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
-from ml_contracts.scheduled_jobs import JOB_RUNNER_GROUP, OutboxDrainJob, SlaCheckJob
+from ml_contracts.scheduled_jobs import (
+    JOB_RUNNER_GROUP,
+    OutboxDrainJob,
+    ScheduledJobContext,
+    ScheduledJobRunner,
+    SlaCheckJob,
+)
 from ml_delivery import scheduling
 from ml_delivery.scheduling import JobScheduleSpec, Scheduler
+from pydantic import JsonValue
 
 DUE = datetime(2026, 1, 1, 9, tzinfo=UTC)
 
@@ -85,3 +92,60 @@ def test_public_inventory_omits_conflicts_and_broken_providers(
     duplicate.load.assert_not_called()
     broken.load.assert_called_once()
     assert "PRIVATE" not in caplog.text and "did not load" in caplog.text
+
+
+@pytest.mark.parametrize("after_write", [False, True])
+def test_lost_lease_replays_with_one_destination_effect(tmp_path: Path, after_write: bool) -> None:
+    """Lose the lease on either side of a fake destination's idempotent write."""
+    now = DUE
+    effects: dict[str, int] = {}
+    requests: list[str] = []
+    generations: list[int] = []
+
+    def clock() -> datetime:
+        return now
+
+    def drain(
+        job: SlaCheckJob | OutboxDrainJob, context: ScheduledJobContext
+    ) -> dict[str, JsonValue]:
+        """Simulate an acknowledged write and a consumer checking between batches."""
+        nonlocal now
+        assert job.kind == "outbox-drain"
+        state = Scheduler(tmp_path).status()["occurrences"][0]
+        generation = state["lease_generation"]
+        assert isinstance(generation, int)
+        generations.append(generation)
+        for stage in ("before", "after"):
+            if context.attempt == 1 and (stage == "after") == after_write:
+                now += timedelta(seconds=901)
+                Scheduler(tmp_path, clock=clock)._plan(now)
+            context.checkpoint(stage)
+            if stage == "before":
+                requests.append(context.occurrence_id)
+                effects.setdefault(context.occurrence_id, context.attempt)
+        return {"sent": 1}
+
+    providers: dict[str, ScheduledJobRunner] = {"outbox-drain": drain}
+    worker = Scheduler(tmp_path, clock=clock, job_runners=providers)
+    worker.register(
+        JobScheduleSpec(
+            schedule_id="drain",
+            starts_at=now,
+            timezone="UTC",
+            job=OutboxDrainJob(outbox_path="outbox.db", provider="salesforce"),
+        )
+    )
+    [lost] = worker.tick()
+    assert lost["code"] == "lease_lost" and len(requests) == int(after_write)
+    now += timedelta(minutes=2)
+    restarted = Scheduler(tmp_path, clock=clock, job_runners=providers)
+    [retry] = restarted.tick()
+    assert retry["state"] == "succeeded"
+    assert restarted.tick() == []
+    state = Scheduler(tmp_path).status()
+    [occurrence] = state["occurrences"]
+    assert occurrence["state"] == "succeeded" and occurrence["attempts"] == 2
+    assert [a["code"] for a in state["attempts"]] == ["lease_expired", None]
+    assert generations[1] > generations[0]
+    assert requests == [occurrence["occurrence_id"]] * (1 + int(after_write))
+    assert list(effects.values()) == [1 if after_write else 2]
