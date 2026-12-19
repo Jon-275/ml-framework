@@ -59,3 +59,84 @@ Expect `1 0.64 1.0`. The score of 0.2 belongs in the second band. Its squared
 error is (0.2 − 1)². A single outcome cannot establish calibration. If the join
 fails, check the full scoring instant and key on both sides. Preserve earlier
 results when reviewing a later cutoff.
+
+## Check calibration on later outcomes
+
+Compare a fixed binary classifier with a version that adjusts its probabilities.
+[Calibration](../packages/ml_framework/src/ml_framework/calibration.py) fits an
+increasing isotonic curve on a separate window. Higher scores can share a
+probability. Scores outside the calibration range receive the nearest endpoint.
+Check `review.support` for that range, the number clipped and both windows’ class counts.
+
+Before looking at final outcomes, freeze the model, full feature table, scoring
+times and outcome windows. Use the temporal split. Supply a separate, complete
+set of labels for fitting and another for calibration. Each label must have
+matured and been recorded by its stage cutoff, before the next window starts.
+Declare any keys used to choose features or tune the model in `selection_keys`.
+Only retained fit keys qualify.
+
+Run this synthetic example after `uv sync --locked` with the project Python,
+or install the development ML Delivery wheel and its dependencies. The engine
+needs `ml-framework[tabular]`. Delivery provides the sample data. The example
+keeps predictions in memory and leaves saved models and receipts unchanged.
+
+```python
+from datetime import timedelta
+from ml_contracts import SplitSpec
+from ml_delivery.demo import demo_model, synthetic_dataset
+from ml_framework.calibration import CalibrationPlan, evaluate_calibration, prepare_calibration
+from ml_framework.data import keys
+from ml_framework.monitoring import Outcome, WindowMember
+
+spec, table = synthetic_dataset(50)
+model = demo_model(spec.model_copy(update={"split": SplitSpec(strategy="temporal")}))
+features = table.drop(columns=["renewed"])
+members = tuple(
+    WindowMember(key=k, scored_at=t, mature_at=t + timedelta(seconds=30))
+    for k, t in zip(keys(features, spec), features.observed_at, strict=True)
+)
+plan = CalibrationPlan(
+    model_digest=model.digest(), members=members, selection_keys=(),
+    fit_at=members[29].mature_at, calibrated_at=members[39].mature_at,
+)
+
+
+def outcomes(start: int, stop: int) -> tuple[Outcome, ...]:
+    """Read only the requested synthetic outcomes."""
+    return tuple(
+        Outcome(key=m.key, scored_at=m.scored_at, recorded_at=m.mature_at,
+                actual=int(table.renewed.iloc[i]))
+        for i, m in enumerate(members[start:stop], start)
+    )
+
+
+prepared = prepare_calibration(
+    model, features, plan, fit_outcomes=outcomes(0, 30), calibration_outcomes=outcomes(30, 40)
+)
+review = evaluate_calibration(prepared, outcomes(40, 50), as_of=members[-1].mature_at)
+for window in (review.raw, review.calibrated):
+    print(window.matched, round(window.brier, 4), [b.observed_rate for b in window.bands])
+```
+
+The first 30 observations fit the classifier, the next 10 calibrate it and the
+last 10 measure performance. With the locked environment, Brier loss rises from
+0.1464 to 0.1523. Lower is better. The calibrated first band has a positive rate
+of 0.25. A band without matches prints `None`. Ten outcomes cannot establish
+whether the adjustment helps. Check the [worked tests](../tests/test_calibration.py)
+for ties, missing labels and a hand calculation.
+
+For other tables, use `ml_framework.data.normalize` with `scoring_spec(model.dataset)`
+on the target-free input before deriving `keys`. Use `split_dataset` with that
+same schema to identify the train, validation and test rows. These correspond
+to fit, calibration and final review. The label horizon removes the last
+`max(label_horizon - 1, 0)` distinct periods before each boundary. Keep those
+rows in the plan and feature table, omit their labels and check `support.purged`.
+
+If preparation fails, preserve the refusal. Check the key and time pairs,
+cutoffs, complete labels, both classes in each development window and variation
+in the calibration scores. Never fill gaps from the final window. For late final
+outcomes, rerun only `evaluate_calibration` on the same private `prepared` object.
+Each observation counts once, even for repeat entities. Verify feature timing,
+identity aliases, prior selection and roster completeness independently.
+The engine cannot detect undisclosed use or seal a final read. A changed design
+requires fresh final observations. This review cannot authorize deployment.
