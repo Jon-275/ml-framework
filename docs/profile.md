@@ -24,6 +24,68 @@ ml-delivery --workspace "$w" profile-data --snapshot train --task classification
 - Numeric quartiles require ten observed units and exclude declared identifiers. The class rate uses labeled rows and requires ten units supporting each class. Mixed histories can support both classes. These display thresholds do not establish statistical adequacy or anonymity. Protect all aggregates. Null summaries are unavailable, never zero.
 - Review `blockers` and `warnings` before fitting. A successful profile means the report was computed. It grants no authority. The command never trains, deletes rows, repairs source data or activates a model.
 
+## Check training coverage
+
+Use `coverage.months` to see which UTC calendar months contributed training
+rows. A month without observations has no entry. The table cannot establish
+that a period is complete. Compare it with the source calendar.
+
+To review a second breakdown, add `--group-by FEATURE` to `profile-data`.
+Choose one declared string or boolean feature available at observation time.
+Keys, timestamps, outcomes and features declared as known future values are
+ineligible. The renewal example above has a numeric usage feature. Use this
+separate example to try categorical coverage in memory.
+
+```sh
+uv run --locked python - <<'PY'
+from ml_delivery.demo import synthetic_dataset
+from ml_framework.profile import training_profile
+
+spec, frame = synthetic_dataset(100)
+report = training_profile(frame, spec, "classification", group_by="segment")
+print(report["coverage"]["months"]["cells"])
+print([item["rows"] for item in report["coverage"]["groups"]["cells"]])
+PY
+```
+
+The January 2020 entry has 60 rows from 60 entities. The groups contain
+19, 19 and 22 rows. Each table counts the same training rows once. An entity
+can contribute to several cells, so support counts may overlap. Support uses
+the complete entity key when declared and counts rows otherwise.
+
+Group numbers start at one in order of first appearance after sorting the
+training rows by the full primary key. They apply only to this training sample.
+The report compares stored feature values before model preprocessing and omits
+category names. Nulls form a separate cell with a null reference. A literal
+text value such as `missing` gets an ordinary group number.
+
+| Status | Interpretation |
+| --- | --- |
+| `shown` | Add the cell row counts to check the training total. |
+| `unavailable` | The dataset has no declared time column. |
+| `not_requested` | No grouping feature was selected. |
+| `withheld` | Read the reason and action. Review the dimension with the data owner. |
+
+If any observed cell has fewer than ten supporting units, the whole table
+is withheld. Showing the remaining cells could reveal the small count by
+subtraction. A table is also withheld above 120 month cells or 50 group cells,
+including the null cell. These are display limits. No partial table is shown.
+`coverage.withheld` counts withheld tables separately from `issue_counts`.
+Other summaries, such as missing counts, and prior reports can still disclose
+information. Keep all reports in the [private workspace](roadmap/trust.md).
+
+The profile verifies and splits the full snapshot. Only training observations
+contribute to coverage. Reconcile `coverage.input_rows` with `rows` (training),
+`validation`, `audit` and `purged`. The last count is the remaining balance.
+
+On December 19, 2026 UTC, the local [coverage tests](../tests/test_training_coverage.py)
+at `2fc6a6e` checked ten months with 10 through 19 observations. The first five
+months contributed 60 training rows. Month seven contributed 16 validation rows.
+Months nine and ten supplied 37 audit rows. The two purge gaps accounted for
+15 and 17 rows, bringing the total to 145. Changes to excluded labels and feature
+values left the report unchanged. Run `devloop tasks verify --task training-coverage`
+to repeat the checks. The independent analyst exercise remains open.
+
 ## Understand withheld summaries
 
 Use `support_unit` to tell whether support counts distinct training entities or

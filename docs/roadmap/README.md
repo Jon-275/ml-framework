@@ -43,6 +43,7 @@ To see a milestone's full scope, filter the task register by its three-character
    needs its own assessment. [Source reconciliation](../source-reconciliation.md) supports in-memory checks
    and bounded snapshot publication. The [expense adapter](../source-reconciliation.md#qualify-a-consumer-adapter)
    passed the same synthetic checks as CSV. See how to [correct invalid input](../import-and-export.md#correct-a-failed-inspection)
+   before you [check training coverage](../profile.md#check-training-coverage)
    and [review withheld summaries](../profile.md#understand-withheld-summaries).
 4. **Declare the sampling unit.** The [sampling plan](sampling.md) covers the two
    different weighting rules and the next coverage experiment. Use the same paired
