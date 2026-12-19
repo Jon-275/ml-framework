@@ -154,11 +154,11 @@ def test_incomplete_experiment(
     assert not capsys.readouterr().out
 
 
-def test_draws_retain_small_terms_and_stream_order() -> None:
-    gains = np.array([1e18, 1.0, -1e18] * 10)
+@pytest.mark.parametrize("gains", [np.array([1e18, 1.0, -1e18] * 10), np.arange(100, dtype=float)])
+def test_draws_retain_small_terms_and_stream_order(gains: np.ndarray) -> None:
     seed = (3, 5, 71)
     draws = rs._bootstrap(gains, seed, None)
-    sampled = np.random.default_rng(seed).choice(gains, size=(1999, 30))
+    sampled = np.random.default_rng(seed).choice(gains, size=(1999, len(gains)))
     np.testing.assert_array_equal(draws, [fmean(row) for row in sampled])
 
 
@@ -219,3 +219,59 @@ def test_frozen_seed_and_data_order(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(check, "audit", capture)
     check.replication(3, 4321)
+
+
+def test_opposing_paired_losses_retain_small_terms() -> None:
+    pairs = tuple(
+        PairedLoss(Member(f"{i}.{j}", str(i)), baseline, model)
+        for i in range(30)
+        for j, (baseline, model) in enumerate(((2**57, 4), (1 + i % 3, 0), (0, 2**57)))
+    )
+    plan = replace(panel()[0], roster=tuple(p.member for p in pairs))
+    result = cluster_interval(plan, pairs)
+    assert result.gain == -2 / 3
+    assert result.lower_95 is not None and -1 <= result.lower_95 <= result.gain
+
+
+def test_opposing_clusters_retain_small_terms() -> None:
+    # Averaging rounded cluster means alone would turn this loss into a gain.
+    rows = tuple(
+        PairedLoss(Member(str(i), str(i // 2)), r, c)
+        for i, (r, c) in enumerate([(2**57, 0), (0, 4), (2, 0), (0, 0), (0, 2**57), (0, 0)] * 10)
+    )
+    plan = replace(panel()[0], roster=tuple(row.member for row in rows))
+    result = cluster_interval(plan, rows)
+    assert result.gain == -1 / 3
+
+
+def test_draw_cancellation_preserves_sign() -> None:
+    from fractions import Fraction
+
+    values = [Fraction(2**57 - 4), Fraction(-(2**57))] + [Fraction(1, 16)] * 28
+    seed = (3, 5, 71)
+    draws = rs._bootstrap(np.array(values, dtype=float), seed, None, values)
+    sample = np.random.default_rng(seed).choice(30, size=(1999, 30))
+    balanced = sample[(sample == 0).sum(axis=1) == (sample == 1).sum(axis=1)]
+    assert len(balanced) > 0
+    for draw, indices in zip(draws, sample, strict=True):
+        if (indices == 0).sum() == (indices == 1).sum():
+            assert draw == float(sum(values[i] for i in indices) / 30)
+
+
+@pytest.mark.parametrize(("fault", "category"), [(OSError, "io"), (ArithmeticError, "computation")])
+def test_failed_experiment_category(
+    fault: type[Exception],
+    category: str,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    def fail(*args: object) -> None:
+        raise fault("SECRET")
+
+    monkeypatch.setattr(check, "replication", fail)
+    assert check.main() == 1
+    out = capsys.readouterr()
+    assert "SECRET" not in out.out + out.err
+    assert json.loads(out.out.splitlines()[-1]) == dict(
+        event="incomplete", case=0, index=0, category=category
+    )

@@ -196,9 +196,10 @@ def main() -> int:
         passed = complete(summaries) and len(negative) == 5 and all(c["passed"] for c in negative)
         emit("complete", passed=passed)
         return 0 if passed else 1
-    except Exception:
+    except Exception as error:
+        category = "io" if isinstance(error, OSError) else "computation"
         try:
-            emit("incomplete", case=case, index=index)
+            emit("incomplete", case=case, index=index, category=category)
         except OSError:
             return 1
         return 1

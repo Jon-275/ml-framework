@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from fractions import Fraction
 from typing import Literal
 
 import numpy as np
@@ -77,21 +78,21 @@ def _valid(member: Member) -> bool:
     return isinstance(member, Member) and _label(member.key) and _label(member.cluster)
 
 
-def _gain(row: PairedLoss) -> float | None:
+def _gain(row: PairedLoss) -> Fraction | None:
     """Reject nonfinite or lossy inputs before computing the paired reduction."""
     try:
         for value in (row.reference, row.candidate):
             if type(value) not in (float, int) or not math.isfinite(value) or float(value) != value:
                 return None
         diff = float(row.reference) - float(row.candidate)
-        return diff if math.isfinite(diff) else None
+        return Fraction(row.reference) - Fraction(row.candidate) if math.isfinite(diff) else None
     except OverflowError:
         return None
 
 
 def _panel(
     plan: ClusterPlan, rows: tuple[PairedLoss, ...]
-) -> tuple[ClusterInterval, dict[str, list[float]]]:
+) -> tuple[ClusterInterval, dict[str, list[Fraction]]]:
     """Account for every observation before any averaging or sampling."""
     blockers: set[str] = set()
     if not _label(plan.cluster_key):
@@ -110,7 +111,7 @@ def _panel(
     ):
         blockers.add("invalid seed")
     roster: dict[str, str] = {}
-    groups: dict[str, list[float]] = {}
+    groups: dict[str, list[Fraction]] = {}
     for member in plan.roster:
         if not _valid(member):
             blockers.add("invalid roster identity")
@@ -122,7 +123,7 @@ def _panel(
     if len(groups) < 30:
         blockers.add("insufficient clusters")
     seen: set[str] = set()
-    reductions: dict[str, float] = {}
+    reductions: dict[str, Fraction] = {}
     for row in rows:
         gain = _gain(row)
         if gain is None:
@@ -166,15 +167,25 @@ def _draw_mean(values: list[float]) -> float:
         return math.nan
 
 
-def _bootstrap(means: np.ndarray, seed: tuple[int, ...], observe: _Observer | None) -> np.ndarray:
+def _bootstrap(
+    means: np.ndarray,
+    seed: tuple[int, ...],
+    observe: _Observer | None,
+    exact: list[Fraction] | None = None,
+) -> np.ndarray:
     """Resample whole cluster means, limiting each batch to about 65,536 indices."""
     rng = np.random.Generator(np.random.PCG64(np.random.SeedSequence(seed)))
     draws = np.empty(_DRAWS)
     batch = max(1, 65536 // len(means))
+    # Cluster rounding can change the sign when large opposing effects cancel.
+    margin = 4 * math.ulp(float(np.max(np.abs(means))))
     for start in range(0, _DRAWS, batch):
         chunk = draws[start : start + batch]
         indices = rng.integers(len(means), size=(len(chunk), len(means)))
         chunk[:] = [_draw_mean(row) for row in means[indices].tolist()]
+        if exact is not None:
+            for i in np.flatnonzero(np.abs(chunk) <= margin):
+                chunk[i] = float(sum(exact[j] for j in indices[i]) / len(means))
         if observe is not None:
             indices.setflags(write=False)
             chunk.setflags(write=False)
@@ -195,11 +206,13 @@ def _estimate(
     if result.blockers:
         return result
     try:
-        means = np.array([math.fsum(values) / len(values) for values in groups.values()])
-        gain = math.fsum(means) / len(means)
+        exact = [sum(values, Fraction()) / len(values) for values in groups.values()]
+        gain = float(sum(exact) / len(exact))
+        means = np.array(exact, dtype=float)
     except OverflowError:
         return replace(result, blockers=("nonfinite mean",))
-    draws = _bootstrap(means, plan.seed, observe)
+    rounded = any(float(value) != value for value in exact)
+    draws = _bootstrap(means, plan.seed, observe, exact if rounded else None)
     usable = int(np.isfinite(draws).sum())
     result = replace(result, attempted=len(draws), usable=usable)
     if result.excluded or result.attempted != result.requested:
