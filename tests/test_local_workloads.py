@@ -34,7 +34,7 @@ def test_clean_cli(tmp_path: Path) -> None:
     assert sentinel.read_text() == "PRIVATE" and list(tmp_path.iterdir()) == [sentinel]
 
 
-@pytest.mark.parametrize("fault", ["model", "receipt", "score"])
+@pytest.mark.parametrize("fault", ["model", "receipt", "score", "unused_source"])
 def test_corrupt_copy(
     fault: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -48,6 +48,11 @@ def test_corrupt_copy(
         seen.append(root)
         if fault == "model":
             next((dest / "artifacts").glob("*.joblib")).write_bytes(b"PRIVATE")
+        elif fault == "unused_source":
+            # Cached replay never reads this CSV. Only the copy inventory can catch it.
+            csv_file = next((dest / "sources").glob("*.csv"))
+            data = csv_file.read_bytes()
+            csv_file.write_bytes(bytes([data[0] ^ 1]) + data[1:])
         elif fault == "receipt":
             (dest / "control.sqlite").unlink()
         else:
