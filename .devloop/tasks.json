@@ -761,6 +761,24 @@
         "time-boundaries"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "search-budget",
+      "title": "Rehearse a frozen search on development folds and account for each trial",
+      "tier": 2,
+      "files": [
+        "docs/roadmap/search.md",
+        "docs/roadmap/README.md",
+        "docs/roadmap/tasks.csv",
+        "tests/test_search_design.py",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q tests/test_search_design.py tests/test_shared_training.py tests/test_time_boundaries.py tests/test_calibration.py tests/test_m3_evaluation_parity.py tests/test_roadmap.py",
+      "depends_on": [
+        "shared-training",
+        "calibration-windows"
+      ],
+      "timeout": 3600
     }
   ]
 }
