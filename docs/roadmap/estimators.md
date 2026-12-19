@@ -276,7 +276,7 @@ for a change inside the prediction method. A separate review changed
 a module setting without changing the method. The old receipt was
 reused even though all 80 new predictions differed.
 
-After the repair at `9abe281`, local engineering review passed all 87
+After the repair at `10cb3a8`, local engineering review passed all 92
 focused checks. Each case above matched its expected result. Across
 five successful fits, only the configuration change altered the model
 digest. The three code changes each altered the registered fingerprint
