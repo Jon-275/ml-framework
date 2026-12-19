@@ -194,6 +194,8 @@ def enhancements() -> tuple[list[Row], list[Row]]:
     require([m["id"] for m in milestones] == [f"N{i:02}" for i in range(1, 15)], "milestones IDs")
     validate_scope(milestones, tasks)
     resolve_dependencies(tasks)
+    for t in tasks:
+        require(t["proof"] != "pilot", "tasks " + t["id"] + " local proof")
     # In an acyclic graph every task reaches the final review iff it is the only sink.
     prerequisites = {key for task in tasks for key in task["depends"].split()}
     require({task["id"] for task in tasks} - prerequisites == {"N14c"}, "final review scope")

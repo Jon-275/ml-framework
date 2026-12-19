@@ -203,3 +203,27 @@ def test_all_batches_finish_locally(plan: Path) -> None:
         save(plan, tasks)
     assert ids == {"N14c"}
     assert "complete" in run(plan, "--batch").stdout
+
+
+def test_local_proof_only(plan: Path) -> None:
+    """Keep legacy field pilots out of the local-only gate."""
+    tasks = read(plan)
+    tasks[0]["proof"] = "pilot"
+    complete(tasks[0])
+    save(plan, tasks)
+    assert run(plan, "--check").returncode
+
+
+def test_priority_before_register_order(plan: Path) -> None:
+    """Different priorities in the same lane compete before a task is claimed."""
+    tasks = read(plan)
+    index = {t["id"]: t for t in tasks}
+    complete(index["N01a"])
+    index["N01b"]["priority"] = "P2"
+    index["N01c"]["priority"] = "P1"
+    index["N02a"]["priority"] = "P0"
+    save(plan, tasks)
+    ready = run(plan, "--ready").stdout
+    assert ready.index("N02a") < ready.index("N01c") < ready.index("N01b")
+    batch = run(plan, "--batch").stdout
+    assert "N02a" in batch and "N01b" not in batch and "N01c" not in batch

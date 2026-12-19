@@ -46,6 +46,25 @@ Start a successor as soon as its own prerequisites clear. For example, N05b can
 start after N05a even while N01a is active. Do not wait for a whole batch.
 N07a feeds several branches. Review its fixtures early to prevent rework.
 
+### What parallel work could save
+
+The table models the initial register with interchangeable contributors.
+The two columns use every low or every high estimate. They exclude waits,
+contention and unplanned work. Use them to compare staffing scenarios only.
+
+| Concurrent contributors | Low scenario in working days | High scenario in working days |
+| ---: | ---: | ---: |
+| 1 | 73 | 138 |
+| 2 | 43 | 83 |
+| 4 | 27 | 55 |
+
+To reproduce, start all rows as Planned without named assignees. At day zero
+and after each completion, fill available slots from the front of the batch.
+Reserve each started lane until its estimate elapses. Advance to the earliest
+finish, mark all tasks finishing then complete and repeat until N14c finishes.
+This simulation uses whole tasks. It assumes immediate review within each
+estimate. Keep actual schedules separate from this calculation.
+
 ## Integration sequence
 
 The five areas below group the review findings. Task dependencies determine
