@@ -359,3 +359,93 @@ def test_ml_dependencies_include_current_build_and_exclude_other_minor_lines() -
                 assert dep.specifier.contains(version, prereleases=True)
                 assert not dep.specifier.contains("0.1.2.dev0", prereleases=True)
                 assert not dep.specifier.contains("0.3.0")
+
+
+def test_frozen_replay_preserves_primary_weight_and_order() -> None:
+    """Keep both signs, both bounds and every blocker when prediction order reverses."""
+    from ml_framework.evidence import frozen_panel
+    from scripts import check_repeated_measures as study
+
+    plan, rows = study.fixture()
+    ordered = frozen_panel(
+        plan,
+        rows[::-1],
+        expected_plan=study.PLAN,
+        expected_panel=study.PANEL,
+        primary_endpoints=(("mae", "entity"),),
+    )
+    assert ordered == rows
+    entity = audit.compare(plan, ordered)
+    row = study.promotion(plan, ordered)
+    assert (entity.rows, entity.units, row.units) == (110, 11, 11)
+    assert entity.gain == pytest.approx(-19 / 11, abs=1e-12)
+    assert row.gain == pytest.approx(80 / 110, abs=1e-12)
+    assert study.compare(plan, rows[::-1]) == study.compare(plan, rows)
+
+
+def test_reject_changed_or_additional_primary_before_scoring() -> None:
+    """The descriptive row estimate cannot replace or join the entity endpoint."""
+    from unittest.mock import patch
+
+    from ml_framework import assessment
+    from scripts import check_repeated_measures as study
+
+    plan, rows = study.fixture()
+    primary = ("mae", "entity")
+    extra = ("mae", "row")
+    for endpoints in ((), (extra,), (("brier", "entity"),), (primary, extra), (primary, primary)):
+        with (
+            patch.object(assessment, "compare") as score,
+            pytest.raises(study.Discrepancy, match="primary"),
+        ):
+            study.compare(plan, rows, primary_endpoints=endpoints)
+        score.assert_not_called()
+
+
+def test_panel_pins_cover_clock_vintage_membership_and_losses() -> None:
+    """A revised but individually valid replay still differs from the frozen one."""
+    from ml_framework.evidence import frozen_panel
+    from scripts import check_repeated_measures as study
+
+    plan, rows = study.fixture()
+    first, *rest = plan.population
+    tick = timedelta(microseconds=1)
+
+    def check(proposed: audit.Plan, submitted: tuple[audit.Prediction, ...]) -> None:
+        """Use the original pins even when both inputs change."""
+        frozen_panel(
+            proposed,
+            submitted,
+            expected_plan=study.PLAN,
+            expected_panel=study.PANEL,
+            primary_endpoints=(("mae", "entity"),),
+        )
+
+    for changes in (
+        {"unit": "cents"},
+        {"snapshot_digest": "d" * 64},
+        {"model_digest": "d" * 64},
+        {"reference_digest": "d" * 64},
+        {"training_end": plan.training_end - tick},
+        {"evaluation_time": plan.evaluation_time + tick},
+        {"train_entities": ("different",)},
+        {"population": (first.model_copy(update={"cutoff": first.cutoff + tick}), *rest)},
+        {"population": (first.model_copy(update={"available": first.available - tick}), *rest)},
+        {"population": (first.model_copy(update={"outcome_at": first.outcome_at + tick}), *rest)},
+        {"population": (first.model_copy(update={"mature_at": first.mature_at + tick}), *rest)},
+        {"population": (first.model_copy(update={"entity": "other"}), *rest)},
+    ):
+        with pytest.raises(ValueError, match="plan"):
+            check(plan.model_copy(update=changes), rows)
+    shortened = plan.model_copy(update={"population": tuple(rest)})
+    with pytest.raises(ValueError, match="plan"):
+        check(shortened, rows[1:])
+    late = first.model_copy(update={"available": first.cutoff + tick})
+    with pytest.raises(ValueError, match="future"):
+        check(plan.model_copy(update={"population": (late, *rest)}), rows)
+    for field in ("actual", "reference", "candidate"):
+        with pytest.raises(ValueError, match="panel"):
+            check(plan, (rows[0].model_copy(update={field: 7.0}), *rows[1:]))
+    for submitted in (rows[1:], (*rows, rows[0]), (rows[1], *rows[1:])):
+        with pytest.raises(ValueError, match="exactly once"):
+            check(plan, submitted)
