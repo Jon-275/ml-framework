@@ -240,6 +240,23 @@
       "acceptance": "uv run --locked python -m pytest -q tests/test_assessment_engine.py tests/test_m3_evaluation_parity.py tests/test_m5_demand_brief.py tests/test_history.py tests/test_monitoring.py tests/test_business_baseline.py tests/test_standalone.py",
       "depends_on": [],
       "timeout": 3600
+    },
+    {
+      "id": "roadmap",
+      "title": "Check execution scope, dependency gates and offline reporting",
+      "tier": 1,
+      "files": [
+        "README.md",
+        "docs/roadmap/**",
+        "tests/test_roadmap.py",
+        "scripts/roadmap.py",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q tests/test_roadmap.py",
+      "depends_on": [
+        "engine"
+      ],
+      "timeout": 3600
     }
   ]
 }
