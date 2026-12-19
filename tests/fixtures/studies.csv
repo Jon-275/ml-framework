@@ -1,0 +1,7 @@
+study,candidate,reference,primary,unit,weight,clock,exclude,dependence,rule,looks
+bike,Ridge,workingday and hour training median,MAE reduction,rentals per hour,equal validation hour,10427 training hours then 3476 validation,165 missing hours and 3476 reserved,serial,descriptive only,1
+forecast,synthetic forecaster,unit scaled error,MASE reduction,scaled loss,equal series,three nonoverlapping 24 hour origins,no missing pairs,independent series,minimum four series and lower bound at least 0.05,1
+groups,binary predictions,constant 0.5,Brier reduction,squared probability,equal entity,January 1 2025 through January 21 UTC,no missing pairs,independent entities,at least five per group and no group loss,1
+gtm,prefer newer engagements,prefer older engagements,additional wins in 100 slots,wins per list,equal mature week,five Mondays from November 6 2017 plus 30 days,closed or unengaged or missing account or immature,overlapping weeks,descriptive only,1
+finance,issued forecast,December 1 budget,MAE reduction,US cents,equal center,January and February 2026 first closes through March 6 UTC,later revisions,shared month shocks,require ten independent centers,1
+statistics,paired candidate,frozen comparison,MAE reduction,USD,equal entity,January 1 2025 through January 21 UTC,no missing pairs,repeated within entity,require all named groups and sufficient independent clusters,1
