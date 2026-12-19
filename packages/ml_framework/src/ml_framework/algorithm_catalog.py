@@ -663,11 +663,28 @@ def _register(algorithm: Algorithm, publish: Callable[[frozenset[type]], None] |
                 raise ValueError(f"{algorithm.id} {task}: {error}") from error
         with _REGISTRY_LOCK:
             entry = _combine(algorithm)
-            if publish is not None:
-                publish(frozenset(classes))
-            _install(entry)
-            for key, digest in fingerprints.items():
-                _FINGERPRINTS[(entry.id, key)] = digest
+            previous = _REGISTERED.get(entry.id)
+            try:
+                _install(entry)
+                for key, digest in fingerprints.items():
+                    _FINGERPRINTS[(entry.id, key)] = digest
+                if publish is not None:
+                    publish(frozenset(classes))
+            except BaseException:
+                for key in fingerprints:
+                    _FINGERPRINTS.pop((entry.id, key), None)
+                for alias in entry.aliases:
+                    _BY_NAME.pop(alias, None)
+                if previous is None:
+                    _REGISTERED.pop(entry.id, None)
+                    _BY_ID.pop(entry.id, None)
+                    _BY_NAME.pop(entry.id, None)
+                else:
+                    _REGISTERED[entry.id] = _BY_ID[entry.id] = previous
+                    _BY_NAME[entry.id] = (previous, None)
+                    for alias, implied in previous.aliases.items():
+                        _BY_NAME[alias] = (previous, implied)
+                raise
     finally:
         with _REGISTRY_LOCK:
             _PENDING.difference_update(names)
@@ -1750,9 +1767,11 @@ def _installed_version(distributions: tuple[str, ...]) -> str:
         raise ValueError("missing distribution name")
     for distribution in distributions:
         try:
-            return importlib.metadata.version(distribution)
+            installed = importlib.metadata.version(distribution)
         except importlib.metadata.PackageNotFoundError:
             continue
+        if installed and installed.strip():
+            return installed
     raise importlib.metadata.PackageNotFoundError(distributions[0])
 
 

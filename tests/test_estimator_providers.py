@@ -1,5 +1,6 @@
 """Prove that listing and refusals precede any provider import."""
 
+import builtins
 import importlib
 import subprocess
 import sys
@@ -7,6 +8,7 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from importlib import metadata
+from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -314,3 +316,87 @@ def test_preflight_checks_pooled_forest_and_preserves_native_version() -> None:
         assert catalog.library_version("seasonal-naive")
         with pytest.raises(metadata.PackageNotFoundError):
             catalog.library_version("mlforecast-random-forest")
+
+
+def test_unreadable_rival_and_missing_dependency_metadata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ml_framework import estimator_providers as points
+
+    monkeypatch.syspath_prepend(str(tmp_path))
+    for name in ("demo", "rival"):
+        folder = tmp_path / f"{name}-1.0.dist-info"
+        folder.mkdir()
+        (folder / "METADATA").write_text(f"Name: {name}\nVersion: 1.0\n")
+        (folder / "entry_points.txt").write_text(
+            f"[{points.GROUP}]\nregression.{NAME} = {TARGET}\n"
+        )
+    rival = tmp_path / "rival-1.0.dist-info/entry_points.txt"
+    expected = points.Provider(NAME, "regression", "demo", "1.0", TARGET)
+    original = Path.read_text
+
+    def denied(path: Path, *args: object, **kwargs: object) -> str:
+        if path == rival:
+            raise PermissionError("PRIVATE")
+        return original(path, encoding="utf-8")
+
+    with patch.object(Path, "read_text", denied):
+        with pytest.raises(ValueError, match="discovery") as failure:
+            points.inspect_providers()
+        assert "PRIVATE" not in str(failure.value)
+    with pytest.raises(ValueError, match="2 providers"):
+        points.register_provider(expected)
+    rival.unlink()
+    (tmp_path / "joblib-1.0.dist-info").mkdir()
+    with pytest.raises(ValueError, match="Missing"):
+        points.register_provider(expected)
+
+
+def test_empty_versions_are_not_available() -> None:
+    for value in (None, "", "  "):
+        with patch.object(metadata, "version", return_value=value):
+            with pytest.raises(metadata.PackageNotFoundError):
+                catalog.library_version("ridge")
+
+
+def test_failed_publication_preserves_sibling_and_retry() -> None:
+    sibling = replace(
+        ENTRY, task="classification", estimator="sklearn.linear_model:LogisticRegression"
+    )
+    registry.register_algorithm(ENTRY)
+    original = catalog._install
+
+    def interrupted(entry: catalog.Algorithm) -> None:
+        original(entry)
+        raise MemoryError("after install")
+
+    try:
+        before = catalog.runtime_entries(), registry.artifact_classes()
+        for fault in (MemoryError, interrupted):
+            with patch.object(catalog, "_install", side_effect=fault):
+                with pytest.raises(MemoryError):
+                    registry.register_algorithm(replace(sibling, capabilities=("predict",)))
+            assert catalog.canonical_id(NAME, "classification") is None
+            assert (catalog.runtime_entries(), registry.artifact_classes()) == before
+        registry.register_algorithm(sibling)
+        retry = registry.AlgorithmRegistry(_warn=False).get(NAME, "classification")
+        assert retry and retry.capabilities == ("predict", "predict_proba")
+    finally:
+        registry.unregister_algorithm(NAME)
+
+
+def test_pipeline_preflight_precedes_sklearn_import() -> None:
+    original = metadata.version
+
+    def missing(name: str) -> str:
+        if name == "scikit-learn":
+            raise metadata.PackageNotFoundError(name)
+        return original(name)
+
+    with (
+        patch.object(metadata, "version", missing),
+        patch.object(builtins, "__import__", wraps=builtins.__import__) as imports,
+    ):
+        with pytest.raises(metadata.PackageNotFoundError):
+            catalog.build_pipeline("catboost", "regression", [])
+    assert not any(call.args[0] == "sklearn.pipeline" for call in imports.call_args_list)

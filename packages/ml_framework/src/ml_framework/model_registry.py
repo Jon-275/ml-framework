@@ -193,9 +193,14 @@ def register_algorithm(entry: AlgorithmRegistration) -> None:
 
     def publish(classes: frozenset[type]) -> None:
         """Publish only the classes validated for this registration."""
-        _ARTIFACT_CLASSES[key] = declared | classes
-        if entry.capabilities is not None:
-            _CAPABILITIES_REGISTERED[key] = entry.capabilities
+        try:
+            _ARTIFACT_CLASSES[key] = declared | classes
+            if entry.capabilities is not None:
+                _CAPABILITIES_REGISTERED[key] = entry.capabilities
+        except BaseException:
+            _ARTIFACT_CLASSES.pop(key, None)
+            _CAPABILITIES_REGISTERED.pop(key, None)
+            raise
 
     algorithm_catalog._register(entry.to_algorithm(), publish)
 

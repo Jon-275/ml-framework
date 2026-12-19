@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import os
 import re
+import sys
 from collections import Counter, defaultdict
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from importlib.metadata import PackageNotFoundError, distributions, version
+from importlib.metadata import PackageNotFoundError, PathDistribution, version
+from pathlib import Path
 
 from . import algorithm_catalog as catalog
 from .model_registry import AlgorithmRegistration, register_algorithm
@@ -79,10 +82,48 @@ def _refusal(provider: Provider) -> str | None:
         if version(provider.owner) != provider.version:
             return "Provider version changed. Restore the reviewed environment."
         for package in ("scikit-learn", "joblib", "threadpoolctl"):
-            version(package)
+            installed = version(package)
+            if not installed or not installed.strip():
+                raise PackageNotFoundError(package)
     except PackageNotFoundError:
         return "Missing provider or tabular dependencies. Restore the reviewed environment."
     return None
+
+
+class _LocalDistribution(PathDistribution):
+    """Do not let Python 3.12 treat permission errors as absent entry points."""
+
+    def __init__(self, folder: Path) -> None:
+        """Use standard entry point parsing with strict local reads."""
+        super().__init__(folder)
+        self.folder = folder
+
+    def read_text(self, filename: str | os.PathLike[str]) -> str | None:
+        """Only a missing optional file can stand for an empty declaration list."""
+        if filename != "entry_points.txt":
+            return super().read_text(filename)
+        path = self.folder / filename
+        try:
+            return path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            if path.is_symlink() or not self.folder.is_dir():
+                raise
+            return None
+
+
+def distributions() -> Iterator[_LocalDistribution]:
+    """Scan unpacked installations without hiding directory read errors."""
+    for root in sys.path:
+        try:
+            names = os.listdir(root or ".")
+        except FileNotFoundError:
+            continue
+        for name in names:
+            if name.lower().endswith((".dist-info", ".egg-info")):
+                folder = Path(root) / name
+                if name.endswith(".egg-info") and folder.is_file():
+                    continue
+                yield _LocalDistribution(folder)
 
 
 def _inventory() -> tuple[Offer, ...]:
