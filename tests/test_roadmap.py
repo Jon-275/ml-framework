@@ -206,3 +206,24 @@ def test_automated_acceptance_and_release(plan: Path, reopen: str) -> None:
     available = {line.split()[2] for line in ready.stdout.splitlines()}
     assert reopen in available
     assert targets & available == (set() if reopen == "M08c" else targets)
+
+
+@pytest.mark.parametrize("application", ["M25c", "M26c", "M27c"])
+def test_application_decisions_unlock_installation_only(plan: Path, application: str) -> None:
+    """Use owner decisions for the three dependencies and keep release checks separate."""
+    original = {t["id"]: t for t in rows(ROOT, "tasks")}
+    record = original[application]
+    assert record["proof"] == "review"
+    assert record["evidence"] == "review@docs/roadmap/pilots.md"
+    assert record["status"] == "Done" and not record["hold"]
+    tasks = rows(plan, "tasks")
+    for task in tasks:
+        if task["id"] not in {"M28c", "M24c", "M28d"}:
+            task.update(status="Done", evidence=task["proof"] + "@abcdef1")
+    save(plan, "tasks", tasks)
+    result = run(plan, "--ready")
+    assert result.returncode == 0
+    assert [line.split()[2] for line in result.stdout.splitlines()] == ["M28c"]
+    next(t for t in tasks if t["id"] == application).update(status="Planned", evidence="")
+    save(plan, "tasks", tasks)
+    assert "M28c" not in run(plan, "--ready").stdout

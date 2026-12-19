@@ -96,5 +96,6 @@ accounts. The difference was −0.003171. Removing one whole account at a time
 gave −0.003771 to −0.002576. This is a sensitivity range. The framework
 withheld a confidence bound because accounts may share shocks.
 
-No ranking establishes outreach impact or authority to act. M25c still
+No ranking establishes outreach impact or authority to act. A field trial
 requires the actual incumbent, independent evidence and an owner decision.
+See the [M25c decision](pilots.md#application-dependencies).

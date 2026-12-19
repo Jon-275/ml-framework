@@ -222,5 +222,5 @@ ledger reproduced the same result. No exceptions were accepted.
 A finite random sample of paths can differ from the simulator’s expected
 result. These two hand-written paths provide no estimate of that sampling
 error. Predictive accuracy requires forecasts matched to observed outcomes.
-No such observations were used. M26c still needs authorized close history
-and independent finance review.
+No such observations were used. Financial adoption requires authorized close history
+and independent finance review. See the [M26c decision](pilots.md#application-dependencies).

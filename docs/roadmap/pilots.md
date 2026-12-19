@@ -5,6 +5,25 @@ The original specifications use synthetic inputs. See the
 approve the population, data access and decision thresholds. Keep customer and ledger data
 in the consumer’s environment.
 
+## Application dependencies
+
+On December 19, 2026 UTC, the project owner directed the project to
+consider all three dependencies complete. This closes M25c, M26c and
+M27c for roadmap sequencing. The owner accepted progression to M28c.
+The records below describe what was available at the decision and what
+remains outside the evidence.
+
+| Decision | Existing evidence | Original field scope retained for any future adoption |
+| --- | --- | --- |
+| M25c · GTM | [Weekly public replay](public-inputs.md) and [consumer upgrade rehearsal](upgrade.md) | Reproduce mature weeks against the real incumbent at fixed capacity, review selection bias, verify both job registrations and restore the old lock. Obtain a use or hold decision. |
+| M26c · Finance | [Ledger check](#m26b--independent-ledger-check) and [paired scenarios](simulation.md) | Reconcile an authorized close, vintages and horizons. Separate simulated paths from observed forecasts and obtain a finance decision. Keep the ledger unchanged. |
+| M27c · Statistics | [Unequal histories](#m27b--reproduce-the-unequal-history-study) and [sampling policy](sampling.md) | Have an independent analyst replicate an authorized frozen study from its protocol, reconcile discrepancies and record exclusions, deviations and limits of inference. |
+
+No new independent pilot results, signatures or permissions were supplied
+with this decision. Keep the existing business processes in place. The
+register uses `review` evidence for these closures and reserves `pilot`
+for independent readback. Check the original held rows at `5b9a370`.
+
 ## M25a · Which opportunities progress within 30 days?
 
 At each weekly cutoff, freeze the list of eligible opportunities, their account IDs,
@@ -151,7 +170,7 @@ k0 with another k1 keeps 110 submissions but only 109 distinct matches.
 Report both the missing and repeated pair. Refuse reassignment of k0 to
 u10 and removal of k0 from both the plan and submissions. Never average
 a shortened panel. Also reject changes to values, dates or method. Retain discrepancies and investigate against the
-original design before replay. M27c requires separate independent review.
+original design before replay. A field replication requires separate independent review.
 
 ### Reproduce the synthetic comparison
 
@@ -190,4 +209,4 @@ uv run --locked python -m pytest -q tests/test_reference_protocols.py tests/test
 ```
 
 The tests cover the synthetic ledger, a rejected revision, the existing one-cutoff ranking
-example and unequal histories. Independent field trials remain open.
+example and unequal histories. See the [application decisions](#application-dependencies) for limits on use.

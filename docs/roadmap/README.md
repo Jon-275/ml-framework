@@ -55,6 +55,13 @@ Reopen the affected task and its dependents if a check fails. Human exercises
 remain optional. Storage decisions, consumer permissions and release receipts
 still require their own evidence.
 
+## Application decisions for 0.8.0
+
+The project owner closed M25c, M26c and M27c on December 19, 2026 UTC.
+The [decision record](pilots.md#application-dependencies) clears the way
+for M28c. The release candidate still needs its own installation and
+recovery evidence. Production use and publication require separate decisions.
+
 ## Current decisions
 
 1. **Qualify 0.1.2.** The [local candidate](0.1.2.md) addresses scheduler conflicts,
@@ -109,7 +116,7 @@ still require their own evidence.
 | 0.5.0 | Training, forecasting and diagnostics · M13–M17, M25b | Can we train and select without consuming final evidence? |
 | 0.6.0 | Runtime, storage and monitoring · M18, M19a–c, M20b–c, M21 | Does scale justify added complexity with the same answers and recovery? |
 | 0.7.0 | Governance and recovery · M22, M23b–c, M24a–b | Who may operate and recover the local installation, at what scale? |
-| 0.8.0 | Independent application trials · M25c, M26c, M27c | Can independent teams reproduce results and decide whether to adopt? |
+| 0.8.0 | Application decisions · M25c, M26c, M27c | Has the owner cleared all three dependencies for qualification? |
 | 0.9.0 | Release candidate · M28c, M24c | Do supported installations survive upgrade and incident trials? |
 | 1.0.0 | Stable local engine · M28d | Are stable interfaces, support, restore and final artifacts signed off? |
 
@@ -143,7 +150,7 @@ design and review. Start with the [package map](../../README.md#repository-guide
   Re-estimate weekly using completed work, missed targets, dependency changes and remaining scope.
 - Edit status from Planned to Active to Review to Done. Ready and Waiting are calculated for Planned
   rows from space-separated prerequisites. Active and Review require an assignee. Set Held with a
-  concrete unblock action in hold, then clear it when returning to Planned. Secure permission for M25c–M27c before scheduling those pilots.
+  concrete unblock action in hold, then clear it when returning to Planned. Obtain permission before any field trial.
 - To close a task, verify its acceptance and record evidence in the same edit. Use local@commit
   for a tested revision, review@record for a decision, drill@record for a recovery log or
   pilot@record for independent readback. Use durable, non-sensitive identifiers. Keep date, reviewer,
