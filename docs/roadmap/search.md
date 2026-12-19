@@ -88,3 +88,35 @@ changed plan, runtime, fold or input. Retain the original ledger and
 restore the reviewed inputs. Use a separate frozen plan for a changed
 experiment. M15b covers durable resumption and M15c covers the final
 read.
+
+## Reproduce the engineering review
+
+After syncing the locked checkout, run
+`devloop tasks verify --task search-budget`. The [rehearsal](../../tests/test_search_design.py)
+uses synthetic data in memory. It creates no trial ledger and does not
+read a live workspace. Check the aggregate errors below before treating
+the run as a match.
+
+On December 19, 2026 UTC, the local engineering review froze this plan
+at `b1423e9` before fitting. All 126 focused checks passed at `36a19cf`.
+Three candidates completed in six fits before the deadline. There were
+no failed, interrupted, late or unused starts in the numerical run.
+All 18 predictions matched the formula. The median baseline error
+was 5.25. The table rounds to nine decimal places.
+
+| Start | Alpha | Mean absolute error |
+| --- | ---: | ---: |
+| 1 | 1.0 | 0.825000000 |
+| 2 | 0.001 | 0.000990870 |
+| 3 | 100.0 | 4.967199856 |
+
+Start 2 ranked first on development data. The source recorded 11
+development reads and zero reserved reads. The test observed the
+training and prediction keys at each pipeline call. An intentional
+reserved read in a separate control raised an error. Changed keys and
+changed development values stopped the exercise. Simulated failures
+and deadlines checked slot accounting separately.
+
+This checks the design under a trusted local runtime. It cannot establish
+isolation from arbitrary code, termination of an overlong fit, recovery
+after process loss or performance on new observations.
