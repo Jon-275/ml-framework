@@ -126,3 +126,20 @@ def test_invalid_keys_and_header() -> None:
     for bad in (raw.drop(columns=["hr"]), raw.assign(dteday="2011-06-01")):
         with patch.object(trial, "models", side_effect=AssertionError), pytest.raises(ValueError):
             trial.study(bad)
+
+
+def test_off_hour_exclusion_and_working_subset() -> None:
+    raw = fixture(10)
+    result = trial.study(raw)
+    extra = raw.iloc[[13]].assign(instant=900, hr=13)
+    changed = trial.study(pd.concat([raw, extra], ignore_index=True))
+    assert changed == {**result, "unused_hours": 2}
+    assert result["working"]["hours"] == result["working"]["dates"] == 5
+    assert "means" in result["working"]
+
+
+def test_partial_group_withholds_all_means() -> None:
+    values = (1.0, 2.0, 3.0, 4.0, 5.0)
+    with patch.object(trial, "changes", side_effect=["invalid_row", *([values] * 5)]):
+        summary = trial.study(fixture())["all"]
+    assert summary == dict(hours=6, dates=6, withheld={"invalid_row": 1}, reason="incomplete")
