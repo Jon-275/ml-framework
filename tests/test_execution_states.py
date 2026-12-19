@@ -195,3 +195,111 @@ def test_batch_continues_after_superseded_error(tmp_path: Path) -> None:
     with patch("ml_delivery.scheduling.deliver", side_effect=late):
         assert a.deliver_notices() == {}
     assert a.status()["notices"]["sent"] == 2
+
+
+@pytest.mark.parametrize("late", [None, "original failure"])
+def test_clock_rollback_cannot_reuse_an_earlier_claim(tmp_path: Path, late: str | None) -> None:
+    now = START
+    a, b, c = [Scheduler(tmp_path, clock=lambda: now, notify_timeout=1) for _ in range(3)]
+    enqueue(a)
+    before: list[tuple[object, ...]] = []
+
+    def deliver(receiver: object, notice: RetrainingNotice, *, timeout: float) -> str | None:
+        nonlocal now
+        if receiver is a.notifier:
+            now = START + timedelta(seconds=31)
+            assert b.deliver_notices() == {KEY: "replacement failure"}
+            now = START
+            with pytest.raises(InterruptedError):
+                c.deliver_notices()
+            before.append(saved(c))
+            return late
+        if receiver is b.notifier:
+            # Backoff ends at START, so the next claim reuses A's exact deadline.
+            now = START - timedelta(seconds=30)
+            return "replacement failure"
+        raise InterruptedError
+
+    with patch("ml_delivery.scheduling.deliver", side_effect=deliver):
+        errors = a.deliver_notices()
+    assert saved(Scheduler(tmp_path)) == before[0]
+    assert errors == {}
+
+
+@pytest.mark.parametrize("exit_type", [SystemExit, KeyboardInterrupt])
+def test_abnormal_receiver_exit_is_retryable(
+    tmp_path: Path, exit_type: type[BaseException], caplog: pytest.LogCaptureFixture
+) -> None:
+    from ml_contracts.retraining import deliver
+
+    class Broken:
+        def notify(self, notice: RetrainingNotice) -> None:
+            raise exit_type("PRIVATE")
+
+    notice = RetrainingNotice(event="completed", job_id="sample", message="ready")
+    worker = Scheduler(tmp_path, clock=lambda: START, notifier=Broken())
+    error = worker.notify(notice, KEY)
+    assert error and "PRIVATE" not in error + caplog.text
+    retry = Scheduler(tmp_path, clock=lambda: START + timedelta(seconds=30))
+    assert retry.status()["notices"]["pending"] == 1
+    assert "PRIVATE" not in repr(saved(retry))
+    assert retry.deliver_notices() == {}
+    assert retry.status()["notices"]["sent"] == 1
+    with pytest.raises(exit_type):
+        deliver(Broken(), notice, timeout=None)
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_retained_provider_checkpoint_cannot_modify_another_attempt(
+    tmp_path: Path, restart: bool
+) -> None:
+    from ml_adapters.control import LeaseLostError
+    from ml_contracts.scheduled_jobs import (
+        OutboxDrainJob,
+        ScheduledJobContext,
+        ScheduledJobError,
+        SlaCheckJob,
+    )
+    from ml_delivery.scheduling import JobScheduleSpec
+    from pydantic import JsonValue
+
+    now = START
+    prior: list[ScheduledJobContext] = []
+
+    def run(
+        job: SlaCheckJob | OutboxDrainJob, context: ScheduledJobContext
+    ) -> dict[str, JsonValue]:
+        if context.attempt == 1:
+            prior.append(context)
+            raise ScheduledJobError("retry")
+        before = Scheduler(tmp_path).status()["occurrences"]
+        with pytest.raises(LeaseLostError):
+            prior[0].checkpoint("stale")
+        assert Scheduler(tmp_path).status()["occurrences"] == before
+        context.checkpoint("valid")
+        return {}
+
+    def scheduler() -> Scheduler:
+        return Scheduler(tmp_path, clock=lambda: now, job_runners={"sla-check": run})
+
+    worker = scheduler()
+    worker.register(
+        JobScheduleSpec(
+            schedule_id="test",
+            starts_at=now,
+            timezone="UTC",
+            local_hour=0,
+            job=SlaCheckJob(sla_path="sla.json", measurements_path="input.json"),
+        )
+    )
+    assert worker.tick()[0]["state"] == "failed"
+    now += timedelta(minutes=2)
+    if restart:
+        worker = scheduler()
+    assert worker.tick()[0]["state"] == "succeeded"
+    before = worker.status()
+    with pytest.raises(LeaseLostError):
+        prior[0].checkpoint("stale")
+    with pytest.raises(LeaseLostError):
+        worker.checkpoint(prior[0].occurrence_id, "stale", "other")
+    assert scheduler().status() == before

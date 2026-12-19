@@ -31,7 +31,9 @@ the saved occurrence before drawing conclusions about the current owner.
 Stopping the foreground loop is cooperative. It checks the switch between jobs.
 A stop increments the switch version so an older start request cannot undo it.
 Disabling a schedule prevents its selection. Neither action reverses an existing
-commit or cancels a remote side effect. M18b must separate planning from execution
+commit or cancels a remote side effect. Provider callbacks expire with their original
+attempt. A checkpoint with no matching active lease raises `LeaseLostError` and
+cannot update the retry or completed job. M18b must separate planning from execution
 without changing these rules.
 
 ## Which sender can record a result?
@@ -47,7 +49,10 @@ A settled failure increments the count. This distinguishes a retry even if its c
 moves backward. Expiry permits takeover. A late response can still settle until
 someone replaces its claim. A superseded response changes no field, contributes
 no returned delivery failure and cannot stop a batch or mark a notice dead.
-A transport error may already have been logged.
+A transport error may already have been logged. A timed notifier must return normally
+to record success. An abnormal exit in its worker thread leaves a retryable failure
+unless the retry budget is exhausted. Direct synchronous calls still propagate
+interrupts to the caller.
 
 Backoff starts at 30 seconds and doubles up to one hour. The 50th accepted failure
 leaves a dead notice. Job attempts are separate from delivery attempts. Receivers
@@ -74,7 +79,7 @@ before restoring a backup. A sender running older code can still overwrite a new
 Run the following in the synced checkout with test inputs only.
 
 ```sh
-uv run --locked python -m pytest -q tests/test_execution_states.py tests/test_automation.py tests/test_job_providers.py
+uv run --locked python -m pytest -q tests/test_execution_states.py tests/test_automation.py tests/test_job_providers.py packages/ml_contracts/tests/test_retraining_config.py
 ```
 
 On December 19, 2026 UTC, the automated review reproduced two races on `dd0aedf`.
@@ -82,6 +87,9 @@ A delayed failure changed a sent notice back to pending. A stale batch sent a no
 again before its 30-second retry delay elapsed. Nine cases failed before correction.
 The [recovery tests](../../tests/test_execution_states.py) compare complete stored rows,
 restart workers and exercise both late outcomes against four successor states.
+A clock reversal test caught both late outcomes when the attempt check was removed.
+Four more tests exposed premature success on an abnormal thread exit and saved
+callbacks writing during later attempts. They cover fresh and reused schedulers.
 
 In a separate disposable check, write pending, claimed, delayed, sent and dead examples
 with the 0.1.1 scheduler. Reopen with the candidate and poll at 0, 60, 120 and 240 seconds

@@ -1256,36 +1256,30 @@ class Scheduler:
                 activation).
         """
         lease = self._active
-        if (
-            lease is not None
-            and lease.occurrence_id == key
-            and (self._lost.is_set() or not self._renew(lease))
-        ):
+        if lease is None or lease.occurrence_id != key:
+            raise LeaseLostError("no active lease for this occurrence")
+        self._checkpoint(lease, stage, snapshot_id)
+
+    def _checkpoint(self, lease: Lease, stage: str, snapshot_id: str | None = None) -> None:
+        """A retained callback must never borrow the generation of a later attempt."""
+        key = lease.occurrence_id
+        if self._active is not lease or self._lost.is_set() or not self._renew(lease):
             raise LeaseLostError(
                 f"lease on {key} (attempt {lease.attempt}) was taken over by another worker"
                 if not self._timed_out.is_set()
                 else f"attempt {lease.attempt} of {key} timed out; its lease was released"
             )
+        # A takeover can also occur between the renewal and this update.
         with self.journal._connect() as conn:
-            if lease is not None and lease.occurrence_id == key:
-                # Fenced on the lease generation as well: another worker can take
-                # the job over between the renewal above and this write.
-                written = conn.execute(
-                    "UPDATE occurrences SET stage=?,snapshot_id=COALESCE(?,snapshot_id) "
-                    "WHERE occurrence_id=? AND lease_generation=? AND state='running'",
-                    [stage, snapshot_id, key, lease.generation],
-                ).rowcount
-                if written != 1:
-                    raise LeaseLostError(
-                        f"lease on {key} (attempt {lease.attempt}) was taken over by another worker"
-                    )
-                return
-            conn.execute(
-                (
-                    "UPDATE occurrences SET stage=?,snapshot_id=COALESCE(?,snapshot_id) WHERE occurrence_id=?"  # noqa: E501
-                ),
-                [stage, snapshot_id, key],
-            )
+            written = conn.execute(
+                "UPDATE occurrences SET stage=?,snapshot_id=COALESCE(?,snapshot_id) "
+                "WHERE occurrence_id=? AND lease_generation=? AND state='running'",
+                [stage, snapshot_id, key, lease.generation],
+            ).rowcount
+            if written != 1:
+                raise LeaseLostError(
+                    f"lease on {key} (attempt {lease.attempt}) was taken over by another worker"
+                )
 
     # -- recording -----------------------------------------------------------
 
@@ -1561,13 +1555,15 @@ class Scheduler:
                 f"package that registers it under {JOB_RUNNER_GROUP})"
             )
         lease = self._active
+        if lease is None or lease.occurrence_id != key:
+            raise LeaseLostError("no active lease for this occurrence")
         context = ScheduledJobContext(
             workspace=self.workspace,
             schedule_id=spec.schedule_id,
             occurrence_id=key,
             due=due,
-            attempt=lease.attempt if lease is not None else 0,
-            checkpoint=lambda stage: self.checkpoint(key, stage),
+            attempt=lease.attempt,
+            checkpoint=lambda stage: self._checkpoint(lease, stage),
         )
         self.checkpoint(key, "started")
         summary: dict[str, JsonValue] = runner(spec.job, context)
