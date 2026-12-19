@@ -18,7 +18,7 @@ From a synced Python 3.12 checkout, these commands read local CSV files only.
 ```
 
 The summary shows remaining person-days, progress, current assignments and holds.
-`--ready` lists every task whose prerequisites are recorded complete.
+`--ready` lists Planned tasks whose prerequisites are recorded complete.
 `--batch` suggests one per free owner role, skipping busy named assignees.
 It prefers P0, then P1, then P2, breaking ties in register order. It cannot
 inspect unrecorded work or allocate a machine. Check actual paths and available
