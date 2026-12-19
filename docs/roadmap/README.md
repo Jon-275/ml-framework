@@ -81,6 +81,7 @@ still require their own evidence.
    [Check the weighting and baseline](../comparison.md#check-what-a-gain-means) before comparing gains.
    [Freeze the search folds and budget](search.md) before fitting candidates.
    [Trace one Ridge prediction](diagnostics.md) to its source fields.
+   [Compare scoring strategies](scaling.md) by workload size and hardware.
    [Choose fiscal periods and signed closes](forecasting.md) for each forecast origin.
    [Check calibration](../monitoring.md#check-calibration-on-later-outcomes) on separate final observations.
    [Audit fixed-capacity lists](../business-baseline.md#audit-several-decision-dates) across decision dates.
