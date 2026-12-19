@@ -55,3 +55,71 @@ def test_membership_counts_can_overlap() -> None:
     report = compare(*group_case(overlap=True))
     assert report.units == 59
     assert sum(n for _, n in report.groups) == 60
+
+
+@pytest.mark.parametrize(
+    ("size", "overlap", "flags"),
+    [
+        (6, False, ()),
+        (0, False, ("absent",)),
+        (4, False, ("insufficient units",)),
+        (6, True, ("overlapping units",)),
+    ],
+)
+def test_group_reconciliation(size: int, overlap: bool, flags: tuple[str, ...]) -> None:
+    """Reconcile paired labels and distinct units without modifying the legacy assessment."""
+    from ml_framework.group_assessment import describe_groups
+
+    plan, rows = group_case(size, overlap)
+    report = describe_groups(plan, rows[::-1], independent=True)
+    assert report.assessment == compare(plan, rows)
+    assert report.units == 60 - int(overlap)
+    assert report.overlapping_units == int(overlap)
+    assert report.excluded_keys == ()
+    large, small = report.groups
+    assert small.reasons == flags
+    assert small.units == size
+    assert small.rows + large.rows == 60
+    assert small.gain == (-0.75 if size else None)
+    assert small.reference_loss == (0.25 if size else None)
+    assert small.candidate_loss == (1.0 if size else None)
+    assert large.gain == 0.25
+    assert large.reasons == (("overlapping units",) if overlap else ())
+
+
+def test_unavailable_support_and_incomplete_panels() -> None:
+    """Report each missing key, including groups outside the minimum roster."""
+    from ml_framework.group_assessment import describe_groups
+
+    plan, rows = group_case()
+    plan = plan.model_copy(update={"required_groups": ("small",)})
+    report = describe_groups(plan, rows[1:])
+    assert report.assessment is None and report.excluded_keys == ("row0",)
+    large, small = report.groups
+    assert small.rows == 5 and small.units == 5
+    assert small.excluded_keys == ("row0",)
+    assert "missing outcomes" in small.reasons
+    assert all("independence unconfirmed" in g.reasons for g in report.groups)
+    assert large.name == "large" and large.rows == 54
+    with pytest.raises(ValueError):
+        describe_groups(plan, rows + (rows[0],))
+    with pytest.raises(ValueError):
+        describe_groups(plan, (rows[0].model_copy(update={"candidate": 2.0}),))
+    with pytest.raises(ValueError):
+        describe_groups(plan, (rows[0].model_copy(update={"key": "new"}),))
+
+
+def test_same_unit_is_weighted_once() -> None:
+    from ml_framework.group_assessment import describe_groups
+
+    plan, rows = group_case()
+    more = plan.population[0].model_copy(
+        update={"key": "extra", "outcome_at": plan.population[0].outcome_at + timedelta(seconds=77)}
+    )
+    report = describe_groups(
+        plan.model_copy(update={"population": (*plan.population, more)}),
+        (*rows, rows[0].model_copy(update={"key": "extra", "candidate": 0.0})),
+        independent=True,
+    )
+    small = report.groups[-1]
+    assert (small.rows, small.units, small.candidate_loss) == (7, 6, 5.5 / 6)
