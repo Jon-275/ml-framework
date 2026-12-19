@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
-from ml_contracts import SimulationInputs, load_contract
+from ml_contracts import SimulationInputs, canonical_digest, load_contract
 from ml_framework.simulation import (
     ComparisonPlan,
     Endpoint,
@@ -67,6 +67,10 @@ def test_replay_after_refusals(actions: list[str]) -> None:
     assert (report.reference_tail, report.candidate_tail) == (1, 2)
     assert report.total_delta_ticks == 3 and report.mean_delta_ticks == Fraction(3, 2)
     assert report.plan == plan and report.plan_digest == pin
+    assert report.assumptions_revision == x.inputs.assumptions_revision == "r1"
+    assert report.assumptions_digest == x.inputs.assumptions_digest
+    assert report.reference_digest == canonical_digest({"a": 12, "b": 5})
+    assert report.candidate_digest == canonical_digest({"a": 10, "b": 10})
     for action in actions:
         left, right = x, y
         if action == "reverse":
@@ -253,6 +257,8 @@ def test_private_errors_and_details() -> None:
 @pytest.mark.parametrize("invalid", [True, False, None, 1.0, "2", 2**63, -(2**63) - 1])
 def test_reject_non_integer_or_unrepresentable_ticks_on_existing_path(invalid: object) -> None:
     plan, x, y = fixture()
+    with pytest.raises(ValueError):
+        ComparisonPlan.model_validate(plan.model_copy(update={"lower_tail_ticks": invalid}))
     bad = x.outcomes[0].model_copy(update={"ticks": invalid})
     changed = x.model_copy(update={"outcomes": (bad, x.outcomes[1])})
     with pytest.raises(ValueError):
