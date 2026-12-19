@@ -131,9 +131,11 @@ after process loss or performance on new observations.
 ## Resume a development search
 
 M15b adds a [private delivery module](../../packages/ml_delivery/src/ml_delivery/selection.py)
-for serial temporal regression. Use a trusted host, reviewed estimators
-and a private local directory per experiment. The operator supplies
-only the ordered development table, one row per timestamp. Keep reserved
+for serial temporal Ridge regression. Specify the built-in `lsqr` solver
+and distinct alpha values. Use a trusted host and a private local directory
+per experiment. The operator supplies
+only the ordered development table, one row per timestamp. Remove unrelated
+frame metadata and check all labels before freezing. Keep reserved
 data out of the process. Retain the source, lock file, outer roster,
 reviewed plan and its pin separately.
 
@@ -185,3 +187,11 @@ slots left no winner. Separate checks exercised competing callers,
 damaged records and failed writes on either side of replacement.
 The clock and filesystem must be trusted. The search has no authority
 to read final outcomes or release a model. M15c covers final evaluation.
+
+The follow-up at `a794ed1` repeated the drill and tightened admission.
+A seed for temporal splits cannot control a stochastic estimator. A
+factory can also change behavior without changing its fingerprint.
+The search therefore rejects both, along with paused models, duplicate
+effective alpha values, missing targets and integer labels that would
+lose precision on conversion. The timeout test now crosses the deadline
+on the last prediction. A late result still earns no score.
