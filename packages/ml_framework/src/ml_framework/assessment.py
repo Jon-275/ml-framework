@@ -151,7 +151,11 @@ def compare(plan: Plan, rows: tuple[Prediction, ...]) -> Assessment:
         blockers.append("gain not established")
     return Assessment(
         plan_digest=plan.digest(),
-        panel_digest=canonical_digest({k: r.digest() for k, r in values.items()}),
+        # Prediction contains only validated JSON scalars and no omittable fields.
+        # Preserve each contract digest without serializing and parsing it again.
+        panel_digest=canonical_digest(
+            {k: canonical_digest(r.model_dump(mode="json")) for k, r in values.items()}
+        ),
         metric=plan.metric,
         unit=plan.unit,
         rows=len(rows),
