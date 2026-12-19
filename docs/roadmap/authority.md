@@ -55,6 +55,23 @@ model and a new operation ID, then repeat review and approval. Use
 approved operation is `restore-1`. The scheduler and CLI have no reviewer
 input. Keep automated activation off for enrolled models.
 
+## Distinguish a review from a committed decision
+
+[Promotion](../../packages/ml_delivery/src/ml_delivery/releases.py) verifies
+the frozen reference and reconstructs both scores before calling the
+[policy comparison](../../packages/ml_contracts/src/ml_contracts/promotion.py).
+An eligible validation opens the reserved review only for active classification
+and regression contracts. The [registry](../../packages/ml_adapters/src/ml_adapters/registry.py)
+checks authorization again and commits the receipt, approval use, claims and
+any pointer change together. After an interruption, retry the same operation
+and verify its committed receipt before relying on the result.
+
+From a locked checkout, run
+`.venv/bin/python -m pytest -q tests/test_promotion_review.py` in disposable
+test workspaces. Expect outdated and disabled policies to remain blocked,
+insufficient events to retain the incumbent and an interrupted review to
+leave the registry unchanged.
+
 ## Verify decisions and recovery
 
 On December 19, 2026 UTC the [local tests](../../tests/test_release_authority.py)
