@@ -8,6 +8,7 @@ from itertools import accumulate
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from ml_contracts import canonical_digest
 from ml_framework import vintage_backtest as vb
 from ml_framework.fiscal_periods import Amount, Close, CloseHistory, FiscalCalendar, Period, Unit
 
@@ -227,7 +228,6 @@ def test_replay_and_failure_are_atomic(monkeypatch: pytest.MonkeyPatch) -> None:
             )
         },
         {"origins": (ISSUES[0], ISSUES[1].model_copy(update={"training_end": "P4"}), ISSUES[2])},
-        {"origins": (ISSUES[0].model_copy(update={"first_target": "P7"}), *ISSUES[1:])},
         {"origins": (ISSUES[0].model_copy(update={"training_end": "P5"}), *ISSUES[1:])},
         {"origins": (ISSUES[0].model_copy(update={"issued_at": DATES[5]}), *ISSUES[1:])},
         {"origins": (ISSUES[0].model_copy(update={"training_end": "PRIVATE"}), *ISSUES[1:])},
@@ -279,7 +279,19 @@ def test_gap_larger_than_season_and_changed_season() -> None:
 
 
 @pytest.mark.parametrize(
-    "fault", ["missing", "duplicate", "series", "horizon", "lead", "drift", "scale"]
+    "fault",
+    [
+        "missing",
+        "duplicate",
+        "series",
+        "horizon",
+        "lead",
+        "drift",
+        "scale",
+        "naive",
+        "seasonal",
+        "targets",
+    ],
 )
 def test_corrupt_prediction_blocks_comparison(monkeypatch: pytest.MonkeyPatch, fault: str) -> None:
     original = run()
@@ -287,13 +299,18 @@ def test_corrupt_prediction_blocks_comparison(monkeypatch: pytest.MonkeyPatch, f
     first = forecasts[0]
     wrong: dict[str, object] = {
         "series": "PRIVATE",
-        "horizon": 2,
         "lead": 1,
         "drift": float("inf"),
+        "naive": True,
+        "seasonal": 0.5,
         "scale": Fraction(-1),
     }
     if fault == "missing":
         broken = forecasts[1:]
+    elif fault == "horizon":
+        broken = (replace(first, horizon=2, lead=3), *forecasts[1:])
+    elif fault == "targets":
+        broken = tuple(replace(f, target="P7" if f.target == "P6" else "P6") for f in forecasts)
     elif fault == "duplicate":
         broken = (forecasts[-1], *forecasts[1:])
     else:
@@ -310,3 +327,33 @@ def test_corrupt_prediction_blocks_comparison(monkeypatch: pytest.MonkeyPatch, f
             run(plan=PLAN.model_copy(update={"origins": ISSUES[:1]}), pins=PINS[:2])
         assert "PRIVATE" not in str(error.value)
     assert run() == original
+
+
+def test_overlap_refused_even_with_matching_pins() -> None:
+    first = ISSUES[0].model_copy(update={"first_target": "P7"})
+    plan = PLAN.model_copy(update={"origins": (first, *ISSUES[1:])})
+    with pytest.raises(ValueError, match="non-overlapping"):
+        run(plan=plan, pins=("v6", "v7", *PINS[2:]))
+
+
+def test_forecast_identity_binds_exact_outputs_and_settings() -> None:
+    fold = run().folds[0]
+    assert fold.forecast_digest == canonical_digest(
+        {
+            "method": "fiscal-naive-seasonal-drift-v1",
+            "training": fold.training_digest,
+            "season": 2,
+            "forecasts": [
+                ["A", "P6", 1, 2, 28, 28, "40", "7"],
+                ["B", "P6", 1, 2, 0, 0, "0", "0"],
+                ["A", "P7", 2, 3, 28, 16, "46", "7"],
+                ["B", "P7", 2, 3, 0, 0, "0", "0"],
+            ],
+        }
+    )
+    flat = CloseHistory(source_revision="flat", closes=tuple(close(i, 0) for i in range(11)))
+    two = run(flat).folds[0]
+    one = run(flat, PLAN.model_copy(update={"season": 1})).folds[0]
+    assert two.training_digest == one.training_digest
+    assert two.rows == one.rows
+    assert two.forecast_digest != one.forecast_digest
