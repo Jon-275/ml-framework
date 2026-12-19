@@ -127,3 +127,61 @@ scores were unchanged.
 This checks the design under a trusted local runtime. It cannot establish
 isolation from arbitrary code, termination of an overlong fit, recovery
 after process loss or performance on new observations.
+
+## Resume a development search
+
+M15b adds a [private delivery module](../../packages/ml_delivery/src/ml_delivery/selection.py)
+for serial temporal regression. Use a trusted host, reviewed estimators
+and a private local directory per experiment. The operator supplies
+only the ordered development table, one row per timestamp. Keep reserved
+data out of the process. Retain the source, lock file, outer roster,
+reviewed plan and its pin separately.
+
+1. Build a `Plan` with the ordered model contracts, number of folds,
+   seed, label availability times, scoring cutoff, source, dependency lock
+   and outer split digests, and total seconds. Each configuration gets
+   one start. Supply a strictly later availability time for every label.
+2. Call `freeze(plan, rows)` before fitting. Keep its returned pin. It
+   binds the plan, current runtime, development table, ordered keys and
+   reconstructed purged folds. The operator must verify the supplied
+   source, lock and outer split identities separately.
+3. Call `run(directory, plan, rows, pin)` once. The worker holds the
+   local job and coordinator locks and replaces `search.json` atomically.
+   Treat predictions in that file as private. Allow time for fitting
+   and storage. A running estimator can overrun the deadline. Late
+   predictions cannot win.
+4. After interruption, wait for the worker to exit. Call the same
+   function with `resume=True`. An unfinished start becomes interrupted.
+   The original deadline includes downtime. Preserve the ledger on a
+   missing file, clock reversal, digest mismatch or invalid result.
+   Restore the reviewed inputs and consistent directory together.
+   Never start over in place to regain slots.
+
+Review `attempts` in zero-based plan order, including all failed,
+interrupted and timed-out starts. Check `unused` and the training-median
+baseline. The reader recomputes each saved mean absolute error and
+derives the winning contract from eligible scores. If `winner` is
+`None`, withhold selection. An integrity check cannot authenticate
+the writer or detect restoration of an entire earlier directory.
+
+### Reproduce process loss
+
+Run `devloop tasks verify --task bounded-search` with Python 3.12 and
+the locked checkout. The [tests](../../tests/test_search_resume.py)
+use temporary directories, real ridge fits and separate simulated
+failures. The automated run at `a36b824` on December 19, 2026 UTC
+reproduced the 18 M15a predictions within 1e−12 and baseline 5.25.
+
+| Forced process exit before fitting | Completed | Interrupted | Winning alpha |
+| --- | ---: | ---: | ---: |
+| None | 3 | 0 | 0.001 |
+| Start 1 | 2 | 1 | 0.001 |
+| Start 2 | 2 | 1 | 1.0 |
+
+All three runs had zero failures, timeouts and unused starts. Reopening
+the recovered results required no fits. With a simulated restart exactly
+60 seconds after a charged first start, one interruption and two unused
+slots left no winner. Separate checks exercised competing callers,
+damaged records and failed writes on either side of replacement.
+The clock and filesystem must be trusted. The search has no authority
+to read final outcomes or release a model. M15c covers final evaluation.
