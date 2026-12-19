@@ -41,7 +41,8 @@ To see a milestone's full scope, filter the task register by its three-character
 3. **Keep local operation simple.** The [scheduler trial](storage.md) favors SQLite for
    one local operator. Confirm service targets before closing M19d. Shared scheduling
    needs its own assessment. [Source reconciliation](../source-reconciliation.md) supports in-memory checks
-   and bounded snapshot publication. The [expense adapter](../source-reconciliation.md#qualify-a-consumer-adapter)
+   and bounded snapshot publication. [Trace a snapshot to its source](../source-reconciliation.md#trace-a-snapshot-to-its-source)
+   to check its revision and controls. The [expense adapter](../source-reconciliation.md#qualify-a-consumer-adapter)
    passed the same synthetic checks as CSV. See how to [correct invalid input](../import-and-export.md#correct-a-failed-inspection)
    before you [check training coverage](../profile.md#check-training-coverage)
    and [review withheld summaries](../profile.md#understand-withheld-summaries).

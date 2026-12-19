@@ -37,6 +37,7 @@ owner = Expectations(
     declaration=SourceDeclaration(
         source_version="close-1",
         preparation_revision="import-1",
+        close_revision="ledger-7",
         units={"order_id": "id", "amount": "usd-cent"},
     ),
     expected_rows=2,
@@ -45,6 +46,7 @@ owner = Expectations(
 producer = SourceDeclaration(
     source_version="close-1",
     preparation_revision="import-1",
+    close_revision="ledger-7",
     units={"order_id": "id", "amount": "usd-cent"},
 )
 with TemporaryDirectory() as folder:
@@ -145,6 +147,54 @@ groups and readback batches. Memory also depends on row width, the database
 cache and Parquet metadata, which grows with the number of groups. The
 existing `SnapshotStore.load` reader and training workflows can still hold
 the whole table in memory.
+
+### Trace a snapshot to its source
+
+For a reconciled snapshot, supply the same `close_revision` in the producer
+and owner declarations. This identifies the agreed revision of the closed
+records. The example uses `ledger-7`. Use a new snapshot ID if any input
+or declaration changes. Keep credentials, names and source paths out of
+revision labels. Store the manifest privately with the data.
+
+Add this check inside the second temporary workspace after the retry.
+
+```python
+    from ml_adapters import SnapshotStore
+
+    manifest, rows = SnapshotStore(workspace / "snapshots").load("orders-1")
+    assert manifest == saved and manifest.expectations == owner
+    assert manifest.unknown_fields == ()
+    print(manifest.schema_version, producer.close_revision, rows["amount"].sum())
+```
+
+Expect `0.2.0 ledger-7 250`. The last number is the sum in US cents.
+
+| Question | Where to look |
+| --- | --- |
+| Which source and transformation? | `expectations.declaration.source_version` and `preparation_revision`. For a history recipe use `history-` followed by its digest and retain the recipe. |
+| Which close and units? | `expectations.declaration.close_revision` and `units`. The observation cutoff is `reference.as_of`. |
+| Which totals passed? | `expectations.expected_rows` and `controls` are the checked targets. Keep the independent owner record. |
+| What was available and how should rows split? | `spec.columns` and `spec.split` are declarations. Training records the actual split later. The two-row example only tests intake. |
+| What can I verify? | Compare `manifest.digest()` to a separately retained digest. The store checks the file hash, row count and logical digest. |
+
+Use `ml-contracts validate snapshot-manifest PATH` to check the document
+alone. This cannot authenticate a source, prove approval or check the
+Parquet file. Match the result to trusted evidence before reusing data.
+
+Direct freezes and batches without a close revision keep format `0.1.0`.
+An absent version also means `0.1.0`. The reader returns `expectations=None`
+and lists the unavailable controls, units, close and separate producer
+preparation revision in `unknown_fields`. Keep the original reference.
+Do not guess the close from the cutoff or interpret a digest as a recipe.
+For rollback, reopen the old snapshot in its original environment.
+Older readers may reject format `0.2.0`. Never remove fields to make it fit.
+
+Run `devloop tasks verify --task snapshot-manifests` from a synced checkout.
+The [local checks](../tests/test_snapshot_manifest.py) at `48b8989` reloaded
+the same two keys and 250 cents after reversed DuckDB reads at batch sizes
+two and one. Changing 200 to 201 failed the total check. Reducing 50 to
+49 at the same time passed the total but failed the pinned logical digest.
+Retries after simulated flush and rename errors preserved one complete pair.
 
 ### Recover a failed read
 
