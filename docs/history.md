@@ -44,3 +44,92 @@ Reordering queries or facts keeps the digest unchanged.
 
 This in-memory operation assumes the supplied history is complete and its
 timestamps accurate. It cannot recover overwritten source values.
+
+## Freeze a history recipe
+
+Use the development checkout after `uv sync --locked`. Run the previous
+example first in the same Python session. This example keeps everything in
+memory. It adds an explicit recipe to the same queries and facts.
+
+```python
+from ml_contracts import HistoryRecipe, load_contract
+from ml_framework.history import build_recipe_history
+
+recipe = HistoryRecipe(
+    source_revision="usage-v3",
+    observation_key=("integer",),
+    entity_key=("string", "string"),
+    features=("sessions",),
+    absent="reject",
+    null="keep",
+)
+saved = recipe.model_dump_json()
+restored = load_contract("history-recipe", saved)
+assert isinstance(restored, HistoryRecipe)
+
+def reconstruct(revision, expected=None):
+    return build_recipe_history(
+        queries, facts, recipe=restored, source_revision=revision,
+        expected_digest=expected,
+    )
+
+first = reconstruct("usage-v3")
+assert first.history == result
+try:
+    reconstruct("usage-v4", first.digest)
+except ValueError as error:
+    print(error)
+else:
+    raise AssertionError("Unexpected revision accepted")
+replay = reconstruct("usage-v3", first.digest)
+assert replay == first
+print([row.matches[0].value for row in replay.history.rows])
+```
+
+Expect `source revision differs from the history recipe`, then `[10, 18]`.
+In an application, pass the revision reported by the source reader. Supply
+the previously saved digest on replay. A different revision stops the build
+before reading either input. An interrupted read raises an error. Reopen both
+inputs before retrying.
+
+Each key tuple declares types in field order. Keep the two text fields of
+`("west", "0042")` in that order. A numeric ID of 42 fails this recipe.
+The checks include future facts and unrequested features. The
+`point-in-time-v1` method applies the same inclusive cutoffs and correction
+order as the first example.
+
+Set `absent` for a slot without a qualifying fact and `null` for a selected
+fact with an explicit null value. Each accepts `keep` or `reject`. A null
+correction retains both timestamps and supersedes the older value.
+Rejection stops the build and counts the affected slots by rejected rule.
+Apply any filling or learned transformations downstream.
+
+### Check a replay
+
+Keep the approved recipe JSON, queries, immutable source and preparation
+digest together in the [private workspace](roadmap/trust.md).
+
+| Evidence | What it covers |
+| --- | --- |
+| `first.recipe.digest()` | Version, selection rule, source revision, key types, feature order and missing rules |
+| `first.history.digest` | The original full input digest, including later corrections |
+| `first.selection_digest` | Each query and its ordered matches, including times and absent slots |
+| `first.digest` | All three identities. Use this preparation revision for a recipe build. |
+
+Reordering either input preserves the digests. Changing a future fact changes
+the preparation digest even when every selected value stays the same. If a
+digest differs, stop and compare the source and recipe with the data owner.
+To recover, rebuild from the original recipe, queries and source. Keep a
+corrected revision and its evidence separately. A matching digest cannot
+prove completeness or truthful source times.
+
+### Verify the selection
+
+Run `devloop tasks verify --task history-recipes`. On December 19, 2026 UTC,
+the [local tests](../tests/test_history_recipes.py) at `904fbaf` compared
+the [history builder](../packages/ml_framework/src/ml_framework/history.py)
+with a separate in-memory SQL window join. With seed 224, 156 queries and
+400 shuffled facts, all 468 slots agreed on presence, value and both times.
+There were 282 absent slots, 42 selected nulls and 144 other matches.
+The original example kept its digest. These synthetic checks do not
+establish that an independent operator has replayed a consumer snapshot.

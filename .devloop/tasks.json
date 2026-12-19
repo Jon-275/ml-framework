@@ -413,6 +413,27 @@
         "batch-snapshots"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "history-recipes",
+      "title": "Verify historical feature recipes and replay late corrections",
+      "tier": 1,
+      "files": [
+        "packages/ml_contracts/src/ml_contracts/__init__.py",
+        "packages/ml_contracts/src/ml_contracts/history.py",
+        "packages/ml_contracts/src/ml_contracts/serialization.py",
+        "packages/ml_contracts/src/ml_contracts/schemas/history-recipe-0.1.0.json",
+        "packages/ml_framework/src/ml_framework/history.py",
+        "tests/test_history.py",
+        "tests/test_history_recipes.py",
+        "docs/**",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q tests/test_history.py tests/test_history_recipes.py tests/test_consumer_interfaces.py tests/test_roadmap.py packages/ml_contracts/tests",
+      "depends_on": [
+        "reconciliation"
+      ],
+      "timeout": 3600
     }
   ]
 }
