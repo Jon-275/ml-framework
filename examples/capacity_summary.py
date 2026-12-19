@@ -114,6 +114,71 @@ def summary(records: list[dict[str, str]], study: str = "stages") -> str:
     return buffer.getvalue()
 
 
+def recovery_summary(records: list[dict[str, str]]) -> str:
+    """Reconcile the six ordered processes and report each median and full range."""
+    measures = {
+        "queue_ms": "Queue delay, ms",
+        "wait_ms": "Writer wait, ms",
+        "restore_ms": "Verified restore, ms",
+        "elapsed_ms": "Workflow, ms",
+        "wall_ms": "Process, ms",
+        "peak_mib": "Peak RSS, MiB",
+    }
+    for case, row in zip(trials("recovery"), records, strict=True):
+        repeat, size, name, width, mode = case
+        retries = int(mode == "interrupted")
+        expected = dict(
+            repeat=str(repeat),
+            rows=str(size),
+            name=name,
+            width=str(width),
+            mode=mode,
+            pressure="1",
+            status="ok",
+            calls=str(1 + retries),
+            writer_retries=str(retries),
+            receipts="1",
+        )
+        if any(row[key] != value for key, value in expected.items()):
+            raise ValueError("incomplete recovery")
+        if any(
+            not re.fullmatch("[0-9a-f]{64}", row[key])
+            for key in ("source", "digest", "prediction", "inventory", "original")
+        ):
+            raise ValueError("invalid digest")
+        if (
+            row["original"] != row["restored"]
+            or not row["occurrence"]
+            or any(
+                row[key] != records[0][key]
+                for key in ("source", "digest", "prediction", "inventory", "occurrence")
+            )
+        ):
+            raise ValueError("inconsistent recovery identity")
+        values = {key: _positive(row[key]) for key in measures}
+        if (
+            _positive(row["available_gib"]) < 4
+            or _positive(row["disk_gib"]) < 8
+            or not 0 <= float(row["load"]) <= 12
+            or values["peak_mib"] > MAX_PEAK_MIB
+            or not values["elapsed_ms"] < values["wall_ms"] <= MAX_SECONDS * 1000
+            or values["queue_ms"] + values["wait_ms"] + values["restore_ms"] > values["elapsed_ms"]
+        ):
+            raise ValueError("invalid recovery measurements")
+    lines = []
+    for field, label in measures.items():
+        line = [label]
+        for mode in ("clean", "interrupted"):
+            group = [float(row[field]) for row in records if row["mode"] == mode]
+            line.append(f"{median(group):,.4f} ({min(group):,.4f}–{max(group):,.4f})")
+        lines.append("| " + " | ".join(line) + " |")
+    return "\n".join(lines)
+
+
 if __name__ == "__main__":
     with Path(sys.argv[1]).open() as stream:
-        print(summary(list(csv.DictReader(stream)), *sys.argv[2:]), end="")
+        records = list(csv.DictReader(stream))
+        if sys.argv[2:] == ["recovery"]:
+            print(recovery_summary(records))
+        else:
+            print(summary(records, *sys.argv[2:]), end="")

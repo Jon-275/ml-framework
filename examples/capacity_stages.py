@@ -26,6 +26,7 @@ from examples.capacity_profiles import (
     MAX_SECONDS,
     PERIODS,
     SEED,
+    Recovery,
     observe,
     training_rows,
     trials,
@@ -202,8 +203,14 @@ def measure(root: Path, rows: int, name: str, width: int, mode: str = "serial") 
 
 def worker() -> None:
     """Report one sample. The parent owns cleanup even after a timeout."""
-    rows, name, width, mode, root = sys.argv[1:]
-    sample = measure(Path(root), int(rows), name, int(width), mode)
+    rows, name, width, mode, repeat, root = sys.argv[1:]
+    sample: Sample | Recovery
+    if name == "binary":
+        from examples.recovery_profile import profile
+
+        sample = profile(Path(root), int(rows), int(repeat), int(mode == "interrupted"))
+    else:
+        sample = measure(Path(root), int(rows), name, int(width), mode)
     rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     peak = rss / (1048576 if sys.platform == "darwin" else 1024)
     print(json.dumps({**asdict(sample), "peak_mib": peak}, allow_nan=False))
@@ -211,8 +218,9 @@ def worker() -> None:
 
 def run(destination: Path, study: str = "stages") -> None:
     """Append launch and parity failures to a new CSV and stop at the first problem."""
-    if study not in ("stages", "alternatives"):
+    if study not in ("stages", "alternatives", "recovery"):
         raise ValueError("unknown capacity study")
+    schema = Recovery if study == "recovery" else Sample
     header = [
         "repeat",
         "rows",
@@ -226,7 +234,7 @@ def run(destination: Path, study: str = "stages") -> None:
         "pressure",
         "wall_ms",
         "peak_mib",
-        *(field.name for field in fields(Sample)),
+        *(field.name for field in fields(schema)),
     ]
     reference = serial_pins() if study == "alternatives" else {}
     if study == "alternatives" and any(
@@ -259,6 +267,7 @@ def run(destination: Path, study: str = "stages") -> None:
                     name,
                     str(width),
                     mode,
+                    str(repeat),
                 ]
                 with TemporaryDirectory(dir=".") as root:
                     started = perf_counter_ns()
@@ -279,7 +288,7 @@ def run(destination: Path, study: str = "stages") -> None:
                     record["wall_ms"] = _ms(perf_counter_ns(), started)
                 output = json.loads(process.stdout)
                 peak = output.pop("peak_mib")
-                sample = Sample(**output)
+                sample = schema(**output)
                 record.update(asdict(sample), peak_mib=peak)
                 if not 0 < peak <= MAX_PEAK_MIB or observe().pressure != 1:
                     raise RuntimeError("memory limit")

@@ -12,9 +12,9 @@ from tempfile import TemporaryDirectory
 from time import perf_counter_ns
 
 from ml_adapters import SnapshotStore
-from ml_adapters.control import StaleLeaseError, saved_run
+from ml_adapters.control import StaleLeaseError, saved_inventory, saved_run
 from ml_adapters.predictions import PredictionStore
-from ml_contracts import RetrainingNotice
+from ml_contracts import RetrainingNotice, canonical_digest
 from ml_contracts.scheduled_jobs import OutboxDrainJob, ScheduledJob, ScheduledJobContext
 from ml_contracts.sqlite import connect_sqlite
 from ml_delivery.demo import demo_model, demo_policy, prepare_demo
@@ -24,6 +24,7 @@ from ml_delivery.scheduling import JobScheduleSpec, Scheduler
 from ml_framework.outputs import prediction_digest
 from pydantic import JsonValue
 
+from examples.capacity_profiles import Recovery
 from examples.local_workloads import RUN, _check, inventory
 
 DUE = datetime(2026, 1, 1, 9, tzinfo=UTC)
@@ -51,6 +52,8 @@ def _pressure(path: Path) -> float:
         closing(connect_sqlite(path)) as writer,
         closing(connect_sqlite(path, timeout=0.25)) as contender,
     ):
+        if contender.execute("PRAGMA busy_timeout").fetchone() != (250,):
+            raise ValueError("Unexpected busy timeout")
         with writer:
             writer.execute("CREATE TABLE probe(payload BLOB)")
             writer.execute("INSERT INTO probe VALUES('retained')")
@@ -93,9 +96,15 @@ def _accept(root: Path, key: str) -> None:
         db.execute("INSERT OR IGNORE INTO receipts VALUES(?)", (key,))
 
 
-def _job(root: Path, degraded: int) -> str:
+def _job(root: Path, degraded: int, queue: list[float] | None = None) -> str:
     """Leave the first effect unacknowledged and let a replacement settle the job."""
     now = DUE
+
+    def service(key: str) -> None:
+        """Measure up to first service, before acknowledgement loss or simulated delay."""
+        if queue is not None and not queue:
+            queue.append(_ms(submitted))
+        _accept(root, key)
 
     def drain(job: ScheduledJob, context: ScheduledJobContext) -> dict[str, JsonValue]:
         """Use only the synthetic destination, even when the host has providers installed."""
@@ -110,7 +119,7 @@ def _job(root: Path, degraded: int) -> str:
                     raise ValueError("Expired worker accepted")
             if first._finish(lease, spec, {"state": "succeeded"}):
                 raise ValueError("Expired worker finished")
-        _accept(root, context.occurrence_id)
+        service(context.occurrence_id)
         return {"sent": 1}
 
     notices: list[str] = []
@@ -137,6 +146,7 @@ def _job(root: Path, degraded: int) -> str:
             job=OutboxDrainJob(outbox_path="outbox.db", provider="salesforce"),
         )
     )
+    submitted = perf_counter_ns()
     plan = first.plan(DUE)
     (item,) = plan.items
     second = Scheduler(
@@ -151,7 +161,7 @@ def _job(root: Path, degraded: int) -> str:
         if claimed is None:
             raise ValueError("No first claim")
         lease, spec = claimed
-        _accept(root, lease.occurrence_id)
+        service(lease.occurrence_id)
         now += timedelta(seconds=901)
         if second.tick(DUE):
             raise ValueError("Premature retry")
@@ -215,6 +225,30 @@ def _read(root: Path, key: str, degraded: int) -> tuple[int, int]:
 
 
 def measure(rows: int, pair: int, degraded: int) -> tuple[int | float, ...]:
+    """Keep the historical nine-field timing interface."""
+    result, _ = _measure(rows, pair, degraded, None)
+    return result
+
+
+def profile(parent: Path, rows: int, pair: int, degraded: int) -> Recovery:
+    """Run the extended capacity trial inside the parent process's temporary directory."""
+    _, evidence = _measure(rows, pair, degraded, parent)
+    if evidence is None:
+        raise ValueError("missing recovery evidence")
+    return evidence
+
+
+def _uncontended(path: Path) -> float:
+    """Measure actual lock acquisition on the existing database without writing a row."""
+    with closing(connect_sqlite(path, timeout=0.25)) as db, db:
+        start = perf_counter_ns()
+        db.execute("BEGIN IMMEDIATE")
+        return _ms(start)
+
+
+def _measure(
+    rows: int, pair: int, degraded: int, parent: Path | None
+) -> tuple[tuple[int | float, ...], Recovery | None]:
     """Emit a measurement only after the closed copy passes all independent checks."""
     if (
         rows not in (180, 1311, 8800, 17379)
@@ -223,7 +257,7 @@ def measure(rows: int, pair: int, degraded: int) -> tuple[int | float, ...]:
         or sys.platform not in ("darwin", "linux")
     ):
         raise ValueError("Unknown trial")
-    with TemporaryDirectory() as directory:
+    with TemporaryDirectory(dir=parent) as directory:
         root = Path(directory).resolve() / "original"
         restored = root.with_name("restored")
         start = perf_counter_ns()
@@ -234,13 +268,33 @@ def measure(rows: int, pair: int, degraded: int) -> tuple[int | float, ...]:
         result = run_experiment(root, model, policy, snapshot, RUN)
         path = root / "control.sqlite"
         pin = Receipt(RUN, 1, saved_run(path, RUN).binding, result.digest())
+        queue: list[float] = []
         wait = _pressure(path) if degraded else 0.0
-        key = _job(root, degraded)
+        if parent is None:
+            key = _job(root, degraded)
+        else:
+            if not degraded:
+                wait = _uncontended(path)
+            key = _job(root, degraded, queue)
         kept = inventory(root)
         copying = perf_counter_ns()
         copytree(root, restored)
-        if inventory(restored) != kept or inspect_run(restored, pin) != result:
+        if inventory(restored) != kept:
             raise ValueError("Incomplete restore")
+        reopened = inspect_run(restored, pin)
+        if reopened != result:
+            raise ValueError("Incomplete restore")
+        if parent is not None:
+            original = saved_inventory(path, RUN, pin.attempt)
+            recovered = saved_inventory(restored / "control.sqlite", RUN, pin.attempt)
+            if (
+                original is None
+                or original != recovered
+                or original.binding != pin.binding
+                or original.result_digest != pin.digest
+            ):
+                raise ValueError("Inconsistent inventory")
+            environment = original.inventory.digest()
         calls, receipts = _read(restored, key, degraded)
         predictions = PredictionStore(restored / "analytics.duckdb").read(
             result.model_id, result.model_version, RUN
@@ -255,7 +309,51 @@ def measure(rows: int, pair: int, degraded: int) -> tuple[int | float, ...]:
         peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (
             1048576 if sys.platform == "darwin" else 1024
         )
-        return rows, pair, degraded, elapsed, peak, wait, restore, calls, receipts
+        sample = rows, pair, degraded, elapsed, peak, wait, restore, calls, receipts
+        if parent is None:
+            return sample, None
+        (delay,) = queue
+        # Fresh training timestamps differ. Compare the logical inputs and outputs
+        # across jobs, preserving both exact receipt digests for each restore.
+        source = canonical_digest(
+            [
+                result.logical_data_digest,
+                result.model_contract_digest,
+                policy.digest(),
+                result.runtime_digest,
+                result.split_digest,
+                environment,
+            ]
+        )
+        decision = result.decision
+        digest = canonical_digest(
+            [
+                key,
+                result.prediction_digest,
+                result.candidate.score,
+                result.baseline.score,
+                decision.status,
+                decision.reason,
+                decision.gain.digest() if decision.gain else None,
+                result.usable_resamples,
+            ]
+        )
+        return sample, Recovery(
+            source,
+            digest,
+            result.prediction_digest,
+            environment,
+            key,
+            pin.digest,
+            reopened.digest(),
+            elapsed,
+            delay,
+            wait,
+            restore,
+            degraded,
+            calls,
+            receipts,
+        )
 
 
 def main(args: list[str]) -> int:
