@@ -1,5 +1,6 @@
 """Offline comparison of two frozen rankings under a common capacity constraint."""
 
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, Self
@@ -90,6 +91,31 @@ def freeze_selection(workspace: Path, selection: Selection) -> str:
     return digest
 
 
+@dataclass(frozen=True)
+class _List:
+    """Original selected IDs and the full score group at the last slot."""
+
+    selected: frozenset[str]
+    boundary_size: int
+    boundary_selected: int
+
+
+def _rank(plan: Selection, method: Literal["reference", "candidate"]) -> _List:
+    """Break equal scores by ascending ID before consulting any outcomes."""
+    ranked = sorted(plan.rankings, key=lambda r: (-getattr(r, method), r.entity))
+    selected = frozenset(row.entity for row in ranked[: plan.capacity])
+    last = getattr(ranked[plan.capacity - 1], method)
+    boundary = {row.entity for row in ranked if getattr(row, method) == last}
+    return _List(selected, len(boundary), len(boundary & selected))
+
+
+def _metrics(hits: int, capacity: int, losses: int) -> Metrics:
+    """Use the original capacity and leave loss share undefined without losses."""
+    return Metrics(
+        hits=hits, precision=hits / capacity, loss_share_found=hits / losses if losses else None
+    )
+
+
 def review(
     workspace: Path,
     selection_digest: str,
@@ -100,12 +126,8 @@ def review(
     """Reconstruct both lists before evaluating exactly one mature outcome per entity."""
     plan = _read(workspace / "business-baselines", selection_digest, Selection)
 
-    def select(method: Literal["reference", "candidate"]) -> set[str]:
-        """Break ties by identifier independently of the outcomes or input order."""
-        ranked = sorted(plan.rankings, key=lambda r: (-getattr(r, method), r.entity))
-        return {row.entity for row in ranked[: plan.capacity]}
-
-    reference, candidate = select("reference"), select("candidate")
+    reference = _rank(plan, "reference").selected
+    candidate = _rank(plan, "candidate").selected
     through = TypeAdapter(Time).validate_python(observed_through, strict=True)
     through = through.astimezone(UTC)
     labels = {row.entity: row for row in map(Outcome.model_validate, outcomes)}
@@ -121,15 +143,6 @@ def review(
             raise ValueError("outcome window differs or labels are immature")
     losses = {entity for entity, label in labels.items() if label.lost}
 
-    def metrics(selected: set[str]) -> Metrics:
-        """Keep loss share undefined if no losses occurred."""
-        hits = len(selected & losses)
-        return Metrics(
-            hits=hits,
-            precision=hits / plan.capacity,
-            loss_share_found=hits / len(losses) if losses else None,
-        )
-
     return Comparison(
         selection_digest=selection_digest,
         outcome_digest=canonical_digest({k: v.digest() for k, v in labels.items()}),
@@ -137,6 +150,6 @@ def review(
         entities=len(labels),
         capacity=plan.capacity,
         losses=len(losses),
-        reference=metrics(reference),
-        candidate=metrics(candidate),
+        reference=_metrics(len(reference & losses), plan.capacity, len(losses)),
+        candidate=_metrics(len(candidate & losses), plan.capacity, len(losses)),
     )

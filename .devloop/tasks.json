@@ -609,6 +609,24 @@
         "evidence-descriptor"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "capacity-audit",
+      "title": "Audit frozen rankings across cutoffs and incomplete outcomes",
+      "tier": 1,
+      "files": [
+        "packages/ml_delivery/src/ml_delivery/business_baseline.py",
+        "packages/ml_delivery/src/ml_delivery/capacity.py",
+        "tests/test_business_baseline.py",
+        "tests/test_capacity.py",
+        "docs/**",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q tests/test_capacity.py tests/test_business_baseline.py tests/test_consumer_interfaces.py tests/test_roadmap.py",
+      "depends_on": [
+        "calibration-windows"
+      ],
+      "timeout": 3600
     }
   ]
 }
