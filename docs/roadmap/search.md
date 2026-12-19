@@ -225,3 +225,7 @@ The ticket belongs to this drill. The assessment function receives
 outcomes from its caller and cannot stop earlier access. The exercise
 assumes a trusted workspace with no restoration of an unspent ticket.
 It gives no evidence of production access controls or model readiness.
+
+At `de897f1`, all 11 cases passed. The drill now counts calls at the
+estimator and verifies that a directory sync failure prevents both the
+fit and the read, including on retry.
