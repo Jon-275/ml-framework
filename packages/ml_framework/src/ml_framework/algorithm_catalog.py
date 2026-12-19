@@ -1529,7 +1529,10 @@ def build_with_factory(algorithm_id: str, task: str, spec: Any, dataset: Any) ->
         from .preprocessing import validated_training_dataset
 
         dataset = validated_training_dataset(dataset)
-    model = factory(spec, dataset)
+    from ml_contracts import AlgorithmSpec
+
+    # A legacy factory can retain and edit the spec. Keep the submitted tree private.
+    model = factory(spec.fit_copy() if isinstance(spec, AlgorithmSpec) else spec, dataset)
     needed = list(_TASK_METHODS[resolved])
     for capability in getattr(spec, "capabilities", ()):
         needed.extend(_CAPABILITY_METHODS.get(capability, ()))

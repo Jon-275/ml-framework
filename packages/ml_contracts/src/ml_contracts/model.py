@@ -18,6 +18,10 @@ class AlgorithmSpec(Contract):
     capabilities: tuple[Literal["predict", "predict_proba", "forecast", "cluster"], ...]
     parameters: dict[str, JsonValue] = Field(default_factory=dict)
 
+    def fit_copy(self) -> Self:
+        """Give one builder its own mutable parameter tree, including nested JSON."""
+        return self.model_copy(deep=True)
+
     @model_validator(mode="after")
     def task_capabilities(self) -> Self:
         distinct(self.capabilities, "capabilities")
@@ -110,6 +114,14 @@ class ModelContract(Contract):
             if task != "clustering" and self.promotion_policy_ref is None:
                 raise ValueError("development/active models require a promotion policy reference")
         return self
+
+    def submitted_copy(self) -> ModelContract:
+        """Capture a validated runner-owned model at the 1.x JSON boundary.
+
+        Keep preparing the original separately. Bind the returned model and give
+        builders a fresh algorithm fit copy so their edits cannot change its digest.
+        """
+        return ModelContract.model_validate_json(self.model_dump_json())
 
     def activation_gaps(self) -> tuple[str, ...]:
         """Structural prerequisites only; no evaluation or runtime activation is performed."""

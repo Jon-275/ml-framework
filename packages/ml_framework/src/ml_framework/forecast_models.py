@@ -189,7 +189,7 @@ class LibraryForecaster:
         resolved = algorithm_catalog.resolve(algorithm.algorithm_id, "forecasting")[0].id
         if resolved not in _STATSFORECAST | {"mlforecast-random-forest"}:
             raise ValueError(f"{resolved} is not a library forecaster")
-        self.algorithm = algorithm
+        self.algorithm = algorithm.fit_copy()
         #: The canonical catalog id, whatever spelling the contract carries.
         self.algorithm_id = resolved
         self.forecast = forecast

@@ -245,7 +245,7 @@ def run_forecast(
             saved evidence fails verification.
     """
     identity = RunIdentity(run_id=run_id, snapshot_id=snapshot_id)
-    model = ModelContract.model_validate_json(model.model_dump_json())
+    model = model.submitted_copy()
     policy = PromotionPolicy.model_validate_json(policy.model_dump_json())
     plan = BacktestPlan.model_validate_json(plan.model_dump_json())
     if model.algorithm.task != "forecasting" or model.forecast is None:

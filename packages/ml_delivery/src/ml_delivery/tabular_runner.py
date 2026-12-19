@@ -84,7 +84,7 @@ def run_tabular(
     policy: PromotionPolicy | None = None,
 ) -> TabularRunResult:
     identity = RunIdentity(run_id=run_id, snapshot_id=snapshot_id)
-    contract = ModelContract.model_validate_json(contract.model_dump_json())
+    contract = contract.submitted_copy()
     task = contract.algorithm.task
     if task not in ("regression", "clustering") or contract.lifecycle == "paused":
         raise ValueError("tabular runner needs an enabled regression or clustering model")

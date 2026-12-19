@@ -278,7 +278,9 @@ def make_model(spec: AlgorithmSpec, dataset: DatasetSpec | None) -> Any:
                 f"{algorithm_id} is built by ml_framework.forecast_models.make_forecaster"
             )
         check_implementation_version(spec, algorithm_id)
-        return algorithm_catalog.build_estimator(algorithm_id, "forecasting", spec.parameters)
+        return algorithm_catalog.build_estimator(
+            algorithm_id, "forecasting", spec.fit_copy().parameters
+        )
     algorithm_id = algorithm_catalog.resolve(spec.algorithm_id, spec.task)[0].id
     if algorithm_catalog.has_factory(algorithm_id, spec.task):
         # As the old registry did: call the factory for whatever capabilities

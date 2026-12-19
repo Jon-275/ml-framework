@@ -206,7 +206,7 @@ def run_experiment(
     workspace: Path, contract: ModelContract, policy: PromotionPolicy, snapshot_id: str, run_id: str
 ) -> RunResult:
     identity = RunIdentity(run_id=run_id, snapshot_id=snapshot_id)
-    contract = ModelContract.model_validate_json(contract.model_dump_json())
+    contract = contract.submitted_copy()
     policy = PromotionPolicy.model_validate_json(policy.model_dump_json())
     if contract.lifecycle == "paused":
         raise ValueError("paused models cannot run")
