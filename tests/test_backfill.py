@@ -3,7 +3,7 @@
 import json
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import replace
 from pathlib import Path
 
@@ -46,6 +46,10 @@ def test_documented_run_in_two_clean_workspaces(tmp_path: Path) -> None:
     assert results[0] == results[1]
     report = results[0]
     assert report["original"] == report["replay"]
+    assert report["original"]["preparation"] == demo.ORIGINAL.digest
+    assert report["revised"]["preparation"] == demo.REVISED.digest
+    assert report["original"]["logical"] == demo.ORIGINAL.logical
+    assert report["revised"]["logical"] == demo.REVISED.logical
     assert report["original"]["split"] == report["revised"]["split"]
     assert report["original"]["logical"] != report["revised"]["logical"]
     for name, expected in (("original", ORIGINAL), ("revised", {**ORIGINAL, **CHANGES})):
@@ -73,24 +77,27 @@ def test_retained_inputs_and_revision_are_independent() -> None:
     assert demo.prepare(demo.ORIGINAL, demo.ORIGINAL.facts, observed="usage-1") == original
 
 
+@pytest.mark.parametrize("failure", [2, 3])
 def test_interruption_has_no_partial_output(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], failure: int
 ) -> None:
     def interrupted() -> Iterator[Fact]:
         yield demo.ORIGINAL.facts[0]
         raise TimeoutError("PRIVATE_SOURCE")
 
+    opened: list[str] = []
+    source = demo.source
+
+    def reopen(revision: demo.Revision) -> tuple[str, Iterable[Fact]]:
+        opened.append(revision.version)
+        if len(opened) == failure:
+            return revision.version, interrupted()
+        return source(revision)
+
     with monkeypatch.context() as patch:
-        patch.setattr(
-            demo,
-            "source",
-            lambda revision: (
-                (revision.version, interrupted())
-                if revision == demo.REVISED
-                else (revision.version, revision.facts)
-            ),
-        )
+        patch.setattr(demo, "source", reopen)
         assert demo.main() == 1
+    assert opened == ["usage-1", "usage-2", "usage-1"][:failure]
     out = capsys.readouterr()
     assert not out.out and "PRIVATE_SOURCE" not in out.err and "Replay stopped" in out.err
     assert demo.main() == 0
