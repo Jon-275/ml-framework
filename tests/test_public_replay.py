@@ -185,3 +185,22 @@ def test_independent_rank_replay() -> None:
     result["weeks"][-1]["events"] = 0
     with pytest.raises(ValueError):
         reconcile(rows, result, 1)
+
+
+def test_reconcile_tied_identities_even_when_hits_match(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Swapping equally scored non-events must fail even if every aggregate is unchanged."""
+    from typing import Literal
+
+    from ml_delivery import business_baseline
+    from ml_delivery.business_baseline import Selection, _List
+    from scripts.check_opportunities import reconcile
+
+    rows = [Deal(key, key, D - 45 * DAY, None, False) for key in ("a", "b")]
+    rank = business_baseline._rank
+
+    def swapped(plan: Selection, method: Literal["reference", "candidate"]) -> _List:
+        return replace(rank(plan, method), selected=frozenset([rows[1].entity]))
+
+    monkeypatch.setattr(business_baseline, "_rank", swapped)
+    with pytest.raises(ValueError, match="disagrees"):
+        reconcile(rows, trial.replay(rows, 1), 1)
