@@ -162,6 +162,7 @@ def test_one_class_consumed_without_fabricating_auc(tmp_path: Path) -> None:
     ("strategy", "case"),
     [
         ("entity", "returning"),
+        ("entity", "same-key"),
         ("entity", "new"),
         ("entity", "other-segment"),
         ("temporal", "returning"),
@@ -192,15 +193,18 @@ def test_incumbent_training_scope(tmp_path: Path, strategy: str, case: str) -> N
         new.loc[i, "account_id"] = 101
         new.loc[i, "segment"] = "other" if case == "other-segment" else str(old.loc[101, "segment"])
 
+    if case == "same-key":
+        new.loc[0, "observed_at"] = old.observed_at.iloc[101]
     train = split_dataset(old, spec).train
     validation = split_dataset(new, spec).validation
-    assert not set(keys(train, spec)).intersection(keys(validation, spec))
+    shared_rows = set(keys(train, spec)).intersection(keys(validation, spec))
+    assert len(shared_rows) == int(case == "same-key")
     if case != "new":
         assert 101 in train.account_id.values and 101 in validation.account_id.values
     shared = set(entity_keys(train, spec.entity_columns) or ()).intersection(
         entity_keys(validation, spec.entity_columns) or ()
     )
-    assert len(shared) == int(case == "returning")
+    assert len(shared) == int(case in ("returning", "same-key"))
     at = datetime(2022, 1, 1, tzinfo=UTC)
     first = freeze_public(tmp_path, spec, old, {"version": 1}, at)["csv_snapshot"]
     second = freeze_public(tmp_path, spec, new, {"version": 2}, at)["csv_snapshot"]
@@ -214,7 +218,7 @@ def test_incumbent_training_scope(tmp_path: Path, strategy: str, case: str) -> N
     prior = promote_run(tmp_path, model, policy, "initial")
     assert prior.active and prior.activated and prior.holdout and prior.holdout.rows == 60
     run_experiment(tmp_path, model, policy, second, "next")
-    if strategy == "entity" and case == "returning":
+    if strategy == "entity" and shared:
         notices: list[RetrainingNotice] = []
 
         class Recorder:

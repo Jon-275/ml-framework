@@ -84,7 +84,7 @@ def test_public_inventory_omits_conflicts_and_broken_providers(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     duplicate = _provider("sla-check")
-    broken = _provider("outbox-drain")
+    broken = _provider("PRIVATE")
     broken.load.side_effect = RuntimeError("PRIVATE")
     inventory = Mock(return_value=[duplicate, duplicate, broken])
     monkeypatch.setattr(scheduling, "entry_points", inventory)
