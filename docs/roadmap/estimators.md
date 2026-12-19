@@ -200,3 +200,53 @@ prevented registration. Failed imports and interrupted publication left
 no new registration. The locked checkout reported
 zero declarations. These checks cover discovery and registration. M13c
 covers independent wheel installation, prediction parity and model reuse.
+
+## Qualify an installed estimator
+
+Use this [local wheel exercise](../../tests/test_estimator_wheel.py) to
+check which changes require a new run ID. From a synced Python 3.12
+checkout, run the focused tests with uv. They build the [test estimator](../../tests/fixtures/estimator_wheel/trial_estimator.py)
+from local source and install it offline in temporary virtual environments.
+They share the checkout's locked dependencies and framework source. They
+write synthetic snapshots, run records, artifacts and predictions only in
+the test workspace. No model is activated.
+
+```sh
+uv run --locked python -m pytest -q tests/test_estimator_wheel.py tests/test_estimator_providers.py tests/test_estimator_inventory.py tests/test_tabular.py tests/test_roadmap.py
+```
+
+### Expected predictions
+
+For each integer key i from 0 to 79, the feature is i and the target is
+100 + i. Train on the first 48 rows, validate on the next 16 and reserve
+the last 16. The training target mean is 123.5. The standardized feature
+is (i − 23.5) / √((48² − 1) / 12). Add that feature and the shift below
+to the training mean. Check every key and prediction within absolute error
+1e−12. Scoring all rows checks readback only.
+
+| Check | Change from the original | Shift | Expected result |
+| --- | --- | --- | --- |
+| Original | Version 1.0 with offset 5 | 5 | Fit once and save 80 rows |
+| Reinstall | Rebuild the same source in a fresh environment | 5 | Reuse the receipt with one attempt |
+| Configuration | Set offset to 9 | 9 | Refuse the original ID and fit under a new ID |
+| Implementation | Add 2 inside the prediction method, keeping version 1.0 | 7 | Refuse the original ID and fit under a new ID |
+| Incompatible version | Install 2.0 | Withheld | Refuse the old provider selection and the old model contract |
+
+Replacing the configuration run's rows with the original 80 rows must
+also fail readback. Restore the verified rows before retrying. If any
+check disagrees, retain the failed evidence privately, restore the
+reviewed environment and repeat the exercise in a fresh workspace.
+Use a new ID when inputs change. Load only artifacts from a trusted
+source under a compatible runtime. A matching digest cannot establish
+who built a wheel or make serialized models safe.
+
+On December 19, 2026 UTC, the local engineering review at `6821f14`
+passed all 78 focused checks. Each row above matched the expected result.
+Only the configuration change altered the model digest. Only the code
+change altered the class fingerprint and runtime digest among the three
+fitted variants. The original replay remained intact after the stale-row
+challenge and the version refusal. The saved bike model spellings
+`sklearn.ridge` and `sklearn.random-forest-regressor` gave identical
+predictions to their respective canonical names on this synthetic panel.
+Their contract digests remained distinct. This qualifies the tested
+wheel and aliases in this environment only.
