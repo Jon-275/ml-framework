@@ -189,3 +189,30 @@ def test_failed_capacity_trial_leaves_a_visible_stop(tmp_path: Path) -> None:
         (failure,) = csv.DictReader(stream)
     assert failure["status"] == "TimeoutExpired" and not failure["digest"]
     assert "private" not in output.read_text()
+
+
+def test_capacity_publication_reconciles_every_process() -> None:
+    from examples.capacity_summary import summary
+
+    root = Path(__file__).resolve().parents[1] / "docs/roadmap/enhancements"
+    with (root / "stages.csv").open() as stream:
+        records = list(csv.DictReader(stream))
+    with (root.parent / "scaling.csv").open() as stream:
+        historical = {row["digest"] for row in csv.DictReader(stream) if row["rows"] == "10000"}
+    assert historical == {records[0]["digest"]}
+    actual = summary(records)
+    assert actual == (root / "stages-summary.csv").read_text()
+    assert len(actual.splitlines()) == 16
+    with pytest.raises(ValueError):
+        summary(records[:-1])
+    for field, value in (
+        ("digest", "0" * 64),
+        ("status", "failed"),
+        ("rows", "1"),
+        ("peak_mib", "nan"),
+        ("score_ms", "0"),
+        ("fit_ms", "12"),
+        ("load", "13"),
+    ):
+        with pytest.raises(ValueError):
+            summary([{**records[0], field: value}, *records[1:]])

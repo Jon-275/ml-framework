@@ -125,3 +125,69 @@ restore over ten seconds, or interrupted median runtime over twice clean
 plus 250 ms. These are local investigation thresholds. Keep the
 [single-writer design](../storage.md) absent a reproducible problem.
 A different database or shared worker model requires separate review.
+
+## Serial results for this host
+
+At 80,000 repeated observations, global ranking and comparison took a median
+3,006.85 ms. Computing scores took 6.35 ms. Keep serial scoring for this
+fixture. Test the cost of assembling the panel and reading wide inputs next.
+The two training examples spent more time generating their CSVs than fitting
+their estimators. A workflow that already has input files would skip that
+generation cost.
+
+All 45 fresh processes completed on December 19, 2026 between 23:24:49
+and 23:25:41 UTC. No holds or failed attempts occurred. The host above had
+6.16–6.82 GiB estimated available memory, at least 201 GiB free disk, normal
+pressure and one-minute load 3.54–4.44 at launch. Other work ran on the
+machine. File caches were uncontrolled.
+
+Each row below covers three processes. Times are median milliseconds per
+stage and for the complete process including startup. Memory is maximum
+process RSS in MiB. A dash means the repeated panel had no file intake or
+fit. The [full summary](stages-summary.csv) gives medians, minima and maxima
+for every stage, storage, retry, total, wall time and RSS. The
+[ordered measurements](stages.csv) retain input and output digests, byte
+counts, evaluated rows and training losses.
+
+| Rows | Profile | Features | Intake | Fit | Score | Aggregate | Wall | Peak MiB |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | Repeated | 1 | — | — | 0.69 | 340.18 | 481.14 | 117.22 |
+| 40,000 | Repeated | 1 | — | — | 3.18 | 1,482.31 | 1,707.49 | 308.66 |
+| 80,000 | Repeated | 1 | — | — | 6.35 | 3,006.85 | 3,342.14 | 539.70 |
+| 80,000 | GTM | 4 | 10.95 | 23.92 | 0.78 | 5.11 | 868.11 | 209.52 |
+| 80,000 | GTM | 32 | 48.44 | 119.95 | 2.94 | 5.33 | 1,262.01 | 325.45 |
+| 80,000 | Finance | 4 | 12.34 | 18.71 | 0.72 | 3.97 | 875.37 | 210.31 |
+| 80,000 | Finance | 32 | 49.47 | 114.68 | 2.75 | 4.08 | 1,261.37 | 328.78 |
+
+All 15 profiles reproduced their input and output identities across three
+runs. The 10,000-row repeated digest also matched the [old samples](../scaling.csv).
+For that family the input size counts serialized plan, features and labels.
+Aggregation includes global ranking, paired loss, bootstrap, blockers and
+digest computation. GTM and finance record validation Brier and MAE in cents,
+respectively. They issue no recommendations. Storage flushed and read back one
+64-byte digest per process. Each process read it again once, taking 0.011–0.026
+ms. This exercises receipt reuse only. The recovery trial covers the job journal.
+
+### Replay the serial matrix
+
+Use the [stage runner](../../../examples/capacity_stages.py) at source
+`88c88fae4bdc91fdd9e546797396c04f20a3960b` with `uv.lock` SHA-256
+`ecf1bcf50cb1a0ec43aeff4e50c938d031dc0273fc77f27714ed8d1bb7a6c363`.
+The [summary reader](../../../examples/capacity_summary.py) and results
+were added after measurement. From the checkout containing both, run the
+preflight above and then the following commands. The runner launches the
+entire series, creates and removes private trial directories and writes
+one new file. Use a fresh output name for every attempt.
+
+```sh
+mkdir -p work/capacity
+env -i PATH=/usr/bin:/bin .venv/bin/python -B -m examples.capacity_stages work/capacity/stages-1.csv
+.venv/bin/python -B -m examples.capacity_summary work/capacity/stages-1.csv
+.venv/bin/python -m pytest -q tests/test_scale_comparison.py tests/test_capacity_profiles.py
+```
+
+Expect 45 successful samples and 15 summary rows. A failed worker or
+admission check stops the sequence and leaves its row in the CSV.
+Inspect the failure, keep the partial file and use a new destination after
+correcting the cause. The summary rejects missing or failed rows, host
+limit violations and inconsistent identities. It cannot authenticate files.
