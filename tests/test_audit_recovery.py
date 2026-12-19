@@ -203,3 +203,88 @@ def test_keep_conflicting_destination(tmp_path: Path, conflict: str) -> None:
         with pytest.raises((ValueError, OSError)):
             action(tmp_path, identifier)
     assert out.read_bytes() == before
+
+
+@pytest.mark.parametrize("failure", ["precommit", "postcommit", "partial", "lost_reply"])
+def test_restore_after_interruption(tmp_path: Path, failure: str) -> None:
+    """Restore a stopped writer and its files, then recover from that state alone."""
+    import shutil
+
+    source, restored = tmp_path / "original", tmp_path / "restored"
+    plan, rows = assessment.example()
+    key = assessment.freeze(source, plan)
+    expected = assessment.compare(plan, rows)
+    save = assessment._save
+
+    def interrupt(path: Path, data: str) -> None:
+        """Emulate a stopped exporter at each boundary of private and public files."""
+        if failure == "partial":
+            path.parent.mkdir()
+            (path.parent / "unpublished").write_bytes(data[:12].encode())
+        if failure == "lost_reply":
+            save(path, data)
+        raise OSError("interrupted")
+
+    with (
+        patch.object(assessment, "_save", interrupt),
+        patch.object(
+            assessment,
+            "compare",
+            side_effect=OSError("interrupted") if failure == "precommit" else None,
+            return_value=expected,
+        ),
+        pytest.raises(OSError, match="interrupted"),
+    ):
+        assessment.evaluate(source, key, rows)
+    shutil.copytree(source, restored)
+    out = restored / "assessments/results" / EXAMPLE_RESULT
+    assert out.exists() == (failure == "lost_reply")
+    if failure == "precommit":
+        assert assessment.evaluate(restored, key, rows) == expected
+    with patch.object(assessment, "compare", side_effect=AssertionError):
+        for _ in range(2):
+            assert assessment.recover(restored, key) == expected
+            assert out.read_bytes() == expected.model_dump_json().encode()
+            with pytest.raises(ValueError, match="consumed"):
+                assessment.evaluate(restored, key, rows)
+    assert assessment.inspect_result(restored, EXAMPLE_RESULT) == expected
+    with closing(connect_sqlite(restored / "assessments/audit.sqlite", read_only=True)) as db:
+        assert db.execute(
+            "SELECT plan,result,count(*) FROM claims GROUP BY plan,result"
+        ).fetchall() == [(key, EXAMPLE_RESULT, 12)]
+        assert db.execute("SELECT body FROM reports").fetchall() == [(out.read_bytes(),)]
+
+
+def test_historical_report_cannot_be_reconstructed(tmp_path: Path) -> None:
+    """Require original legacy bytes before and after migration, even on retry."""
+    plan, rows = assessment.example()
+    key = assessment.freeze(tmp_path, plan)
+    body = assessment.compare(plan, rows)
+    root = tmp_path / "assessments"
+    out = root / "results" / EXAMPLE_RESULT
+    with closing(connect_sqlite(root / "audit.sqlite")) as db, db:
+        db.execute("CREATE TABLE claims(member TEXT PRIMARY KEY, plan TEXT NOT NULL, result TEXT)")
+        db.executemany(
+            "INSERT INTO claims VALUES (?,?,?)",
+            ((member, key, EXAMPLE_RESULT) for member in assessment._members(plan)),
+        )
+    for _ in range(2):
+        assessment._save(out, body.model_dump_json())
+        assert (
+            assessment.inspect_result(tmp_path, EXAMPLE_RESULT)
+            == assessment.recover(tmp_path, key)
+            == body
+        )
+        out.unlink()
+        with pytest.raises(FileNotFoundError):
+            assessment.recover(tmp_path, key)
+        with pytest.raises(ValueError, match="consumed"):
+            assessment.evaluate(tmp_path, key, rows)
+        assert not out.exists()
+        with closing(connect_sqlite(root / "audit.sqlite")) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            assessment._upgrade(db)
+            assert db.execute("SELECT * FROM historical_reports").fetchall() == [
+                (key, EXAMPLE_RESULT)
+            ]
+            assert not db.execute("SELECT * FROM reports").fetchall()
