@@ -103,16 +103,22 @@ class _LocalDistribution(PathDistribution):
         """Only a missing optional file can stand for an empty declaration list."""
         if not filename:
             return None
+        if not self.present(filename):
+            return None
+        return (self.folder / filename).read_text(encoding="utf-8")
+
+    def present(self, filename: str | os.PathLike[str]) -> bool:
+        """Only accept regular files, including for dependency metadata lookups."""
         path = self.folder / filename
         try:
             mode = path.stat().st_mode
         except FileNotFoundError:
             if path.is_symlink() or not self.folder.is_dir():
                 raise
-            return None
+            return False
         if not stat.S_ISREG(mode):
             raise ValueError("Expected a regular metadata file")
-        return path.read_text(encoding="utf-8")
+        return True
 
 
 def distributions() -> Iterator[_LocalDistribution]:
@@ -130,7 +136,12 @@ def distributions() -> Iterator[_LocalDistribution]:
                 folder = Path(root) / name
                 if lower.endswith(".egg-info") and folder.is_file():
                     continue
-                yield _LocalDistribution(folder)
+                dist = _LocalDistribution(folder)
+                # A dependency need not advertise any providers. The standard
+                # version lookup can open either file even in that case.
+                dist.present("METADATA")
+                dist.present("PKG-INFO")
+                yield dist
 
 
 def _inventory() -> tuple[Offer, ...]:

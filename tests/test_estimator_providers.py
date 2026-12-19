@@ -424,19 +424,20 @@ def test_unpacked_egg_cannot_hide_a_duplicate(
         points.register_provider(requested)
 
 
-def test_special_entry_file_is_refused_before_read(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("filename", ["entry_points.txt", "METADATA", "PKG-INFO"])
+def test_special_metadata_is_refused_before_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, filename: str
 ) -> None:
     from ml_framework import estimator_providers as points
 
-    folder = tmp_path / "invalid-1.0.dist-info"
+    folder = tmp_path / "joblib-1.0.dist-info"
     folder.mkdir()
-    (folder / "entry_points.txt").mkdir()
+    (folder / filename).mkdir()
     monkeypatch.syspath_prepend(str(tmp_path))
     original = Path.read_text
 
     def guarded(path: Path, *args: object, **kwargs: object) -> str:
-        if path.parent == folder:
+        if path == folder / filename:
             pytest.fail("attempted to read a special file")
         return original(path, encoding="utf-8")
 
