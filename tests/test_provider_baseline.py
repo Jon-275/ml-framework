@@ -1,12 +1,13 @@
 """Portable catalog and provider identity checks before the identity extraction."""
 
-import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 from ml_contracts import canonical_digest
 from ml_framework import algorithm_catalog as catalog
+from pydantic import JsonValue, TypeAdapter
 
 PROBE = """
 import json
@@ -30,15 +31,15 @@ print(json.dumps([c.registered_fingerprint("probe-ridge","regression"),baseline,
 
 def test_canonical_inventory() -> None:
     """All built-in names and aliases resolve to their original task and definition."""
-    inventory = []
+    inventory: list[JsonValue] = []
     for entry in catalog.all_algorithms():
         for task, path in entry.estimators.items():
             assert catalog.resolve(entry.id, task) == (entry, task)
-            inventory.append((entry.id, task, path))
+            inventory.append([entry.id, task, path])
         for alias, implied in entry.aliases.items():
             assert catalog.canonical_id(alias) == entry.id
             assert catalog.implied_task(alias) == implied
-            inventory.append((alias, implied, entry.id))
+            inventory.append([alias, implied, entry.id])
     assert (
         canonical_digest(inventory)
         == "d1ad5ffc428495c782273ea5917ff5dd279b8dd26f1adc612cf5b107a95576d2"
@@ -49,7 +50,7 @@ def test_provider_identity_across_processes() -> None:
     """Pin ordinary callables on the supported interpreter and vary defaults and closures."""
 
     def probe(code: str, seed: int) -> list[str]:
-        return json.loads(
+        return TypeAdapter(list[str]).validate_json(
             subprocess.check_output(
                 [sys.executable, "-c", code],
                 env=dict(os.environ, PYTHONHASHSEED=str(seed)),
@@ -67,3 +68,20 @@ def test_provider_identity_across_processes() -> None:
         "0d3604100c0bb4e637c75f13a5f2b93ec9aa8f8f95ec65116448991fb9c13736",
         "e1b53bde8cb30cdb3a1bde6ef1dfaced08e4e6297c3d12f96140cf6266d91ed1",
     ]
+
+
+def test_source_identity_does_not_execute_module(tmp_path: Path) -> None:
+    """A sibling setting changes local identity even with identical callable bytecode."""
+    import types
+
+    from ml_framework import provider_source
+
+    source = tmp_path / "definitions.py"
+    source.write_text("raise AssertionError('must not execute')\n")
+    module = types.ModuleType("definitions")
+    module.__file__ = str(source)
+    a = provider_source.source_digest(module)
+    assert len(a) == 64
+    source.write_text(source.read_text() + "SETTING=1\n")
+    assert provider_source.source_digest(module) != a
+    assert provider_source.source_digest(str) == ""
