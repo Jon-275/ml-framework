@@ -1124,6 +1124,25 @@
         "worker-recovery"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "shadow-retraining",
+      "title": "Reconcile synthetic alert revisions and cancel one simulated retrain",
+      "tier": 2,
+      "files": [
+        "examples/shadow_retraining.py",
+        "tests/test_shadow_retraining.py",
+        "docs/monitoring.md",
+        "docs/roadmap/tasks.csv",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q -m \"not network\" tests/test_shadow_retraining.py tests/test_drift_policy.py tests/test_monitoring.py tests/test_roadmap.py",
+      "depends_on": [
+        "drift-policy",
+        "inspect-binary-run",
+        "worker-recovery"
+      ],
+      "timeout": 3600
     }
   ]
 }
