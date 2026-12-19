@@ -44,6 +44,7 @@ when they are built. Time-ordered folds and holdouts need only numpy.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -127,6 +128,60 @@ def _check_lengths(n: int, name: str, values: RowValues | None) -> np.ndarray | 
     if arr.shape[0] != n:
         raise ValueError(f"{name} has {arr.shape[0]} entries but there are {n} rows")
     return arr
+
+
+def _axis_item(value: Any) -> Any:
+    """Preserve exact integer IDs and compare aware clocks by instant, including fold."""
+    if isinstance(value, (list, tuple, dict, set, np.ndarray)) or value is None or value != value:
+        raise ValueError("missing or non-scalar value")
+    if isinstance(value, datetime) and value.utcoffset() is not None:
+        return value.astimezone(UTC)
+    if isinstance(value, np.integer) and not isinstance(value, np.timedelta64):
+        return int(value)
+    if isinstance(value, (float, np.floating)):
+        if not np.isfinite(value):
+            raise ValueError("nonfinite value")
+        return value.item() if isinstance(value, np.floating) else value
+    return value
+
+
+def _axis(n: int, name: str, values: RowValues | None) -> np.ndarray | None:
+    """Validate the time or group axis before any fold feasibility checks.
+
+    Keep native arrays in their original units. A Python sequence needs an
+    object array first, since NumPy inference can merge 1 with "1" or round
+    two large integers to the same float. Never mutate caller-owned inputs.
+    """
+    if values is None:
+        return None
+    if isinstance(values, (str, bytes)) or getattr(values, "ndim", 1) != 1:
+        raise ValueError(f"{name} requires one value per row")
+    if len(values) != n:
+        raise ValueError(f"{name} has {len(values)} entries but there are {n} rows")
+    try:
+        axis = values if isinstance(values, np.ndarray) else np.asarray(values, dtype=object)
+        if axis.ndim != 1 or np.ma.is_masked(axis):
+            raise ValueError("invalid axis")
+        if axis.dtype.kind in "fMm" and not np.isfinite(axis).all():
+            raise ValueError("missing or nonfinite value")
+        if axis.dtype.kind in "biufMmUS":
+            return axis
+        items = [_axis_item(value) for value in axis]
+        # NumPy compares some durations and booleans equal to integer IDs.
+        for kind in ((bool, np.bool_), (np.timedelta64,), (np.datetime64,)):
+            if sum(isinstance(v, kind) for v in items) not in (0, n):
+                raise ValueError("incompatible values")
+        if name == "groups" and any(isinstance(v, str) for v in items):
+            if not all(isinstance(v, (int, str)) for v in items):
+                raise ValueError("incompatible group IDs")
+            # Give numeric IDs their own ordered range before textual IDs.
+            items = [(isinstance(v, str), v) for v in items]
+        ordered = np.empty(n, dtype=object)
+        ordered[:] = items
+        _, ranks = np.unique(ordered, return_inverse=True)
+        return np.asarray(ranks, dtype=np.intp)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"{name} requires comparable, nonmissing scalar values") from None
 
 
 def _can_stratify(y: np.ndarray | None, n_folds: int) -> bool:
@@ -374,9 +429,10 @@ def splits(
         n: Number of rows.
         y: Class labels to stratify by. Leave out for regression targets.
         groups: Entity id per row (e.g. account id). An entity is never on both
-            sides of a split.
-        time: Snapshot time per row (anything sortable). Gives forward-chaining
-            folds; with ``groups`` they are also group-disjoint.
+            sides of a split. Integer and text IDs are distinct.
+        time: One sortable period per row. Aware datetimes are compared in
+            UTC. Use one time representation throughout. With groups, the
+            forward-chaining folds are also group-disjoint.
         label_horizon: Periods past its snapshot that a row's label looks.
             Required with ``time``; training rows whose label window reaches
             the test period are purged. Ignored without ``time``.
@@ -398,8 +454,8 @@ def splits(
     """
     horizon = require_label_horizon(time, label_horizon)
     y_arr = _check_lengths(n, "y", y)
-    group_arr = _check_lengths(n, "groups", groups)
-    time_arr = _check_lengths(n, "time", time)
+    group_arr = _axis(n, "groups", groups)
+    time_arr = _axis(n, "time", time)
 
     if test_size is not None:
         size = _check_test_size(test_size, time_arr is not None)
