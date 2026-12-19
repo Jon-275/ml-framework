@@ -120,14 +120,15 @@ def require_label_horizon(time: RowValues | None, label_horizon: int | None) -> 
     return validate_label_horizon(label_horizon)
 
 
-def _check_lengths(n: int, name: str, values: RowValues | None) -> np.ndarray | None:
-    """Return ``values`` as an array after checking it has one entry per row."""
+def _labels(n: int, values: RowValues | None, *, temporal: bool) -> np.ndarray | None:
+    """Check the row count without reading outcomes on time-based splits."""
     if values is None:
         return None
-    arr = np.asarray(values)
-    if arr.shape[0] != n:
-        raise ValueError(f"{name} has {arr.shape[0]} entries but there are {n} rows")
-    return arr
+    labels = None if temporal else np.asarray(values)
+    count = len(values) if labels is None else len(labels)
+    if count != n:
+        raise ValueError(f"y has {count} entries but there are {n} rows")
+    return labels
 
 
 def _axis_item(value: Any) -> Any:
@@ -464,7 +465,7 @@ def splits(
             per-row values of the wrong length.
     """
     horizon = require_label_horizon(time, label_horizon)
-    y_arr = _check_lengths(n, "y", y)
+    y_arr = _labels(n, y, temporal=time is not None)
     group_arr = _axis(n, "groups", groups)
     time_arr = _axis(n, "time", time)
 

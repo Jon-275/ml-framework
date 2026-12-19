@@ -380,3 +380,28 @@ def test_temporal_holdout_cannot_rescue_an_empty_side_using_labels() -> None:
     with pytest.raises(ValueError, match="y has 3 entries") as err:
         splits(4, time=[1, 1, 0, 0], groups=groups, y=[0, 0, 1], label_horizon=1, test_size=1)
     assert type(err.value) is ValueError
+
+
+@pytest.mark.parametrize("size", [None, 3])
+def test_time_splits_do_not_convert_labels(size: int | None) -> None:
+    periods = np.repeat(np.arange(12), 8)
+    groups = np.tile(np.arange(8), 12)
+    labels = [b"\xff"] * 95 + ["unknown"]
+    baseline = splits(96, time=periods, groups=groups, label_horizon=1, test_size=size)
+    actual = splits(96, time=periods, groups=groups, y=labels, label_horizon=1, test_size=size)
+    assert positions(actual) == positions(baseline)
+
+
+def test_deferred_outcomes_stay_unread() -> None:
+    class Deferred(list[int]):
+        def __iter__(self) -> Iterator[int]:
+            raise AssertionError("outcomes unavailable")
+
+        def __getitem__(self, index: Any) -> Any:
+            raise AssertionError("outcomes unavailable")
+
+    labels = Deferred([0, 1, 0, 1])
+    actual = splits(
+        4, time=[0, 0, 1, 1], groups=[0, 1, 0, 1], y=labels, label_horizon=1, test_size=1
+    )
+    assert positions(actual) == [([0], [3])]
