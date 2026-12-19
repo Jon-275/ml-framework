@@ -33,6 +33,38 @@ is invalid, the row count is unknown. Freezing blocks the whole file until all
 issues are resolved. The corrected file has ten distinct keys. Use those ten
 rows to test data handling only.
 
+## Correct a failed inspection
+
+Read `issues` even when inspection exits successfully. Use the row references
+in the original file before sorting it. Keep the report in the private workspace.
+
+| Report | What to do |
+| --- | --- |
+| `duplicate_key` | Compare `row` with `first_row`. Reconcile every part of the key with the source owner. The first record can have its own errors. |
+| `late_feature` | Obtain the value known at observation time. |
+| `immature_label` | Wait for the full outcome horizon. If the outcome became final after the cutoff, request a later approved extract. |
+| `train_label_too_late` or `validation_label_too_late` | Review the gap before the next partition. The outcome must be final by its start. Keep the recorded times intact. |
+| `count_mismatch` or `total_mismatch` | Reconcile the full source with the owner’s independent records. A file check can fail with zero rejected rows. |
+| `INVALID_CONTRACT` for units | Check the indicated mapping entries. Match any declared feature unit and use UTC for timestamps. Confirm physical units with the owner. The engine cannot infer them from amounts. |
+
+Row 0 refers to the file and row 1 to the header. Blank records take a position.
+A quoted newline inside a value stays in the same record. Mapping paths start
+at index zero, so `fields[2].unit` refers to the third field. A mapping error
+can stop inspection before any CSV record is read. It returns exit code 2 and
+one error on standard error. A completed inspection returns exit code 0.
+
+`issue_counts` groups listed problems by code. One record can have several
+problems and contributes at most once to `rejected_rows`. A structural error
+leaves the input count unknown. The parser lists up to 1,000 structural
+problems. `omitted_issues` counts further problems it detected. The marker
+`CSV_TOO_MANY_ISSUES` is separate from both counts. Parsing can stop early.
+Time checks across partitions wait for a clean file and matching controls.
+
+Timing diagnostics now identify `mature_at` and `fields[i].available_at` in
+the mapping. Update readers that matched raw timing headers such as `Mature`.
+After corrections, inspect again and freeze only when the issue list is empty.
+Preserve prior snapshots and choose a new ID for changed inputs.
+
 ## Compare a model using a larger synthetic example
 
 ```sh

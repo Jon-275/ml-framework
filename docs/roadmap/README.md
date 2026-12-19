@@ -42,7 +42,8 @@ To see a milestone's full scope, filter the task register by its three-character
    one local operator. Confirm service targets before closing M19d. Shared scheduling
    needs its own assessment. [Source reconciliation](../source-reconciliation.md) supports in-memory checks
    and bounded snapshot publication. The [expense adapter](../source-reconciliation.md#qualify-a-consumer-adapter)
-   passed the same synthetic checks as CSV.
+   passed the same synthetic checks as CSV. See how to [correct invalid input](../import-and-export.md#correct-a-failed-inspection)
+   and [review withheld summaries](../profile.md#understand-withheld-summaries).
 4. **Declare the sampling unit.** The [sampling plan](sampling.md) covers the two
    different weighting rules and the next coverage experiment. Use the same paired
    observations for both models.

@@ -24,4 +24,33 @@ ml-delivery --workspace "$w" profile-data --snapshot train --task classification
 - Numeric quartiles require ten observed units and exclude declared identifiers. The class rate uses labeled rows and requires ten units supporting each class. Mixed histories can support both classes. These display thresholds do not establish statistical adequacy or anonymity. Protect all aggregates. Null summaries are unavailable, never zero.
 - Review `blockers` and `warnings` before fitting. A successful profile means the report was computed. It grants no authority. The command never trains, deletes rows, repairs source data or activates a model.
 
+## Understand withheld summaries
+
+Use `support_unit` to tell whether support counts distinct training entities or
+training rows. `issue_counts` reports warnings, blockers and withheld summaries
+separately. A warning and a withheld summary can describe the same limitation.
+Use `guidance` for the next action.
+
+`withheld_by_reason` counts one summary for each withheld set of numeric
+quartiles and one for the classification summary as a whole. These counts
+never tell you how many observations are missing. Identifiers stay hidden.
+For a nonfinite result, review the numeric scale. For low support, collect
+more mature training observations with the owner and profile a new snapshot.
+Keep validation and audit outcomes reserved. The ten-row example in
+[CSV intake](import-and-export.md) has six training entities. Its two warnings
+cover training size and class support. The usage quartiles and class summary
+are withheld.
+
+## Verify the diagnostics
+
+Run `devloop tasks verify --task intake-guidance` in a synced checkout.
+On December 19, 2026 UTC, the automated check at `137dce7` found four issues
+across three rejected rows in the overlapping-error example. Three structural
+issues were omitted from a 1,003-error fixture. Both synthetic timing headers
+that appeared on the parent revision were absent after correction.
+The [tests](../tests/test_intake_guidance.py) check verbose output, failed
+freezes and corrected retries. The grouped fixture with nine supporting
+entities per class withheld the class summary. At ten it displayed it.
+Changing held-out labels and values left the profile unchanged.
+
 Continue with [the offline model and export](import-and-export.md). Keep final outcomes sealed until the release review.
