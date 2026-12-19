@@ -356,3 +356,8 @@ update rolled back the run record.
 The reader checks stored links and files. It cannot authenticate the
 producer, recompute scores or authorize activation. Follow the
 [full trace](#inspect-a-consistent-copy) to check inputs and predictions.
+
+At `064eb35`, 11 cases passed. A newer attempt, closed detail or missing
+detail prevented both success and failure writes. A blank finish time or
+a success carrying an error prevented readback. The prior release
+receipt still matched without changing the archived files.
