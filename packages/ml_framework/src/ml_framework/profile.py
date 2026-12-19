@@ -3,6 +3,7 @@
 import math
 from typing import Any
 
+import numpy as np
 import pandas as pd
 from ml_contracts import DatasetSpec
 
@@ -14,7 +15,13 @@ _MIN_SUPPORT = 10
 
 def _numeric(series: pd.Series) -> list[float] | None:
     """Summarize the middle half of supported numeric observations."""
-    values = [float(x) for x in series.dropna().astype(float).quantile([0.25, 0.5, 0.75])]
+    # Interpolation can overflow even with finite inputs. Report that failure
+    # through the same withheld-summary count under any caller warning policy.
+    try:
+        with np.errstate(over="raise", invalid="raise"):
+            values = [float(x) for x in series.dropna().astype(float).quantile([0.25, 0.5, 0.75])]
+    except FloatingPointError:
+        return None
     return values if all(math.isfinite(x) for x in values) else None
 
 

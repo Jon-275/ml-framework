@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pandas as pd
 import pytest
 from ml_contracts import DatasetSpec
-from ml_contracts.csv_format import MAX_ISSUES
+from ml_contracts.csv_format import MAX_ISSUES, CSVValidationError, parse_csv
 from ml_delivery.cli import main
 from ml_delivery.intake import freeze_data, init_decision, inspect_data
 from ml_framework.data import split_dataset
@@ -92,6 +92,10 @@ def test_file_controls_and_truncated_structure(tmp_path: Path) -> None:
     assert report["rejected_rows"] is report["input_rows"] is None
     assert report["issue_counts"] == {"CSV_FIELD_COUNT": MAX_ISSUES}
     assert report["omitted_issues"] == 3
+    with pytest.raises(CSVValidationError) as error:
+        parse_csv(source.read_bytes())
+    assert f"{MAX_ISSUES + 3} problem" in str(error.value)
+    assert f"and {MAX_ISSUES + 3 - 10} more" in str(error.value)
     assert report["issues"][-1]["code"] == "CSV_TOO_MANY_ISSUES"
     assert not (tmp_path / "snapshots").exists()
 
@@ -229,3 +233,46 @@ def test_suppression_reasons_are_not_class_counts() -> None:
     unlabelled = spec.model_copy(update={"target": None})
     grouped = training_profile(frame, unlabelled, "clustering")
     assert grouped["withheld_by_reason"] == {"identifier": 1, "low_numeric_support": 1}
+
+
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_extreme_values_report_unavailable_quartiles_without_warning() -> None:
+    from ml_contracts import ColumnSpec, SplitSpec
+
+    spec = DatasetSpec(
+        dataset_id="scale",
+        columns=(ColumnSpec(name="id", dtype="integer"), ColumnSpec(name="usage", dtype="float")),
+        features=("usage",),
+        primary_key=("id",),
+        split=SplitSpec(strategy="random"),
+    )
+    frame = pd.DataFrame({"id": list(range(40)), "usage": 1.7e308})
+    train = split_dataset(frame, spec).train
+    frame.loc[frame.id.isin(train.id.iloc[: len(train) // 2]), "usage"] = -1.7e308
+    profile = training_profile(frame, spec, "clustering")
+    assert profile["features"]["usage"]["quartiles"] is None
+    assert profile["withheld_by_reason"] == {"nonfinite_quartiles": 1}
+    assert "scale" in profile["guidance"]["nonfinite_quartiles"]
+
+
+def test_incomplete_snapshot_keeps_error_code(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source, mapping = starter(tmp_path)
+    freeze_data(tmp_path, source, mapping, "new")
+    folder = tmp_path / "snapshots/new"
+    (folder / "manifest.json").unlink()
+    saved = (folder / "data.parquet").read_bytes()
+    error = cli(tmp_path, "freeze-data", capsys, 2)
+    assert (error["code"], error["field"]) == ("SNAPSHOT_NOT_FOUND", "snapshot")
+    assert (folder / "data.parquet").read_bytes() == saved
+    assert not (folder / "manifest.json").exists()
+
+
+def test_missing_dependency_keeps_error_code(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    starter(tmp_path)
+    with patch("pandas.DataFrame.to_parquet", side_effect=ImportError("PRIVATE", name="PRIVATE")):
+        assert cli(tmp_path, "freeze-data", capsys, 2)["code"] == "MISSING_DEPENDENCY"
+    assert not list((tmp_path / "snapshots").iterdir())

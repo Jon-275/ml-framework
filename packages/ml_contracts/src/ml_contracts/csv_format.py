@@ -153,8 +153,10 @@ class CSVValidationError(ValueError):
         self.issues = tuple(issues)
         self.omitted = omitted
         shown = "; ".join(str(issue) for issue in self.issues[:10])
-        more = f" (and {len(self.issues) - 10} more)" if len(self.issues) > 10 else ""
-        super().__init__(f"{source}: {len(self.issues)} problem(s): {shown}{more}")
+        # The truncation marker describes other errors. It is not another problem.
+        count = sum(i.code != "CSV_TOO_MANY_ISSUES" for i in self.issues) + omitted
+        more = f" (and {count - 10} more)" if count > 10 else ""
+        super().__init__(f"{source}: {count} problem(s): {shown}{more}")
 
     @property
     def codes(self) -> tuple[str, ...]:

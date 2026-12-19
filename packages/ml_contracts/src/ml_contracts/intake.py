@@ -89,10 +89,11 @@ class UnitMismatch(SafeValueError):
     def __init__(self, positions: tuple[int, ...]) -> None:
         """Give the operator bounded field references without echoing declared values."""
         self.positions = positions
+        noun = "declaration" if len(positions) == 1 else "declarations"
         fields = ", ".join(f"fields[{i}].unit" for i in positions[:10])
         extra = f" and {len(positions) - 10} more" if len(positions) > 10 else ""
         super().__init__(
-            f"Check {len(positions)} unit declaration(s) at {fields}{extra}. "
+            f"Check {len(positions)} unit {noun} at {fields}{extra}. "
             "Confirm source units with the owner. Match declared feature units "
             "and use UTC for timestamps. No conversion occurs."
         )

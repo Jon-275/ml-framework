@@ -122,6 +122,19 @@ def execute_intake(args: argparse.Namespace) -> None:
         if args.command not in {"inspect-data", "freeze-data", "profile-data"}:
             raise
         # The outer CLI prints a traceback for ordinary exceptions in verbose mode.
+        from ml_adapters.snapshots import SnapshotNotFoundError
+
+        if isinstance(error, SnapshotNotFoundError):
+            raise CLIError(
+                "SNAPSHOT_NOT_FOUND",
+                "Check the snapshot ID and preserve any incomplete files for review.",
+                field="snapshot",
+            ) from None
+        if isinstance(error, ImportError):
+            raise CLIError(
+                "MISSING_DEPENDENCY",
+                "Check the installed packages and sync the locked environment.",
+            ) from None
         if isinstance(error, OSError):
             raise CLIError(
                 "IO_ERROR", "Check file locations, permissions and disk space."
