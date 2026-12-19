@@ -20,6 +20,8 @@ from ml_contracts.cli_convention import make_envelope
 from ml_contracts.errors import WITHHELD, ErrorEnvelope
 from ml_contracts.sqlite import connect_sqlite
 
+from .run_inventory import AttemptInventory
+
 
 def _describe_age(seconds: float) -> str:
     """Compact lock age such as ``45s``, ``3m 4s`` or ``2h 5m``."""
@@ -661,16 +663,31 @@ class RunJournal:
             )
             return RunStart(attempt, None)
 
-    def finish(self, run_id: str, attempt: int, result_json: str) -> None:
-        """Record ``attempt`` of ``run_id`` as succeeded with ``result_json``."""
-        self._finish(run_id, attempt, "succeeded", result_json, None)
+    def finish(
+        self,
+        run_id: str,
+        attempt: int,
+        result_json: str,
+        *,
+        inventory: AttemptInventory | None = None,
+    ) -> None:
+        """Commit the result and any training inventory in one fenced transaction."""
+        if inventory is not None and (inventory.run_id, inventory.attempt) != (run_id, attempt):
+            raise ValueError("inventory identifies another attempt")
+        self._finish(run_id, attempt, "succeeded", result_json, None, inventory)
 
     def fail(self, run_id: str, attempt: int, error: str) -> None:
         """Record ``attempt`` of ``run_id`` as failed with ``error`` (truncated)."""
         self._finish(run_id, attempt, "failed", None, error[:2048])
 
     def _finish(
-        self, run_id: str, attempt: int, state: str, result: str | None, error: str | None
+        self,
+        run_id: str,
+        attempt: int,
+        state: str,
+        result: str | None,
+        error: str | None,
+        inventory: AttemptInventory | None = None,
     ) -> None:
         """Close the current running ``attempt`` of ``run_id`` with ``state``.
 
@@ -678,10 +695,12 @@ class RunJournal:
             ValueError: ``attempt`` is not the current running attempt.
         """
         with self._connect() as connection:
+            binding = inventory.binding if inventory is not None else None
             cursor = connection.execute(
                 """UPDATE runs SET state=?, result_json=?, error=?
-                WHERE run_id=? AND attempts=? AND state='running'""",
-                [state, result, error, run_id, attempt],
+                WHERE run_id=? AND attempts=? AND state='running'
+                AND (? IS NULL OR binding=?)""",
+                [state, result, error, run_id, attempt, binding, binding],
             )
             if cursor.rowcount != 1:
                 raise ValueError("run attempt is not current and running")
@@ -694,6 +713,23 @@ class RunJournal:
             )
             if detail.rowcount != 1:
                 raise ValueError("missing or inconsistent running attempt")
+            if inventory is not None:
+                # Only new training completions supply this record. Opening an older
+                # workspace never fills its history from the current installation.
+                connection.execute(
+                    """CREATE TABLE IF NOT EXISTS run_inventories(
+                       run_id TEXT NOT NULL, attempt INTEGER NOT NULL,
+                       payload TEXT NOT NULL, digest TEXT NOT NULL,
+                       PRIMARY KEY(run_id, attempt),
+                       FOREIGN KEY(run_id, attempt) REFERENCES attempts(run_id, attempt))"""
+                )
+                stored = connection.execute(
+                    """INSERT INTO run_inventories(run_id, attempt, payload, digest)
+                       VALUES (?, ?, ?, ?)""",
+                    [run_id, attempt, inventory.model_dump_json(), inventory.digest()],
+                )
+                if stored.rowcount != 1:
+                    raise ValueError("missing attempt inventory")
 
     def status(self, run_id: str) -> dict[str, object]:
         """The state, attempt count and last error of run ``run_id``.
