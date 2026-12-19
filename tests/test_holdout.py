@@ -9,11 +9,12 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from ml_adapters.registry import ReleaseRegistry
-from ml_contracts import ModelContract, PromotionPolicy
+from ml_contracts import ModelContract, PromotionPolicy, RetrainingNotice
 from ml_delivery.demo import demo_model, demo_policy, synthetic_dataset
 from ml_delivery.public_data import freeze_public
 from ml_delivery.releases import freeze_reference, promote_run
 from ml_delivery.runner import run_experiment
+from ml_delivery.scheduling import Scheduler, ScheduleSpec
 from ml_framework.data import split_dataset
 
 
@@ -214,6 +215,30 @@ def test_incumbent_training_scope(tmp_path: Path, strategy: str, case: str) -> N
     assert prior.active and prior.activated and prior.holdout and prior.holdout.rows == 60
     run_experiment(tmp_path, model, policy, second, "next")
     if strategy == "entity" and case == "returning":
+        notices: list[RetrainingNotice] = []
+
+        class Recorder:
+            def notify(self, notice: RetrainingNotice) -> None:
+                notices.append(notice)
+
+        due = at + timedelta(hours=9)
+        worker = Scheduler(tmp_path, clock=lambda: due, notifier=Recorder())
+        worker.register(
+            ScheduleSpec(
+                schedule_id="check",
+                model=model,
+                policy=policy,
+                source_snapshot=second,
+                starts_at=due,
+                timezone="UTC",
+            )
+        )
+        [alert] = worker.tick()
+        assert alert["state"] == "alert" and alert["code"] == "job_failed"
+        [notice] = notices
+        assert notice.final and notice.next_attempt_at is None
+        assert "fresh split" in notice.message and notice.message == alert["error"]
+        assert Scheduler(tmp_path, clock=lambda: due + timedelta(hours=1)).tick() == []
         db = tmp_path / "control.sqlite"
         for _ in range(2):
             with pytest.raises(ValueError, match="incumbent training entities"):
