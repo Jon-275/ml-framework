@@ -8,6 +8,7 @@ from typing import cast
 import numpy as np
 import pandas as pd
 from ml_contracts import ModelContract
+from numpy.typing import NDArray
 
 from .algorithms import Classifier, make_classifier, probabilities
 from .data import DatasetSplit, keys, normalize_scoring, split_dataset
@@ -21,6 +22,14 @@ class BinaryTraining:
     split: DatasetSplit
     validation_score: float
     baseline_score: float
+
+
+def _fit_classifier(contract: ModelContract, X: pd.DataFrame, y: NDArray[np.int64]) -> Classifier:
+    """Fit the feature pipeline and classifier on the supplied training rows only."""
+    model = make_classifier(contract.algorithm, contract.dataset)
+    with single_threaded():
+        model.fit(X, y)
+    return model
 
 
 def fit_binary(frame: pd.DataFrame, contract: ModelContract) -> BinaryTraining:
@@ -41,11 +50,9 @@ def fit_binary(frame: pd.DataFrame, contract: ModelContract) -> BinaryTraining:
         raise ValueError("training split requires both classes")
     if set(split.validation[spec.target].unique()) != {0, 1}:
         raise ValueError("validation split requires both classes for meaningful average precision")
-    model = make_classifier(contract.algorithm, spec)
     X = split.train[list(spec.features)]
     y = np.asarray(split.train[spec.target], dtype=np.int64)
-    with single_threaded():
-        model.fit(X, y)
+    model = _fit_classifier(contract, X, y)
     baseline = cast(Classifier, DummyClassifier(strategy="prior"))
     baseline.fit(X, y)
     validation = split.validation[list(spec.features)]

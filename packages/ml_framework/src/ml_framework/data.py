@@ -178,7 +178,11 @@ def split_dataset(frame: pd.DataFrame, spec: DatasetSpec) -> DatasetSplit:
         ValueError: Fewer than two training units, or a purge that leaves fewer
             than two training periods or no validation period.
     """
-    frame = normalize(frame, spec)
+    return _partition(normalize(frame, spec), spec)
+
+
+def _partition(frame: pd.DataFrame, spec: DatasetSpec) -> DatasetSplit:
+    """Assign already normalized rows, applying the declared purge once."""
     rng = np.random.default_rng(spec.split.seed)
     if spec.split.strategy == "temporal":
         assert spec.time_column is not None
@@ -245,8 +249,14 @@ def normalize_scoring(frame: pd.DataFrame, spec: DatasetSpec) -> pd.DataFrame:
     """Validate feature/key data without requiring or consuming target values."""
     if spec.target is None:
         return normalize(frame, spec)
+    return normalize(frame.drop(columns=[spec.target], errors="ignore"), scoring_spec(spec))
+
+
+def scoring_spec(spec: DatasetSpec) -> DatasetSpec:
+    """Project the feature and identity schema for target-free inputs."""
+    if spec.target is None:
+        return spec
     payload = spec.model_dump(mode="json")
     payload["columns"] = [column for column in payload["columns"] if column["name"] != spec.target]
     payload["target"] = None
-    scoring_spec = DatasetSpec.model_validate_json(json.dumps(payload))
-    return normalize(frame.drop(columns=[spec.target], errors="ignore"), scoring_spec)
+    return DatasetSpec.model_validate_json(json.dumps(payload))
