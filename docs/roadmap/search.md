@@ -1,0 +1,90 @@
+# Freeze a model search before fitting
+
+Use this M15a design to agree on a comparison before anyone sees scores.
+The application owner chooses the population, metric, baseline and budget.
+The operator records those choices with the source revision, data and
+runtime identities, ordered parameters, complete keys, eligibility times
+and fold membership. Keep identifying records in the
+[private workspace](trust.md). Freeze the record before dispatch.
+
+## Separate selection from later evidence
+
+Use a target-free roster to plan the outer split. Remove gaps and copy
+only retained fit observations into development. A trial receives only
+its training features and labels and its validation features. A separate
+scorer compares predictions to development labels. Give neither one
+a reader, workspace or reference to the reserved data. Refit all
+[transformations](../history.md#compare-the-three-training-paths)
+inside each fold. Whole-panel training and calibration helpers inspect
+rows outside a trial. Keep them out of the search.
+
+Reserve later observations for [calibration](../monitoring.md#check-calibration-on-later-outcomes)
+where applicable and the [final comparison](inference.md). If any trial
+sees reserved information, stop, preserve the evidence, discard the
+selection and obtain a fresh final cohort.
+
+## Frozen synthetic plan
+
+This single-operator exercise uses the engine at `67e4319` on Python
+3.12.16 with the locked dependencies and scikit-learn 1.9.1. Run serially
+with one numerical thread. The split seed is 42. The grid and solver
+are deterministic. The identities below cover different inputs. Split
+membership alone cannot identify changed feature values or labels.
+
+| Input | SHA-256 |
+| --- | --- |
+| Dependency lock | `65bbce22ecd9aa780c6947a3d03caaf2640b1dfde410c78663e40e7e43680784` |
+| Local runtime | `b3a873ca116f4dbc3f07b5d55dc61a03f035a5b42fdda41953a16735ab55def1` |
+| Roster split | `c6aa8485cffb5509365655b5491c43f6b9840c37ac0ed10c07723282ca26f0cf` |
+| Development table and schema | `a0ff4edd4efa1d257c831d5d529578b669a709380b60361e37c13823280ec574` |
+| Starting ridge contract | `a337ca5a3328169a272327d0458efe2d9fbd41ee3b0ac1bf8fba166522dced34` |
+
+The `search-roster` has one observation at midnight UTC per day.
+Period 0 is January 1, 2026. The timestamp `at` is the whole key.
+The last period is 19. Reserve 20% each for validation and final
+review, with a two-period label horizon. Development comprises 0–10,
+gaps are 11 and 15, validation is 12–14 and final is 16–19.
+
+Only development has model data. In `search-panel`, the sole feature
+`x` and target `y` are floating-point period numbers. The feature is
+known at the observation time. The outcome matures 36 hours later.
+Require every training label strictly before the first validation
+instant of its fold. Score both folds when all six labels are mature,
+before period 12. All ranges include their endpoints.
+
+| Fold | Fit | Gap | Score |
+| --- | --- | --- | --- |
+| 1 | 0–3 | 4 | 5–7 |
+| 2 | 0–6 | 7 | 8–10 |
+
+Use the published ridge contract with solver `lsqr`. Prepend the
+[search space](../../packages/ml_framework/src/ml_framework/search_space.py)
+default to the two-point grid. Map only `estimator__alpha` to the contract
+parameter `alpha`. Dispatch 1.0, 0.001 and 100.0 in that order.
+
+Minimize mean absolute error in target units across all six validation
+keys. Give each key equal weight. Compare with each fold's training
+median. Use unrounded scores. Exact ties go to the earlier candidate in
+the frozen list, regardless of completion order. Missing, duplicate,
+unexpected or nonfinite results disqualify the entire candidate.
+Withhold selection if none qualify.
+
+For an independent check let m be the training mean and n the training
+count. Standardization gives the one-feature ridge prediction
+`m + (x − m) × n / (n + alpha)`. Require every prediction and error
+to match within absolute tolerance 1e−12, with zero relative tolerance.
+
+## Account for every start
+
+Allow at most three starts, one per candidate and two fits per start.
+The full exercise has 60 elapsed seconds from first dispatch. Charge
+each start before work. Failures, interruptions and timeouts consume a
+slot. Never launch at or after the deadline. Withhold late results.
+Report completed, failed, interrupted and timed-out starts separately
+with the number of unused slots. Do not replace a failed candidate.
+
+A restart must preserve consumed starts and elapsed time. Stop on a
+changed plan, runtime, fold or input. Retain the original ledger and
+restore the reviewed inputs. Use a separate frozen plan for a changed
+experiment. M15b covers durable resumption and M15c covers the final
+read.
