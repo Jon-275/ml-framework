@@ -5,12 +5,14 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from ml_adapters.artifacts import ArtifactStore
-from ml_adapters.control import saved_run
+from ml_adapters.control import saved_inventory, saved_run
+from ml_adapters.run_inventory import AttemptInventory, RuntimeInventory, capture_inventory
 from ml_contracts import canonical_digest
 
-from .runner import RunResult
+from .runner import RunResult, runtime_digest
 
 
 @dataclass(frozen=True)
@@ -111,3 +113,89 @@ def inspect_run(root: Path, pin: Receipt) -> RunResult:
         raise ValueError(
             f"Run evidence withheld. Check the saved {problem} on an isolated copy."
         ) from None
+
+
+@dataclass(frozen=True)
+class InventoryReview:
+    """Differences from training to the reviewing process. Changed versions are old, new."""
+
+    status: Literal["unknown", "different", "unqualified", "qualified"]
+    added: tuple[tuple[str, str], ...] = ()
+    removed: tuple[tuple[str, str], ...] = ()
+    changed: tuple[tuple[str, str, str], ...] = ()
+    environment: tuple[str, ...] = ()
+
+
+def compare_inventory(
+    saved: AttemptInventory | None,
+    current: RuntimeInventory,
+    *,
+    runtime_matches: bool,
+    attempt_inventory_digest: str | None,
+    qualified_inventory_digest: str | None,
+) -> InventoryReview:
+    """Compare with independent attempt and approved environment digests.
+
+    Qualification only clears the environment check. This does not establish
+    prediction parity, verify an installation's origin or authorize any action.
+    """
+    if attempt_inventory_digest is not None and (
+        saved is None or saved.digest() != attempt_inventory_digest
+    ):
+        raise ValueError("missing or inconsistent pinned inventory")
+    if saved is None:
+        return InventoryReview("unknown")
+    original = saved.inventory
+    before = dict(original.distributions)
+    after = dict(current.distributions)
+    fields = ("implementation", "python", "platform", "machine", "lock_sha256")
+    environment = tuple(k for k in fields if getattr(original, k) != getattr(current, k))
+    if not runtime_matches:
+        environment += ("runtime",)
+    if original == current and not environment:
+        if (
+            original.lock_sha256 is not None
+            and attempt_inventory_digest is not None
+            and original.digest() == qualified_inventory_digest
+        ):
+            return InventoryReview("qualified")
+        return InventoryReview("unqualified")
+    return InventoryReview(
+        "different",
+        added=tuple((k, after[k]) for k in sorted(after.keys() - before.keys())),
+        removed=tuple((k, before[k]) for k in sorted(before.keys() - after.keys())),
+        changed=tuple(
+            (k, before[k], after[k])
+            for k in sorted(before.keys() & after.keys())
+            if before[k] != after[k]
+        ),
+        environment=environment,
+    )
+
+
+def inspect_inventory(
+    root: Path,
+    pin: Receipt,
+    *,
+    attempt_inventory_digest: str | None,
+    qualified_inventory_digest: str | None,
+) -> InventoryReview:
+    """Review one binary run on a trusted stopped copy against the local installation."""
+    result = inspect_run(root, pin)
+    try:
+        saved = saved_inventory(root / "control.sqlite", pin.run_id, pin.attempt)
+        if saved is not None and (
+            saved.binding != pin.binding or saved.result_digest != pin.digest
+        ):
+            raise ValueError
+        if saved is None and attempt_inventory_digest is None:
+            return InventoryReview("unknown")
+        return compare_inventory(
+            saved,
+            capture_inventory(),
+            runtime_matches=runtime_digest() == result.runtime_digest,
+            attempt_inventory_digest=attempt_inventory_digest,
+            qualified_inventory_digest=qualified_inventory_digest,
+        )
+    except (sqlite3.Error, OSError, ValueError, TypeError, RuntimeError, ImportError):
+        raise ValueError("Inventory withheld. Check the saved attempt and installation.") from None

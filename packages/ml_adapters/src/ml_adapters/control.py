@@ -792,12 +792,9 @@ AND r.attempts=(SELECT max(attempt) FROM attempts WHERE run_id=r.run_id)
 """
 
 
-def saved_run(database: Path, run_id: str) -> SavedRun:
-    """Read one finished attempt on a trusted offline copy without upgrading it.
-
-    Never pass a live database. Immutable mode disables change detection
-    and locking. Require a checkpointed copy with no adjacent journals.
-    """
+@contextmanager
+def _checkpoint(database: Path) -> Iterator[sqlite3.Connection]:
+    """Read a private, stopped copy without creating journals or applying migrations."""
     from contextlib import closing
 
     if database.is_symlink() or not database.is_file():
@@ -810,6 +807,16 @@ def saved_run(database: Path, run_id: str) -> SavedRun:
     with closing(connect_sqlite(uri, uri=True, wal=False, timeout=1)) as db:
         if db.execute("PRAGMA user_version").fetchone()[0] not in range(1, CONTROL_VERSION + 1):
             raise ValueError("unsupported control database version")
+        yield db
+
+
+def saved_run(database: Path, run_id: str) -> SavedRun:
+    """Read one finished attempt on a trusted offline copy without upgrading it.
+
+    Never pass a live database. Immutable mode disables change detection
+    and locking. Require a checkpointed copy with no adjacent journals.
+    """
+    with _checkpoint(database) as db:
         matches = db.execute(SAVED_RUN, (run_id,)).fetchmany(2)
         if len(matches) != 1:
             raise ValueError("missing or inconsistent completed attempt")
@@ -822,3 +829,38 @@ def saved_run(database: Path, run_id: str) -> SavedRun:
         ):
             raise ValueError("malformed completed attempt")
         return SavedRun(key, binding, number, payload)
+
+
+def saved_inventory(database: Path, run_id: str, attempt: int) -> AttemptInventory | None:
+    """Read the exact attempt record from a checkpoint. Legacy attempts may lack it."""
+    if type(attempt) is not int or attempt < 1:
+        raise ValueError("invalid inventory attempt")
+    with _checkpoint(database) as db:
+        relation = db.execute(
+            "SELECT type FROM sqlite_schema WHERE name='run_inventories' COLLATE NOCASE"
+        ).fetchall()
+        if not relation:
+            return None
+        if relation != [("table",)]:
+            raise ValueError("invalid inventory table")
+        rows = db.execute(
+            """SELECT payload, digest FROM run_inventories WHERE run_id=? AND attempt=?""",
+            (run_id, attempt),
+        ).fetchmany(2)
+        if not rows:
+            return None
+        if len(rows) != 1:
+            raise ValueError("ambiguous attempt inventory")
+        payload, digest = rows[0]
+        try:
+            record = AttemptInventory.model_validate_json(payload)
+            if (
+                record.run_id != run_id
+                or record.attempt != attempt
+                or record.model_dump_json() != payload
+                or record.digest() != digest
+            ):
+                raise ValueError
+        except (TypeError, ValueError):
+            raise ValueError("invalid attempt inventory") from None
+        return record
