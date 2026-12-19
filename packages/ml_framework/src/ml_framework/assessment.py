@@ -9,11 +9,11 @@ from typing import Annotated, Literal, Self
 
 import numpy as np
 from ml_contracts.base import Contract, Digest, Identifier, PositiveInt, canonical_digest, distinct
-from pydantic import Field, model_validator
+from pydantic import Field, TypeAdapter, model_validator
 
 from .timestamps import EvidenceTime
 
-__all__ = ["Assessment", "Member", "Plan", "Prediction", "compare", "example"]
+__all__ = ["Assessment", "Member", "Plan", "Prediction", "compare", "example", "inspect_report"]
 
 
 class Member(Contract):
@@ -167,6 +167,19 @@ def compare(plan: Plan, rows: tuple[Prediction, ...]) -> Assessment:
         lower_95=lower,
         blockers=tuple(blockers),
     )
+
+
+def inspect_report(plan: Plan, rows: tuple[Prediction, ...], expected_digest: str) -> Assessment:
+    """Replay a development panel against a separately retained assessment digest.
+
+    Raise ValueError for invalid inputs or a changed result. This checks the entire
+    calculation, including blockers. It cannot establish provenance or an audit seal.
+    """
+    TypeAdapter(Digest).validate_python(expected_digest, strict=True)
+    result = compare(plan, rows)
+    if result.digest() != expected_digest:
+        raise ValueError("assessment digest mismatch")
+    return result
 
 
 def example() -> tuple[Plan, tuple[Prediction, ...]]:

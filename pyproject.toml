@@ -1,6 +1,6 @@
 [project]
 name = "ml-framework-workspace"
-version = "0.1.2.dev0"
+version = "0.2.0.dev0"
 requires-python = ">=3.12,<3.13"
 license = "Apache-2.0"
 dependencies = ["ml-delivery[forecast]", "ml-adapters[requests]"]
@@ -95,6 +95,12 @@ layers = [
     "ml_framework",
     "ml_contracts | ml_http",
 ]
+
+[[tool.importlinter.contracts]]
+name = "Keep operational dependencies out of the engine"
+type = "forbidden"
+source_modules = ["ml_framework"]
+forbidden_modules = ["ml_http", "ml_contracts.sqlite", "ml_contracts.cli"]
 
 [tool.mypy]
 python_version = "3.12"

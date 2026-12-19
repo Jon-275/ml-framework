@@ -31,7 +31,7 @@ from .promotion import (
 from .retraining import LogNotifier, RetrainingConfig, RetrainingNotice, RetrainingNotifier
 from .serialization import load_contract, schema_document
 
-__version__ = "0.1.2.dev0"
+__version__ = "0.2.0.dev0"
 __all__ = [
     "AlgorithmSpec",
     "ColumnSpec",

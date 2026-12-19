@@ -287,3 +287,49 @@ def test_prevalidated_predictions_need_no_json_reparse(monkeypatch: pytest.Monke
     bad = rows[0].model_copy(update={"candidate": float("nan")})
     with pytest.raises(ValueError):
         audit.compare(plan, (bad, *rows[1:]))
+
+
+def test_inspect_replays_complete_calculation_without_claiming_rows(tmp_path: Path) -> None:
+    from ml_framework.assessment import inspect_report
+
+    plan, rows = audit.example()
+    original = audit.compare(plan, rows)
+    assert inspect_report(plan, rows[::-1], DEMO) == original
+    changed = rows[0].model_copy(update={"key": rows[1].key})
+    with pytest.raises(ValueError, match="exactly once"):
+        inspect_report(plan, (changed, *rows[1:]), DEMO)
+    for field, value in (("gain", 1.0), ("blockers", ("unverified",)), ("lower_95", -1.0)):
+        forged = original.model_copy(update={field: value})
+        with pytest.raises(ValueError, match="digest mismatch"):
+            inspect_report(plan, rows, forged.digest())
+    with pytest.raises(ValueError, match="digest mismatch"):
+        inspect_report(plan.model_copy(update={"min_units": 10}), rows, DEMO)
+    changed = rows[0].model_copy(update={"reference": 0.1234})
+    with pytest.raises(ValueError, match="digest mismatch"):
+        inspect_report(plan, (changed, *rows[1:]), DEMO)
+    with pytest.raises(ValueError):
+        inspect_report(plan, rows, "")
+    key = audit.freeze(tmp_path, plan)
+    assert audit.evaluate(tmp_path, key, rows) == original
+    db_path = tmp_path / "assessments" / "audit.sqlite"
+    with closing(connect_sqlite(db_path)) as db, db:
+        db.execute("DELETE FROM claims WHERE member=(SELECT min(member) FROM claims)")
+    assert inspect_report(plan, rows, DEMO) == original
+    with pytest.raises(ValueError, match="no matching audit seal"):
+        audit.inspect_result(tmp_path, DEMO)
+
+
+def test_ml_dependencies_include_current_build_and_exclude_other_minor_lines() -> None:
+    from importlib import metadata
+
+    from packaging.requirements import Requirement
+    from packaging.version import Version
+
+    for name in ("ml-delivery", "ml-framework", "ml-adapters", "ml-contracts", "ml-http"):
+        version = Version(metadata.version(name))
+        for line in metadata.requires(name) or ():
+            dep = Requirement(line)
+            if dep.name.startswith("ml-"):
+                assert dep.specifier.contains(version, prereleases=True)
+                assert not dep.specifier.contains("0.1.2.dev0", prereleases=True)
+                assert not dep.specifier.contains("0.3.0")

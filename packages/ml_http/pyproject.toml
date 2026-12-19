@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ml-http"
-version = "0.1.2.dev0"
+version = "0.2.0.dev0"
 description = "One outbound HTTP client: deadlines, jittered retries, circuit breakers, https only"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
