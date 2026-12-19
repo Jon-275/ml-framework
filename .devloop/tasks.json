@@ -798,6 +798,24 @@
         "snapshot-manifests"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "vintage-backtest",
+      "title": "Compare fiscal forecasts at historical issue times",
+      "tier": 1,
+      "files": [
+        "docs/roadmap/forecasting.md",
+        "docs/roadmap/tasks.csv",
+        "packages/ml_framework/src/ml_framework/vintage_backtest.py",
+        "tests/test_vintage_backtest.py",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q -m \"not network\" tests/test_vintage_backtest.py tests/test_fiscal_periods.py tests/test_forecasting.py tests/test_forecast_releases.py tests/test_reference_protocols.py tests/test_consumer_interfaces.py tests/test_roadmap.py",
+      "depends_on": [
+        "fiscal-periods",
+        "shared-training"
+      ],
+      "timeout": 3600
     }
   ]
 }
