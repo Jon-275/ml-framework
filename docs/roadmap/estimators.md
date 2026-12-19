@@ -171,6 +171,11 @@ approved = Provider("local-ridge", "regression", "example-models", "1.0", "examp
 register_provider(approved)
 ```
 
+Use an unpacked wheel with a complete `RECORD` and ordinary files under
+one installation root. Include SHA-256 hashes and sizes for all payload
+files. Keep the target package and defining class in that wheel.
+Links, namespace packages and paths outside the root are unsupported.
+
 Register once before starting workers. Registration rereads the entries,
 checks the normalized distribution name, version, target and task, and
 requires version metadata for scikit-learn, joblib and threadpoolctl. Construction still
@@ -201,6 +206,27 @@ no new registration. The locked checkout reported
 zero declarations. These checks cover discovery and registration. M13c
 covers independent wheel installation, prediction parity and model reuse.
 
+### Decide when to start a new run
+
+Registration verifies the installed payload against the declaring
+wheel's inventory. The registered fingerprint binds the class to sorted
+relative paths and actual file contents, including sibling modules and
+data. It excludes the wheel's `.dist-info` directory and `__pycache__`.
+Discovery alone does not perform these checks. On a registration failure,
+restore the reviewed installation and restart. Check the inventory,
+file access and import paths before retrying.
+
+Keep dependencies pinned. Use clean installations and prevent other
+modules from shadowing packaged code. This check assumes a complete,
+trusted inventory. It cannot detect arbitrary unlisted files, external
+state, stale bytecode or changes in a running process. Direct registry
+calls retain their previous fingerprint rules.
+
+Framework source and all registered providers contribute to runtime
+identity. Even a change unrelated to your model can block reuse.
+Preserve the receipt and its environment. Restore the original trusted
+environment for historical replay, or qualify changes under a new ID.
+
 ## Qualify an installed estimator
 
 Use this [local wheel exercise](../../tests/test_estimator_wheel.py) to
@@ -222,7 +248,8 @@ For each integer key i from 0 to 79, the feature is i and the target is
 the last 16. The training target mean is 123.5. The standardized feature
 is (i − 23.5) / √((48² − 1) / 12). Add that feature and the shift below
 to the training mean. Check every key and prediction within absolute error
-1e−12. Scoring all rows checks readback only.
+1e−12. Compare the mean absolute error on keys 48 through 63 against
+the same calculation. Scoring all rows checks readback only.
 
 | Check | Change from the original | Shift | Expected result |
 | --- | --- | --- | --- |
@@ -230,23 +257,32 @@ to the training mean. Check every key and prediction within absolute error
 | Reinstall | Rebuild the same source in a fresh environment | 5 | Reuse the receipt with one attempt |
 | Configuration | Set offset to 9 | 9 | Refuse the original ID and fit under a new ID |
 | Implementation | Add 2 inside the prediction method, keeping version 1.0 | 7 | Refuse the original ID and fit under a new ID |
-| Incompatible version | Install 2.0 | Withheld | Refuse the old provider selection and the old model contract |
+| Module setting | Add 1 outside the class | 6 | Refuse the original ID and fit under a new ID |
+| Sibling module | Add 3 in a separate installed file | 8 | Refuse the original ID and fit under a new ID |
+| Incompatible version | Install 2.0 | Withheld | Reject the old selection, refuse replay and fail a fresh attempt without rows |
 
 Replacing the configuration run's rows with the original 80 rows must
-also fail readback. Restore the verified rows before retrying. If any
+also fail readback. The test restores its disposable rows before retrying. If any
 check disagrees, retain the failed evidence privately, restore the
 reviewed environment and repeat the exercise in a fresh workspace.
 Use a new ID when inputs change. Load only artifacts from a trusted
 source under a compatible runtime. A matching digest cannot establish
 who built a wheel or make serialized models safe.
 
-On December 19, 2026 UTC, the local engineering review at `6821f14`
-passed all 78 focused checks. Each row above matched the expected result.
-Only the configuration change altered the model digest. Only the code
-change altered the class fingerprint and runtime digest among the three
-fitted variants. The original replay remained intact after the stale-row
-challenge and the version refusal. The saved bike model spellings
-`sklearn.ridge` and `sklearn.random-forest-regressor` gave identical
-predictions to their respective canonical names on this synthetic panel.
-Their contract digests remained distinct. This qualifies the tested
-wheel and aliases in this environment only.
+### M13c verification
+
+On December 19, 2026 UTC, the first 78 local checks at `6821f14` passed
+for a change inside the prediction method. A separate review changed
+a module setting without changing the method. The old receipt was
+reused even though all 80 new predictions differed.
+
+After the repair at `9abe281`, local engineering review passed all 87
+focused checks. Each case above matched its expected result. Across
+five successful fits, only the configuration change altered the model
+digest. The three code changes each altered the registered fingerprint
+and runtime digest. All used the same validation panel. The original
+receipt replayed with one attempt after the stale rows and version
+challenges. Both saved bike spellings, `sklearn.ridge` and
+`sklearn.random-forest-regressor`, produced the same predictions as their
+canonical names on this synthetic panel. Their contract digests remained
+distinct. This qualifies the tested wheel and aliases in this environment.
