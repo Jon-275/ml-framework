@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO
 
+from ml_contracts import Contract
 from ml_contracts.cli_convention import make_envelope
 from ml_contracts.errors import WITHHELD, ErrorEnvelope
 from ml_contracts.sqlite import connect_sqlite
@@ -667,14 +668,32 @@ class RunJournal:
         self,
         run_id: str,
         attempt: int,
-        result_json: str,
+        result_json: str | Contract,
         *,
         inventory: AttemptInventory | None = None,
     ) -> None:
-        """Commit the result and any training inventory in one fenced transaction."""
-        if inventory is not None and (inventory.run_id, inventory.attempt) != (run_id, attempt):
-            raise ValueError("inventory identifies another attempt")
-        self._finish(run_id, attempt, "succeeded", result_json, None, inventory)
+        """Commit a training contract and matching inventory, or a legacy string alone.
+
+        Pass the contract itself for training. A string lacks the type needed to
+        check its digest. A mismatched pair raises ValueError before any write.
+        """
+        if inventory is None:
+            if not isinstance(result_json, str):
+                raise ValueError("typed result requires an inventory")
+            payload = result_json
+        else:
+            if not isinstance(result_json, Contract):
+                raise ValueError("inventory requires a typed result")
+            if (inventory.run_id, inventory.attempt) != (run_id, attempt):
+                raise ValueError("inventory identifies another attempt")
+            # Check the exact bytes being saved, including any mutable nested values.
+            payload = result_json.model_dump_json()
+            checked = type(result_json).model_validate_json(payload)
+            if checked.model_dump().get("run_id") != run_id:
+                raise ValueError("result belongs to another run")
+            if checked.digest() != inventory.result_digest:
+                raise ValueError("inventory result digest does not match")
+        self._finish(run_id, attempt, "succeeded", payload, None, inventory)
 
     def fail(self, run_id: str, attempt: int, error: str) -> None:
         """Record ``attempt`` of ``run_id`` as failed with ``error`` (truncated)."""
