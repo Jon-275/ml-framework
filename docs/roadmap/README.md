@@ -15,7 +15,7 @@ in consumers. Keep the statistical core independent of scheduling, delivery and 
 | Which files passed locally and how to recover | [1.0.0 local decision](stable.md) |
 
 The [architecture review](../engine-review.md) and [test results](../engine-evidence.md)
-describe the starting point. Version 0.1.1 is the released baseline. M01 and M02 have local
+describe the starting point. Version 0.1.1 was the previous prerelease. M01 and M02 have local
 evidence. The assessment includes the engine changes, so the work sequence differs from commit order.
 
 From the repository root after `uv sync --locked`, use the project’s Python 3.12 environment.
@@ -67,13 +67,13 @@ policy and independent checks. Production use and publication require separate d
 
 ## Current decisions
 
-1. **Qualify 0.1.2.** The [local candidate](0.1.2.md) addresses scheduler conflicts,
-   validation across snapshots and comparison performance. Check the package and consumer
-   rehearsals before publication. Keep the current consumer version until its own review.
-2. **Check the 0.2 API.** The [independent budget replay](pilots.md) and
+1. **Use the [1.0.0 release](https://github.com/Jon-275/ml-framework/releases/tag/v1.0.0).**
+   Check the [support and recovery policy](stable.md) before installation. The release
+   includes the [scheduler and comparison work](0.1.2.md) and eight later stages.
+2. **Keep GTM pinned.** The [independent budget replay](pilots.md) and
    [consumer upgrade rehearsal](upgrade.md) passed locally. GTM needs a separate
    dependency update. Check the [supported interfaces](interfaces.md) and
-   [workspace access policy](trust.md) before using the development packages.
+   [workspace access policy](trust.md) before any migration.
 3. **Keep local operation simple.** The [scheduler trial](storage.md) favors SQLite for
    one local operator. Compare [Mac measurements](storage.md#mac-reference-for-one-local-job) by data size. Shared scheduling
    needs its own assessment. [Source reconciliation](../source-reconciliation.md) supports in-memory checks
@@ -173,9 +173,29 @@ Run focused checks while iterating, then full Devloop verification. Push only af
 authorization, once per review round. Keep required checks. Record cumulative remote job seconds in
 ci_seconds and published review rounds in rounds per version. Blank means unknown. Include retries.
 
-Work can overlap across releases. A release enters Review only after all its work is Done and all
-earlier publications have receipts. Held flags a direct hold. Waiting covers other unfinished gates.
-The release owner checks the gate and rollback against the exact revision, then records
-`v0.1.2@abcdef1` (substitute the actual version and published Git revision) only after verifying
-the remote tag, release and downloaded files against their checksums. Recorded reflects the owner’s
-confirmation. This plan grants no authority to publish, write to live systems or upgrade consumers.
+## Publication record
+
+On 2026-12-19 UTC the owner consolidated the nine development stages
+from 0.1.2 through 0.9.0 into [v1.0.0](https://github.com/Jon-275/ml-framework/releases/tag/v1.0.0)
+in the private repository. This publication decision is separate from the earlier
+consumer signature waiver. The release tag resolves to `ef80989fa6c68e02eb1071ba31c87224e9641c9a`.
+The [verification record](stable.md) followed the package revision. Consumer pins
+and deployment permissions are unchanged.
+
+Each included row points to 1.0.0 through `included_in`. Only 1.0.0 has a receipt.
+No separate tag or package was issued for those nine stages. The release check
+downloaded the five wheels, five source archives and SHA256SUMS. All ten filenames
+and file digests matched the `direct/` entries of the [reviewed manifest](stable-sha256.txt)
+after removing the directory prefix. The local constraints file stays in the build.
+GitHub generates its own repository archives separately.
+
+The register counts one published review round for [the integration PR](https://github.com/Jon-275/ml-framework/pull/15).
+Its 714 job seconds cover the verification workflow on the PR and the merge
+through publication. This excludes automated dependency graph updates and subsequent
+record maintenance. These durations measure elapsed job time, not billed usage.
+
+The checker validates consistency offline. Historical releases without inclusion
+markers require completed work and receipts in sequence. The consolidated case
+requires all tasks complete and the exact verified release revision. Before adding
+a receipt, verify the tag, published release and downloaded files on GitHub.
+Preserve existing receipts. Publish corrections under a new version.

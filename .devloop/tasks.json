@@ -1268,6 +1268,23 @@
         "candidate-qualification"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "consolidated-publication",
+      "title": "Record one verified GitHub release for the nine development stages",
+      "tier": 1,
+      "files": [
+        "scripts/roadmap.py",
+        "tests/test_roadmap.py",
+        "docs/roadmap/README.md",
+        "docs/roadmap/releases.csv",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked --offline python -m pytest -q -m \"not network\" tests/test_roadmap.py tests/test_stable_proposal.py",
+      "depends_on": [
+        "stable-proposal"
+      ],
+      "timeout": 3600
     }
   ]
 }
