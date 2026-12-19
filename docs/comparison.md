@@ -162,3 +162,28 @@ Both checks must pass before output. A different reference, weighting, horizon m
 group requirement or threshold blocks joint display. Review each receipt separately
 if the designs differ. Separate panels cannot establish a paired improvement.
 Never evaluate consumed observations again to restore a missing seal.
+
+## Check for harm within groups
+
+Use the development engine's [group checks](../packages/ml_framework/src/ml_framework/group_assessment.py)
+before relying on a favorable average. Before fitting, freeze the plan and
+retain the digest of a `GroupPolicy` containing that plan's digest, a justified
+independence assumption and one loss increase limit per required group. Use
+the metric's units. A zero limit permits no observed increase.
+
+Use `describe_groups(plan, rows)` to find missing keys and overlapping units.
+Every required or observed group appears. Counts across groups can overlap.
+Average within each entity first. Incomplete panels have no overall result.
+Confirm independence explicitly only if supported by the design.
+
+For a complete panel supply the original policy, its retained digest, the
+independently retained result digest and the actual number of looks to
+`review_groups`. Use `ml_delivery.brief.group_brief` to display that review.
+A gain equal to the negative limit is allowed. Inadequate support, repeated
+looks, a breached limit or an overall blocker withholds the recommendation.
+The caller must track looks across workspaces. These descriptive checks
+cannot establish separate group effects or permit activation.
+
+In the [60-entity example](../tests/test_group_assessment.py), average Brier
+loss falls by 0.15 but rises by 0.75 for six entities. With a zero limit,
+keep the reference. Preserve the original assessment unchanged.

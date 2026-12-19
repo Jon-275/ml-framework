@@ -9,6 +9,7 @@ from ml_contracts.base import canonical_digest
 from ml_contracts.evidence_descriptor import EvidenceDescriptor
 from ml_contracts.staging import Evidence, Score, batch_digest
 from ml_framework.evidence import describe_assessment
+from ml_framework.group_assessment import GroupReview
 
 from .assessment import Assessment, Member, Plan, Prediction, _read, compare, inspect_result
 from .demand_pilot import DemandPilot, verify_pilot
@@ -221,4 +222,22 @@ def portfolio(pilots: Sequence[DemandPilot]) -> str:
         reasons = (*pilot.blockers, *result.blockers)
         lines.append("Hold. " + ", ".join(reasons) if reasons else "Ready for independent review.")
         lines.append(f"Panel `{pilot.panel_digest}`. Result `{result.digest()}`.")
+    return "\n".join(lines) + "\n"
+
+
+def group_brief(review: GroupReview) -> str:
+    """Summarize a computed group safeguard for human review only."""
+    lines = ["Group safeguards have no activation authority."]
+    limits = dict(review.policy.limits)
+    for group in review.report.groups:
+        limit = str(limits[group.name]) if group.name in limits else "undeclared"
+        gain = "unknown" if group.gain is None else str(group.gain)
+        lines.append(
+            f"{group.name} — {group.units} units, {group.rows} rows, "
+            f"{len(group.excluded_keys)} excluded, gain {gain}, harm limit {limit}."
+        )
+    if review.blockers:
+        lines.append("Withhold. " + ". ".join(review.blockers) + ".")
+    else:
+        lines.append("No declared limit exceeded in this comparison.")
     return "\n".join(lines) + "\n"
