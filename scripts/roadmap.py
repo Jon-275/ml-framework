@@ -24,7 +24,11 @@ def read(name: str, required: str, optional: str = "") -> list[Row]:
     fields = (required + " " + optional).split()
     with (ROOT / f"{name}.csv").open(encoding="utf-8", newline="") as stream:
         records = csv.reader(stream, strict=True)
-        require(next(records, []) == fields, name + " header")
+        header = next(records, [])
+        if name == "releases" and header == fields[:-1]:
+            # Historical registers predate the owner's consolidation decision.
+            fields = header
+        require(header == fields, name + " header")
         result = []
         for number, values in enumerate(records, 2):
             where = f"{name} row {number}"
@@ -78,7 +82,9 @@ def summarize(rows: list[Row]) -> Row:
 def load() -> tuple[list[Row], list[Row]]:
     """Verify scope and derive task readiness and release sequencing independently."""
     milestones = read("milestones", "id phase title baseline outcome risk recovery count")
-    releases = read("releases", "version title owner gate rollback", "receipt ci_seconds rounds")
+    releases = read(
+        "releases", "version title owner gate rollback", "receipt ci_seconds rounds included_in"
+    )
     tasks = read(
         "tasks",
         "id version priority owner status depends low high title scope acceptance proof",
@@ -133,7 +139,15 @@ def resolve_dependencies(tasks: list[Row]) -> None:
 
 
 def resolve_releases(releases: list[Row], tasks: list[Row]) -> None:
-    """Require closed work and sequential receipts before recording publication."""
+    """Preserve sequential releases and allow the single approved 1.0 consolidation."""
+    included = [r.get("included_in", "") for r in releases]
+    if any(included):
+        require(
+            included == ["1.0.0"] * 9 + [""]
+            and releases[-1]["receipt"] == "v1.0.0@ef80989fa6c68e02eb1071ba31c87224e9641c9a"
+            and all(t["status"] == "Done" for t in tasks),
+            "releases consolidation",
+        )
     previous = True
     for r in releases:
         version = r["version"]
@@ -144,6 +158,13 @@ def resolve_releases(releases: list[Row], tasks: list[Row]) -> None:
         r["state"] = "Review" if complete else "Waiting"
         if any(t["state"] == "Held" for t in group):
             r["state"] = "Held"
+        if r.get("included_in"):
+            require(
+                not any(r[field] for field in ("receipt", "ci_seconds", "rounds")),
+                "releases included stage " + version,
+            )
+            r["state"] = "Included in 1.0.0"
+            continue
         if r["receipt"]:
             require(
                 complete

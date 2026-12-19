@@ -47,6 +47,7 @@ def plan(tmp_path: Path) -> Path:
     releases = rows(tmp_path, "releases")
     for release in releases:
         release.update(receipt="", ci_seconds="", rounds="")
+        release.pop("included_in", None)
     save(tmp_path, "releases", releases)
     return tmp_path
 
@@ -227,3 +228,78 @@ def test_application_decisions_unlock_installation_only(plan: Path, application:
     next(t for t in tasks if t["id"] == application).update(status="Planned", evidence="")
     save(plan, "tasks", tasks)
     assert "M28c" not in run(plan, "--ready").stdout
+
+
+@pytest.fixture
+def consolidated(plan: Path) -> Path:
+    """Build a private register independently of the real release receipt."""
+    tasks = rows(plan, "tasks")
+    for task in tasks:
+        task.update(status="Done", evidence=task["proof"] + "@abcdef1")
+    save(plan, "tasks", tasks)
+    releases = rows(plan, "releases")
+    for stage in releases[:-1]:
+        stage["included_in"] = "1.0.0"
+    releases[-1].update(included_in="", receipt="v1.0.0@ef80989fa6c68e02eb1071ba31c87224e9641c9a")
+    save(plan, "releases", releases)
+    return plan
+
+
+def test_one_consolidated_publication(consolidated: Path) -> None:
+    result = run(consolidated)
+    assert result.returncode == 0 and result.stdout == run(consolidated).stdout
+    lines = result.stdout.splitlines()
+    assert len(lines) == 11 and lines[0].startswith("81/81 done")
+    assert all("Included in 1.0.0" in row for row in lines[1:10])
+    assert lines[-1].split()[:2] == ["1.0.0", "Recorded"]
+
+
+@pytest.mark.parametrize(
+    ("index", "field", "value"),
+    [
+        (0, "included_in", ""),
+        (8, "included_in", "PRIVATE"),
+        (2, "included_in", "0.4.0"),
+        (-1, "included_in", "1.0.0"),
+        (0, "receipt", "v0.1.2@abcdef1"),
+        (3, "ci_seconds", "42"),
+        (0, "rounds", "1"),
+        (-1, "rounds", "-1"),
+        (-1, "receipt", ""),
+        (-1, "receipt", "v1.0.0@ef80989"),
+        (-1, "receipt", "v1.0.0@" + "a" * 40),
+        (-1, "receipt", "v0.9.0@" + "a" * 40),
+    ],
+)
+def test_reject_mixed_releases(consolidated: Path, index: int, field: str, value: str) -> None:
+    releases = rows(consolidated, "releases")
+    releases[index][field] = value
+    save(consolidated, "releases", releases)
+    result = run(consolidated)
+    assert result.returncode and not result.stdout
+    assert "releases" in result.stderr and "PRIVATE" not in result.stderr
+
+
+@pytest.mark.parametrize("key", ["M06c", "M28d"])
+def test_inclusion_requires_completed_work(consolidated: Path, key: str) -> None:
+    tasks = rows(consolidated, "tasks")
+    next(t for t in tasks if t["id"] == key).update(status="Planned", evidence="")
+    save(consolidated, "tasks", tasks)
+    result = run(consolidated)
+    assert result.returncode and not result.stdout and "releases" in result.stderr
+
+
+def test_real_publication_record() -> None:
+    """Only the reviewed release has a receipt or attributable CI usage."""
+    releases = rows(ROOT, "releases")
+    assert len(releases) == 10
+    for stage in releases[:-1]:
+        assert stage["included_in"] == "1.0.0"
+        assert not any(stage[k] for k in ("receipt", "ci_seconds", "rounds"))
+    final = releases[-1]
+    assert final["receipt"] == "v1.0.0@ef80989fa6c68e02eb1071ba31c87224e9641c9a"
+    assert not final["included_in"] and final["ci_seconds"] == "714" and final["rounds"] == "1"
+    result = run(ROOT)
+    assert result.returncode == 0
+    assert result.stdout.count("Included in 1.0.0") == 9
+    assert result.stdout.count("Recorded") == 1 and "81/81 done" in result.stdout
