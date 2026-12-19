@@ -99,3 +99,70 @@ identity. Incomplete revisions, ambiguous times and unit changes were
 refused. Unknown field names stayed out of validation messages and
 structured error paths. The existing balanced-grid runner is unchanged. This exercise
 confers no financial approval and tests no fiscal forecasting method.
+
+## Compare forecasts at past issue times
+
+Use [compare_vintages](../../packages/ml_framework/src/ml_framework/vintage_backtest.py)
+on a private development extract. A vintage is the set of versions
+available at one issue time. Keep any reserved evaluation data separate.
+This calculation runs in memory and writes no model or release.
+
+1. Set up the fiscal calendar and close history above. Choose consecutive
+   training periods and a season length in fiscal periods. Include at
+   least two seasons in the training window.
+2. For each `Origin`, supply `issued_at`, the last training period
+   `training_end` and `first_target`. Advance issue times and training
+   ends. Keep target windows in order without overlap.
+3. Put the origins in a `VintagePlan` with one `window`, `season` and
+   `horizon`. Supply `revisions` as a tuple of target close versions in
+   issue order, then horizon order. Set a separate review `cutoff`.
+4. Compare the three predictions in each matched row with its pinned
+   actual. Subtract actual from prediction for signed error. Keep the
+   calendar, plan, pins, environment and approved input snapshot with
+   the private result. Check each fold's training, forecast and review
+   digests separately from the full source digest.
+
+Horizon one means the first target. The forecast lead counts every
+calendar step since training ended. Skip no steps for unpublished
+periods. For each series, naive repeats the last training amount.
+Seasonal repeats the last cycle at the target's position. Drift adds
+the average change per period from the first to last training value
+for each step of lead. Keep fractions of a minor unit without rounding.
+The scale is the mean absolute change over one season in training.
+Count rows with zero scale in `zero_scale_rows`. Keep their raw errors
+and withhold any division by that scale.
+
+### Check the synthetic comparison
+
+From the locked checkout, run the [worked example](../../tests/test_vintage_backtest.py).
+
+```sh
+uv run --locked python -m pytest -q tests/test_vintage_backtest.py
+```
+
+The calendar starts January 1, 2025 UTC and repeats four, four and
+five weeks. Each close becomes available one day after period end.
+Use four training periods, a two-period season and two targets per
+issue. Issue one day before P6, P8 and P10. The first issue uses
+P1 through P4. P5 has yet to close, so P6 and P7 have leads two and
+three. Series A starts at 10, 20, 16 and 28 cents. Its drift is six
+cents per step. The seasonal scale is (6 + 8) / 2 = 7 cents.
+
+| Target | Actual | Naive | Seasonal | Drift | Drift error |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| P6 | 38 | 28 | 28 | 40 | +2 |
+| P7 | 50 | 28 | 16 | 46 | −4 |
+
+Across both series, expect 12 matched rows, 36 predictions and no
+missing pairs. Two first-issue rows for series B have zero scale.
+A P6 correction known exactly at issue two changes that fit. One
+microsecond later it first enters issue three. Neither changes issue
+one. A revised P11 review changes the selected actual and leaves all
+forecasts intact.
+
+If any required close, pin or prediction fails, withhold the whole
+comparison. Check the private source and cutoffs. Replay the original
+before running a correction separately. Keep the regular-grid runner
+for its existing models and receipts. These fiscal comparisons are
+descriptive. They provide no interval, promotion decision or financial
+approval. See the [limits on inference](inference.md).
