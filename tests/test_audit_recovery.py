@@ -119,3 +119,87 @@ def test_abort_at_every_statement(tmp_path: Path) -> None:
                 db.execute("DROP TRIGGER fail")
                 db.execute("DROP TABLE progress")
     assert assessment.evaluate(tmp_path, key, rows).digest() == EXAMPLE_RESULT
+
+
+def test_recover_from_plan_only(tmp_path: Path) -> None:
+    """Repeat from a different interpreter without opening the panel or refitting."""
+    import json
+
+    plan, rows = assessment.example()
+    key = assessment.freeze(tmp_path, plan)
+    with patch.object(assessment, "_save", side_effect=OSError), pytest.raises(OSError):
+        assessment.evaluate(tmp_path, key, rows)
+    call = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "ml_delivery.cli",
+            "--workspace",
+            str(tmp_path),
+            "recover-assessment",
+            "--plan",
+            key,
+        ],
+        check=True,
+        capture_output=True,
+    )
+    assert json.loads(call.stdout)["candidate"] == EXAMPLE_RESULT
+    out = tmp_path / "assessments/results" / EXAMPLE_RESULT
+    before = out.stat()
+    with patch.object(assessment, "compare", side_effect=AssertionError):
+        assert assessment.recover(tmp_path, key) == assessment.inspect_result(
+            tmp_path, EXAMPLE_RESULT
+        )
+    assert before.st_ino == out.stat().st_ino
+    assert out.read_bytes() == assessment.compare(plan, rows).model_dump_json().encode()
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "DELETE FROM claims WHERE rowid=1",
+        "UPDATE claims SET plan='other' WHERE rowid=2",
+        "UPDATE claims SET result=NULL WHERE rowid=3",
+        "INSERT INTO claims SELECT 'extra',plan,result FROM claims LIMIT 1",
+        "UPDATE reports SET checksum='bad'",
+        "UPDATE reports SET body=x'21'",
+        "DELETE FROM reports",
+        "INSERT INTO historical_reports SELECT plan,result FROM reports",
+        "PRAGMA user_version=0",
+    ],
+)
+def test_invalid_seal_never_exports(tmp_path: Path, statement: str) -> None:
+    """Incomplete or mixed claims and missing evidence prevent all disclosure."""
+    plan, rows = assessment.example()
+    key = assessment.freeze(tmp_path, plan)
+    assessment.evaluate(tmp_path, key, rows)
+    out = tmp_path / "assessments/results" / EXAMPLE_RESULT
+    with closing(connect_sqlite(tmp_path / "assessments/audit.sqlite")) as db, db:
+        db.execute(statement)
+    with pytest.raises(ValueError):
+        assessment.inspect_result(tmp_path, EXAMPLE_RESULT)
+    out.unlink()
+    with pytest.raises(ValueError):
+        assessment.recover(tmp_path, key)
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("conflict", ["equivalent", "symlink", "other"])
+def test_keep_conflicting_destination(tmp_path: Path, conflict: str) -> None:
+    """Only a regular file with exactly the sealed bytes can count as a retry."""
+    plan, rows = assessment.example()
+    key = assessment.freeze(tmp_path, plan)
+    assessment.evaluate(tmp_path, key, rows)
+    out = tmp_path / "assessments/results" / EXAMPLE_RESULT
+    if conflict == "symlink":
+        out.symlink_to(out.rename(tmp_path / "original"))
+    else:
+        out.write_bytes(out.read_bytes() + b" " if conflict == "equivalent" else b"other")
+    before = out.read_bytes()
+    for action, identifier in [
+        (assessment.recover, key),
+        (assessment.inspect_result, EXAMPLE_RESULT),
+    ]:
+        with pytest.raises((ValueError, OSError)):
+            action(tmp_path, identifier)
+    assert out.read_bytes() == before
