@@ -138,6 +138,10 @@ class WebhookNotifier:
         response.raise_for_status()
 
 
+class _PathRequired(RuntimeError):
+    """The receiver must name its executable by absolute path."""
+
+
 class CommandNotifier:
     """Runs a command for each notice, the notice's JSON on its standard input."""
 
@@ -158,6 +162,8 @@ class CommandNotifier:
         Raises:
             RuntimeError: the approved command failed or timed out.
         """
+        if not os.path.isabs(self.argv[0]):
+            raise _PathRequired("Notify command requires an absolute executable path")
         try:
             completed = subprocess.run(  # nosec B603 - operator-configured argv, no shell
                 self.argv,
@@ -198,6 +204,8 @@ class FanoutNotifier:
         for position, receiver in enumerate(self.receivers, 1):
             try:
                 receiver.notify(notice)
+            except _PathRequired:
+                failures.append(f"Command receiver {position} requires an absolute executable path")
             except Exception:  # every receiver is tried; reported together
                 kind = {
                     CommandNotifier: "Command",
@@ -236,7 +244,7 @@ def _command(text: str) -> tuple[str, ...]:
         value = json.loads(text)
     except json.JSONDecodeError:
         raise SafeValueError(
-            f'{NOTIFY_COMMAND_ENV} must be a JSON array such as ["prog", "arg"]'
+            f'{NOTIFY_COMMAND_ENV} must be a JSON array such as ["/opt/bin/notify", "arg"]'
         ) from None
     if (
         not isinstance(value, list)

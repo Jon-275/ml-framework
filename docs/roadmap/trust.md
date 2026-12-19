@@ -31,8 +31,9 @@ conflicts. Never delete a claim to make a panel available again.
 - [Notifiers](../../packages/ml_delivery/src/ml_delivery/notifiers.py) take a command as
   arguments and the webhook token from the environment. HTTPS or loopback transport
   cannot establish that a recipient is approved. Command children now start
-  with only a fixed search path of `/usr/bin:/bin`. Use absolute executable paths
-  and explicit nonsecret arguments. Check commands that relied on the old search
+  with only a fixed search path of `/usr/bin:/bin`. Only absolute executable paths
+  are accepted. A relative path leaves the notice pending for retry.
+  Use explicit nonsecret arguments. Check commands that relied on the old search
   path, home directory or virtual environment before resuming the scheduler.
   Commands still have the operator’s host privileges. Only run trusted programs.
 - [Artifact loading](../../packages/ml_adapters/src/ml_adapters/artifacts.py) checks the

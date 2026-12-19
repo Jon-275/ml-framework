@@ -148,7 +148,9 @@ def test_review_copy(
         "saved", 2, control.saved_run(root / "control.sqlite", "saved").binding, result.digest()
     )
     request = Request(root, "reader", "study", "inspect", pin)
-    grant = Grant(request, NOW + timedelta(hours=1), NOW + timedelta(days=1))
+    grant = Grant(
+        replace(request, pin=replace(pin)), NOW + timedelta(hours=1), NOW + timedelta(days=1)
+    )
 
     def inventory(path: Path) -> dict[Path, bytes]:
         return {p: p.read_bytes() for p in path.rglob("*") if p.is_file()}
@@ -202,3 +204,30 @@ def test_review_copy(
                 review(replace(grant, allowed=query), query, NOW)
             assert inventory(copy) == damaged
         assert review(grant, request, NOW) == expected and inventory(root) == before
+
+
+@pytest.mark.parametrize("program", ["tee", "./tee"])
+def test_ambiguous_program_stays_queued(tmp_path: Path, program: str) -> None:
+    config = notifiers.load_notifier_config(
+        environ={notifiers.NOTIFY_COMMAND_ENV: json.dumps([program])}
+    )
+    worker = Scheduler(
+        tmp_path, clock=lambda: NOW, notifier=notifiers.build_notifier(config, environ={})
+    )
+    with patch("subprocess.run") as launch:
+        error = worker.notify(NOTICE, "one")
+        launch.assert_not_called()
+    assert error and "absolute" in error and worker.status()["notices"]["pending"] == 1
+    output = tmp_path / "receipt"
+    receiver = notifiers.CommandNotifier(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            "import sys;open(sys.argv[1],'wb').write(sys.stdin.buffer.read())",
+            str(output),
+        ]
+    )
+    retry = Scheduler(tmp_path, clock=lambda: NOW + timedelta(seconds=30), notifier=receiver)
+    assert retry.deliver_notices() == {} and retry.status()["notices"]["sent"] == 1
+    assert json.loads(output.read_text()) == NOTICE.model_dump(mode="json")
