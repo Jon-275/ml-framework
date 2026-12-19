@@ -221,3 +221,28 @@ direct API. The separate snapshot example retained the same membership and
 digest in both versions. The history tests also checked reordered batches,
 missing facts, null corrections, duplicate versions and recovery after an
 interrupted read.
+
+### Keep future labels out of group selection
+
+When you call `splits` with `time`, `groups` and `test_size`, the splitter
+checks the length of `y` but ignores label values. Group selection still
+uses the seed and group sizes across the full panel. Without a time axis,
+labels can still guide stratification.
+
+The [holdout checks](../tests/test_time_boundaries.py) at `3094317` used
+eight accounts over 12 periods, seed 42 and a three-period label horizon.
+With the last three periods reserved, shuffling their labels at `c7cb2f8`
+changed the held accounts from 3 and 4 to 3 and 5. The corrected split
+kept accounts 3 and 4 in both cases. It used 42 training rows and six test
+rows. Of the other 48 rows, 18 were earlier observations of held accounts,
+18 were later observations of training accounts and 12 fell in the gap.
+The [refitting check](../tests/test_training_transforms.py) on the separate
+12-account panel confirmed that shuffling only the 18 test labels left
+the 144 training rows and learned transforms unchanged. Run both checks
+with `devloop tasks verify --task time-boundaries`.
+
+If you supplied labels to this direct grouped time holdout, keep the old
+results. Rerun under a new ID, compare row membership and check class
+counts before scoring. Refit the baseline and candidate on the same new
+split. Report missing classes and affected metrics. Do not tune the seed
+or shorten the horizon to recover a score.
