@@ -110,10 +110,17 @@ def alias_warning(name: str) -> str | None:
 
 
 class Forecaster(Protocol):
+    """Fit one training panel and return predictions on the requested horizon."""
+
     fit_warnings: tuple[str, ...]
 
-    def fit(self, training: pd.DataFrame) -> None: ...
-    def predict(self, horizon: int) -> pd.DataFrame: ...
+    def fit(self, training: pd.DataFrame) -> None:
+        """Fit on the training history available at the current origin."""
+        ...
+
+    def predict(self, horizon: int) -> pd.DataFrame:
+        """Return a forecast for each series and step through the requested horizon."""
+        ...
 
 
 class SeasonalParameters(Contract):

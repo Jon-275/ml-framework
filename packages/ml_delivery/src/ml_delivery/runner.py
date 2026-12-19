@@ -205,6 +205,7 @@ def validation_panel(split: DatasetSplit, spec: DatasetSpec) -> str:
 def run_experiment(
     workspace: Path, contract: ModelContract, policy: PromotionPolicy, snapshot_id: str, run_id: str
 ) -> RunResult:
+    """Train or reuse a binary classifier for the bound inputs and return its run record."""
     identity = RunIdentity(run_id=run_id, snapshot_id=snapshot_id)
     contract = ModelContract.model_validate_json(contract.model_dump_json())
     policy = PromotionPolicy.model_validate_json(policy.model_dump_json())

@@ -1,4 +1,19 @@
-# Try the engine on synthetic data
+# Choose your first workflow
+
+| What you have | Start here | What to check |
+| --- | --- | --- |
+| Two sets of predictions | [Compare predictions](#compare-two-sets-of-predictions) | Paired losses, independent units and blockers |
+| A new table | [Profile training rows](#profile-the-training-rows) | Mapping errors and hidden future data |
+| A time series | [Run the synthetic forecast](forecasting-demo.md#synthetic-quick-start) | Origins, seasonal baseline and independent series |
+| A revised observation | [Replay a correction](#replay-a-correction) | Which version was available on the decision date |
+| An interrupted evaluation | [Recover the report](comparison.md#recover-a-missing-audit-report) | Original plan digest and a complete seal |
+
+Use the [1.x interface guide](roadmap/interfaces.md) for supported calls.
+Recovery by plan ID is available in this development checkout. Keep the
+[1.0.0 packages and verification record](roadmap/stable.md) together when
+reading that release. Use a disposable copy for an [upgrade rehearsal](roadmap/upgrade.md).
+
+## Set up the synthetic examples
 
 Use a reviewed development checkout with Python 3.12 and uv. On macOS,
 install the OpenMP runtime with `brew install libomp`. Use a private local
@@ -6,10 +21,6 @@ directory without credentials. From the repository root, run
 `uv sync --locked`. Stop if setup fails. Run the blocks for your chosen
 task in the same shell. The first and third tasks work in memory. The
 second writes a temporary workspace that you retain for inspection.
-
-These examples use the 0.2.0.dev0 packages together. Keep any 0.1.1
-environment with its original workspace. Follow the [upgrade rehearsal](roadmap/upgrade.md)
-before changing a consumer. None of these checks authorizes a release.
 
 ## Compare two sets of predictions
 
@@ -153,6 +164,8 @@ done
 Require four successful test runs. Each engine run checks two cases.
 Each tabular run checks one. A failed command or missing result leaves
 the rehearsal incomplete.
+
+### Historical 0.2.0.dev0 results
 
 On December 19, 2026 UTC, the [local walkthrough checks](../tests/test_onboarding.py)
 at `f33cbfb` passed twice, once per build type. They used clean installs

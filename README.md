@@ -4,7 +4,9 @@ Train a model, compare it with a baseline and save the evidence behind the resul
 The framework runs locally with Python 3.12. It supports classification, regression,
 clustering and time series forecasting. GTM Toolkit is one consumer.
 
-[Try a comparison, training profile or historical replay](docs/onboarding.md) with synthetic data.
+[Choose a starting point](docs/onboarding.md) for predictions, a new table, a
+forecast, a historical replay or recovery. Check the [supported 1.x calls](docs/roadmap/interfaces.md)
+before changing an integration.
 
 ## Start with data quality
 

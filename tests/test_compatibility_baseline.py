@@ -102,3 +102,16 @@ def test_nested_edit_changes_the_prepared_contract() -> None:
     assert json.loads(model.model_dump_json())["algorithm"]["parameters"]["options"] == [
         {"weights": [1, 2, 3], "normalize": True}
     ]
+
+
+def test_guided_calls_have_help() -> None:
+    """Users following a guide can inspect each documented call in Python."""
+    with (FIXTURES / "calls-1.0.tsv").open(encoding="utf-8") as stream:
+        calls = list(csv.DictReader(stream, delimiter="\t"))
+    missing = [
+        item["name"]
+        for item in calls
+        if item["source"] != "tests/fixtures/consumer-imports.csv"
+        and not inspect.getdoc(attrgetter(item["name"])(import_module(item["module"])))
+    ]
+    assert not missing, ", ".join(missing)
