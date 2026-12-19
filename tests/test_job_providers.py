@@ -149,3 +149,15 @@ def test_lost_lease_replays_with_one_destination_effect(tmp_path: Path, after_wr
     assert generations[1] > generations[0]
     assert requests == [occurrence["occurrence_id"]] * (1 + int(after_write))
     assert list(effects.values()) == [1 if after_write else 2]
+
+
+def test_discovery_names_affected_jobs_without_logging_untrusted_names(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    points = [_provider(name) for name in ("sla-check", "outbox-drain", "PRIVATE\nmisleading")]
+    monkeypatch.setattr(scheduling, "entry_points", Mock(return_value=points * 2))
+    assert scheduling.discover_job_runners() == {}
+    assert "outbox-drain" in caplog.text and "sla-check" in caplog.text
+    assert "3 job kinds" in caplog.text and "PRIVATE" not in caplog.text
+    for point in points:
+        point.load.assert_not_called()
