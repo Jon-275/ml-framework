@@ -22,6 +22,8 @@ if TYPE_CHECKING:
 
 type Batch = tuple[tuple[str, int], ...]
 SIZES = (100, 1000, 10000)
+# The later capacity study reuses inputs and signature without extending the published matrix.
+CAPACITY_SIZES = (10000, 40000, 80000)
 MODES = ("serial", "batch", "pool")
 HEADER = (
     "rows",
