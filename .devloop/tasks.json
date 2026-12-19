@@ -739,6 +739,28 @@
         "estimator-providers"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "shared-training",
+      "title": "Share training steps and compare three tasks against the previous engine",
+      "tier": 1,
+      "files": [
+        "packages/ml_framework/src/ml_framework/training.py",
+        "packages/ml_framework/src/ml_framework/tabular.py",
+        "packages/ml_framework/src/ml_framework/algorithms.py",
+        "packages/ml_framework/src/ml_framework/training_steps.py",
+        "tests/test_shared_training.py",
+        "tests/fixtures/shared_training.json",
+        "docs/history.md",
+        "docs/roadmap/tasks.csv",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q tests/test_shared_training.py tests/test_training_transforms.py tests/test_time_boundaries.py tests/test_tabular.py tests/test_calibration.py tests/test_factory_plugin_runs.py tests/test_estimator_wheel.py tests/test_estimator_inventory.py tests/test_single_threaded.py tests/test_consumer_interfaces.py tests/test_run_workflow.py tests/test_roadmap.py",
+      "depends_on": [
+        "estimator-providers",
+        "time-boundaries"
+      ],
+      "timeout": 3600
     }
   ]
 }

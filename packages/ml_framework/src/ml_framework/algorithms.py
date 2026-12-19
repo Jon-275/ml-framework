@@ -19,8 +19,7 @@ from ml_contracts import AlgorithmSpec, Contract, DatasetSpec
 from numpy.typing import NDArray
 from pydantic import Field, model_validator
 
-from . import algorithm_catalog
-from .preprocessing import make_preprocessor
+from . import algorithm_catalog, training_steps
 from .threads import single_threaded
 
 PositiveInt = Annotated[int, Field(ge=1)]
@@ -287,12 +286,7 @@ def make_classifier(algorithm: AlgorithmSpec, dataset: DatasetSpec) -> Classifie
     overrides = contract_overrides(algorithm, algorithm_id, "classification", CLASSIFIER_PARAMETERS)
     return cast(
         Classifier,
-        algorithm_catalog.build_pipeline(
-            algorithm_id,
-            "classification",
-            [("features", make_preprocessor(dataset))],
-            overrides,
-        ),
+        training_steps.feature_pipeline(algorithm_id, "classification", dataset, overrides),
     )
 
 
