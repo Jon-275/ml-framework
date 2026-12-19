@@ -5,24 +5,68 @@ from datetime import datetime
 from pathlib import Path
 from statistics import mean
 
+import pytest
 
 CLOSE = Path(__file__).parent / "fixtures/budget-close.csv"
+REVIEW = datetime.fromisoformat("2026-03-06T00:00:00Z")
+
+
+def read_close() -> list[dict[str, str]]:
+    """Read the synthetic consumer ledger without converting minor units to floats."""
+    with CLOSE.open(encoding="utf-8") as source:
+        return list(csv.DictReader(source))
+
+
+def check_close(rows: list[dict[str, str]]) -> None:
+    """Consumer rule for the synthetic two-period ledger. Keep it outside the engine."""
+    revisions = {"2026-01": "jan-v1", "2026-02": "feb-v1"}
+    expected = {(center, period) for center in ("east", "west") for period in revisions}
+    if len(rows) != len(expected) or {(r["center"], r["period"]) for r in rows} != expected:
+        raise ValueError("incomplete or repeated center and period")
+    for row in rows:
+        if (row["currency"], row["basis"]) != ("USD", "accrual"):
+            raise ValueError("unexpected currency or reporting basis")
+        period = datetime.fromisoformat(row["period"] + "-01T00:00:00Z")
+        forecast = datetime.fromisoformat(row["forecast_at"])
+        if not datetime.fromisoformat(row["budget_at"]) <= forecast < period:
+            raise ValueError("budget or forecast was not frozen before the period")
+        if revisions.get(row["period"]) != row["revision"]:
+            raise ValueError("unexpected close revision")
+        if not period < datetime.fromisoformat(row["known_at"]) <= REVIEW:
+            raise ValueError("close unavailable at review time")
+
+
+@pytest.mark.parametrize("fault", ["missing", "duplicate", "currency", "basis", "late-forecast"])
+def test_reject_unmatched_inputs(fault: str) -> None:
+    rows = read_close()
+    if fault == "missing":
+        rows.pop()
+    elif fault == "duplicate":
+        rows[-1] = rows[0]
+    elif fault == "late-forecast":
+        rows[0]["forecast_at"] = rows[0]["known_at"]
+    else:
+        rows[0][fault] = "changed"
+    with pytest.raises(ValueError):
+        check_close(rows)
+
+
+def test_reject_revised_close() -> None:
+    rows = read_close()
+    rows[0].update(revision="jan-v2", actual="10100", known_at="2026-03-09T12:00:00Z")
+    with pytest.raises(ValueError, match="revision"):
+        check_close(rows)
+    rows[0]["revision"] = "jan-v1"
+    with pytest.raises(ValueError, match="unavailable"):
+        check_close(rows)
 
 
 def test_close_reconciliation() -> None:
-    with CLOSE.open(encoding="utf-8") as source:
-        rows = list(csv.DictReader(source))
-    assert len(rows) == 4
-    assert {r["center"] for r in rows} == {"east", "west"}
-    assert {r["period"] for r in rows} == {"2026-01", "2026-02"}
-    assert len({(r["center"], r["period"]) for r in rows}) == len(rows)
-    assert all(r["currency"] == "USD" and r["basis"] == "accrual" for r in rows)
+    rows = read_close()
+    check_close(rows)
     assert sum(int(r["actual"]) for r in rows) == 50000
     assert sum(int(r["budget"]) for r in rows) == 52400
     assert sum(int(r["forecast"]) for r in rows) == 49800
-    for r in rows:
-        assert datetime.fromisoformat(r["budget_at"]) <= datetime.fromisoformat(r["forecast_at"])
-        assert datetime.fromisoformat(r["forecast_at"]) < datetime.fromisoformat(r["known_at"])
     assert mean(abs(int(r["forecast"]) - int(r["actual"])) for r in rows) == 250
     assert mean(abs(int(r["budget"]) - int(r["actual"])) for r in rows) == 600
 
@@ -32,3 +76,55 @@ def test_reference_protocols_are_linked() -> None:
     for name in ("pilots.md", "interfaces.md"):
         assert f"]({name})" in (roadmap / "README.md").read_text()
         assert (roadmap / name).is_file()
+
+
+def test_minimal_budget_comparison() -> None:
+    """Use only public engine and contract imports to compare the reconciled amounts."""
+    from ml_contracts import canonical_digest
+    from ml_framework.assessment import Member, Plan, Prediction, compare
+
+    rows = read_close()
+    check_close(rows)
+    members = tuple(
+        Member(
+            key=f"{row['center']}-{row['period']}",
+            entity=row["center"],
+            group="all",
+            cutoff=datetime.fromisoformat(row["forecast_at"]),
+            available=datetime.fromisoformat(row["budget_at"]),
+            outcome_at=datetime.fromisoformat(row["period"] + "-01T00:00:00Z"),
+            mature_at=datetime.fromisoformat(row["known_at"]),
+        )
+        for row in rows
+    )
+    plan = Plan(
+        population=members,
+        train_entities=("prior",),
+        evaluation_time=REVIEW,
+        split="temporal",
+        training_end=datetime.fromisoformat("2025-12-01T00:00:00Z"),
+        metric="mae",
+        unit="usd-cent",
+        model_digest=canonical_digest("forecast"),
+        reference_digest=canonical_digest("budget"),
+        snapshot_digest=canonical_digest([dict(row) for row in rows]),
+        required_groups=("all",),
+        min_units=10,
+        min_rows=4,
+        min_group_units=2,
+        gain_required=0.0,
+        seed=7,
+    )
+    panel = tuple(
+        Prediction(
+            key=member.key,
+            actual=float(row["actual"]),
+            candidate=float(row["forecast"]),
+            reference=float(row["budget"]),
+        )
+        for member, row in zip(members, rows, strict=True)
+    )
+    result = compare(plan, panel)
+    assert (result.rows, result.units) == (4, 2)
+    assert (result.candidate_loss, result.reference_loss, result.gain) == (250, 600, 350)
+    assert result.blockers == ("insufficient independent units",)
