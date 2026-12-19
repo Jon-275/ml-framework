@@ -303,3 +303,48 @@ def test_pinned_controls_and_empty_destination(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="different data or lineage"):
         intake.freeze_batches(tmp_path, data, DECLARED, pinned, "orders", as_of=CUTOFF)
     assert root.stat().st_mode & 0o077 == 0
+
+
+@pytest.mark.parametrize(
+    "name", ["__filename", "__fragment_index", "__batch_index", "__last_in_fragment"]
+)
+def test_legacy_arrow_reader_must_resolve_every_field(tmp_path: Path, name: str) -> None:
+    spec = SPEC.model_copy(
+        update={
+            "columns": tuple(
+                c.model_copy(update={"name": name}) if c.name == "memo" else c for c in SPEC.columns
+            )
+        }
+    )
+    units = dict(DECLARED.units)
+    units[name] = units.pop("memo")
+    declaration = DECLARED.model_copy(update={"units": units})
+    owner = OWNER.model_copy(update={"declaration": declaration, "dataset": spec})
+    data = source(tmp_path, TEXT.replace("memo", name))
+    with pytest.raises(ValueError):
+        intake.freeze_batches(tmp_path, data, declaration, owner, "orders", as_of=CUTOFF)
+    assert not list((tmp_path / "snapshots").iterdir())
+
+
+def test_writer_and_retry_limit_each_row_group_and_read_batch(tmp_path: Path) -> None:
+    import pyarrow.parquet as pq
+
+    data = source(tmp_path)
+    observed = []
+    batches = pq.ParquetFile.iter_batches
+
+    def record(file: pq.ParquetFile, *, batch_size: int) -> Generator[object, None, None]:
+        for batch in batches(file, batch_size=batch_size):
+            observed.append((batch_size, batch.num_rows))
+            yield batch
+
+    with (
+        patch.object(pq.ParquetFile, "read", side_effect=AssertionError),
+        patch.object(pq.ParquetFile, "iter_batches", record),
+    ):
+        freeze(tmp_path, data, 2)
+        freeze(tmp_path, data, 1)
+    with pq.ParquetFile(tmp_path / "snapshots/orders/data.parquet") as file:
+        sizes = [file.metadata.row_group(i).num_rows for i in range(file.num_row_groups)]
+    assert sizes == [2, 1]
+    assert observed == [(2, 2), (2, 1), (1, 1), (1, 1), (1, 1)]

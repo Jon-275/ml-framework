@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory
 
 import pandas as pd
 import pyarrow as pa
+import pyarrow.dataset as ds
 import pyarrow.parquet as pq
 from ml_contracts import DatasetSpec
 from ml_contracts.sqlite import connect_sqlite
@@ -88,6 +89,9 @@ class _Rows:
 
     def verify(self, path: Path, size: int) -> None:
         """Compare every saved value and its position with the reconciled index."""
+        # The existing pandas reader resolves dataset fields, including Arrow's
+        # virtual columns. Validate that projection without prefetching the file.
+        ds.dataset(path, format="parquet").scanner(batch_size=size)
         with pq.ParquetFile(path) as reader:
             if reader.schema_arrow.names != self.names:
                 raise ValueError("wrong snapshot columns")
