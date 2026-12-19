@@ -1,0 +1,96 @@
+"""Reconcile every ordered capacity sample before reporting the three repetitions."""
+
+import csv
+import io
+import math
+import re
+import sys
+from pathlib import Path
+from statistics import median
+
+from examples.capacity_profiles import MAX_PEAK_MIB, MAX_SECONDS, trials
+
+STAGES = ("fixture_ms", "intake_ms", "fit_ms", "score_ms", "aggregate_ms", "store_ms", "retry_ms")
+MEASURES = (*STAGES, "stages_ms", "wall_ms", "peak_mib")
+
+
+def _positive(value: str) -> float:
+    """Refuse nonfinite, zero and negative measurements."""
+    number = float(value)
+    if not math.isfinite(number) or number <= 0:
+        raise ValueError("invalid observation")
+    return number
+
+
+def summary(records: list[dict[str, str]]) -> str:
+    """Check order, receipt parity, stage accounting and resource limits before grouping."""
+    groups: dict[tuple[int, str, int], list[dict[str, str]]] = {}
+    for trial, record in zip(trials("stages"), records, strict=True):
+        repeat, rows, name, width, mode = trial
+        repeated = name == "repeated"
+        expected = {
+            "repeat": str(repeat),
+            "rows": str(rows),
+            "name": name,
+            "width": str(width),
+            "mode": mode,
+            "status": "ok",
+            "pressure": "1",
+            "retries": "1",
+            "output_bytes": "64",
+            "evaluated": str(rows if repeated else rows // 5),
+        }
+        if any(record[field] != value for field, value in expected.items()):
+            raise ValueError("incomplete or unordered process evidence")
+        if (
+            _positive(record["available_gib"]) < 4
+            or _positive(record["disk_gib"]) < 8
+            or not 0 <= float(record["load"]) <= 12
+            or _positive(record["peak_mib"]) > MAX_PEAK_MIB
+            or _positive(record["wall_ms"]) > MAX_SECONDS * 1000
+        ):
+            raise ValueError("host limit")
+        skipped = ("intake_ms", "fit_ms") if repeated else ()
+        if any(record[key] for key in skipped):
+            raise ValueError("unexpected training")
+        total = sum(_positive(record[key]) for key in STAGES if key not in skipped)
+        if not math.isclose(total, _positive(record["stages_ms"]), abs_tol=1e-6) or total > float(
+            record["wall_ms"]
+        ):
+            raise ValueError("stage mismatch")
+        if int(record["input_bytes"]) <= 0 or any(
+            not re.fullmatch("[0-9a-f]{64}", record[key]) for key in ("source", "digest")
+        ):
+            raise ValueError("invalid identity")
+        if repeated and record["loss"] or not repeated and not math.isfinite(float(record["loss"])):
+            raise ValueError("invalid loss")
+        group = groups.setdefault((rows, name, width), [])
+        if group and any(
+            record[key] != group[0][key] for key in ("source", "digest", "input_bytes", "loss")
+        ):
+            raise ValueError("replay mismatch")
+        group.append(record)
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(
+        [
+            "rows",
+            "name",
+            "width",
+            *(f"{key}_{stat}" for key in MEASURES for stat in ("median", "min", "max")),
+        ]
+    )
+    for profile, group in groups.items():
+        fields = []
+        for key in MEASURES:
+            values = [float(record[key]) for record in group if record[key]]
+            fields.extend(
+                [f"{fn(values):.4f}" for fn in (median, min, max)] if values else [""] * 3
+            )
+        writer.writerow([*profile, *fields])
+    return buffer.getvalue()
+
+
+if __name__ == "__main__":
+    with Path(sys.argv[1]).open() as stream:
+        print(summary(list(csv.DictReader(stream))), end="")
