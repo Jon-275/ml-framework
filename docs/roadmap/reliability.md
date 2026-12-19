@@ -71,8 +71,10 @@ devloop tasks verify --task recovery-profile
 For each pair from 1 through 20, visit the three sizes in ascending order.
 Run the clean member first for odd pairs and second for even pairs. Launch
 a fresh interpreter each time. Save each complete output line in that order.
-A failed check withholds the row. Inspect the private evidence and rerun
-the failed case before reporting a complete comparison.
+A failed check withholds the row and removes the temporary directory.
+Run `uv run --locked python -m pytest -x tests/test_recovery_profile.py`
+in a private terminal. Inspect the failing check, correct the cause and
+repeat the failed case before reporting a complete comparison.
 
 The [client](../../examples/recovery_profile.py) uses a new temporary
 directory. It simulates SQLite allocation failure with a page limit and
@@ -116,10 +118,10 @@ the receipt and artifacts, independent prediction and job checks, and
 a cached retry. Clean trials have no deliberate lock wait.
 
 - The difference between runtime percentiles ranged from 172.1 to
-  313.7 ms. Percentiles can come from different pairs. The median elapsed
+  313.6 ms. Percentiles can come from different pairs. The median elapsed
   time rose by 313 to 340 ms across the three sizes.
 - Interrupted peak RSS differed from clean peak by at most 1.2 MiB
-  after rounding. Restore p95 differed by at most 8.2 ms. There was
+  after rounding. Restore p95 differed by at most 8.1 ms. There was
   one successful training attempt in every copy.
 - The 60 blocked statements returned busy after 289.826 to 332.601 ms.
   Five additional waits on an empty disposable database confirmed a
@@ -131,9 +133,10 @@ a cached retry. Clean trials have no deliberate lock wait.
   60 unique effects. All 60 clean trials recorded one call and one effect.
   No checked commit was lost. No model was activated.
 
-The measurements used the client in this checkout with framework base
-`e1fe769`. Later registry checks changed how the active generation is
-read. The [automated checks](../../tests/test_recovery_profile.py) test
+The measurements used the client saved at `c615801` with framework base
+`e1fe769`. Later changes check the complete activation sequence and
+verify scheduled attempts and delivered notices in the restored copy.
+Those additional checks were outside the timing sample. The [automated checks](../../tests/test_recovery_profile.py) test
 the combined code and reconcile the table. Repeat the timing study on
 the exact candidate for M24c. These figures provide a local planning
 reference. They leave physical disk exhaustion, power loss, host

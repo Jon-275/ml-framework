@@ -115,3 +115,24 @@ def test_recorded_trials() -> None:
             assert (
                 expected in (Path(__file__).parents[1] / "docs/roadmap/reliability.md").read_text()
             )
+
+
+@pytest.mark.parametrize("failure", ["attempts", "notices"])
+def test_missing_history_before_copy(failure: str) -> None:
+    from contextlib import closing
+
+    from ml_contracts.sqlite import connect_sqlite
+
+    job = r._job
+
+    def incomplete(root: Path, mode: int) -> str:
+        key = job(root, mode)
+        with closing(connect_sqlite(root / "control.sqlite")) as db, db:
+            if failure == "attempts":
+                db.execute("DELETE FROM occurrence_attempts")
+            else:
+                db.execute("DELETE FROM notices")
+        return key
+
+    with patch.object(r, "_job", incomplete), pytest.raises(ValueError, match="history"):
+        r.measure(180, 1, 1)

@@ -171,6 +171,19 @@ def _read(root: Path, key: str, degraded: int) -> tuple[int, int]:
             "SELECT occurrence_id,state,attempts,lease_generation FROM occurrences"
         ).fetchall() != [(key, "succeeded", total, total)]:
             raise ValueError("Wrong occurrence")
+        history = db.execute("""SELECT occurrence_id,attempt,state,code FROM occurrence_attempts
+            ORDER BY attempt""").fetchall()
+        expected: list[tuple[str, int, str, str | None]] = (
+            [(key, 1, "failed", "lease_expired")] if degraded else []
+        )
+        expected.append((key, total, "succeeded", None))
+        notices = db.execute("""SELECT json_extract(payload,'$.attempt'),
+            json_extract(payload,'$.event'),
+            state FROM notices ORDER BY 1""").fetchall()
+        sent = [(1, "failed", "sent")] if degraded else []
+        sent.append((total, "completed", "sent"))
+        if history != expected or notices != sent:
+            raise ValueError("Incomplete job history")
         if degraded and db.execute("SELECT * FROM probe ORDER BY rowid").fetchall() != [
             ("retained",),
             ("retry",),
