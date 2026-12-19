@@ -944,6 +944,24 @@
         "automated-acceptance"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "drift-policy",
+      "title": "Define binary drift and revision rules before shadow replay",
+      "tier": 2,
+      "files": [
+        "docs/monitoring.md",
+        "docs/roadmap/tasks.csv",
+        "examples/drift_policy.py",
+        "tests/test_drift_policy.py",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q -m \"not network\" tests/test_drift_policy.py tests/test_monitoring.py tests/test_capacity.py tests/test_roadmap.py",
+      "depends_on": [
+        "capacity-audit",
+        "automated-acceptance"
+      ],
+      "timeout": 3600
     }
   ]
 }
