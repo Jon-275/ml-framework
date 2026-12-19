@@ -350,3 +350,95 @@ def test_split_stop_between_jobs(tmp_path: Path) -> None:
     assert generation(agent) == 1
     assert worker(tmp_path).run_plan(plan)[0]["occurrence_id"] == EXPECTED[1]
     assert generation(agent) == 2
+
+
+@pytest.mark.parametrize("replacement_delay", [0, 90])
+def test_replaced_running_job_cannot_retry_after_expiry(
+    tmp_path: Path, replacement_delay: int
+) -> None:
+    now = AT
+
+    def reopen() -> s.Scheduler:
+        return s.Scheduler(
+            tmp_path, clock=lambda: now, worker_id="same", job_runners={"sla-check": perform}
+        )
+
+    origin = reopen()
+    spec = job("first")
+    origin.register(spec)
+    stale = origin.plan()
+    item = stale.items[0]
+    claimed = origin._claim(item, stale)
+    assert claimed is not None
+    lease, _ = claimed
+    replacement = spec.model_copy(
+        update={"starts_at": START + timedelta(days=replacement_delay), "local_hour": 8}
+    )
+    successor = reopen()
+    successor.register(replacement, replace=True)
+    now += timedelta(seconds=901)
+    current = successor.plan()
+    assert all(candidate.occurrence_id != item.occurrence_id for candidate in current.items)
+    with successor.journal._connect() as db:
+        state = db.execute(
+            "SELECT state,attempts,next_attempt_at FROM occurrences WHERE occurrence_id=?",
+            [item.occurrence_id],
+        ).fetchone()
+        assert state == ("coalesced", 1, None)
+        assert db.execute(
+            "SELECT state,code FROM occurrence_attempts WHERE occurrence_id=?", [item.occurrence_id]
+        ).fetchall() == [("failed", "lease_expired")]
+        notice = json.loads(db.execute("SELECT payload FROM notices").fetchone()[0])
+        assert notice["final"] and notice["next_attempt_at"] is None
+        assert "replaced" in notice["message"]
+    assert len(successor.run_plan(current)) == int(replacement_delay == 0)
+    now += timedelta(minutes=5)
+    assert reopen().tick() == []
+    assert not origin._renew(lease)
+    assert generation(origin) == 1 + int(replacement_delay == 0)
+
+
+def test_pre_upgrade_retry_of_retired_definition_is_denied(tmp_path: Path) -> None:
+    agent = worker(tmp_path)
+    agent.register(job("first"))
+    plan = agent.plan()
+    item = plan.items[0]
+    assert agent._claim(item, plan) is not None
+    later = job("first").model_copy(update={"starts_at": AT + timedelta(days=90)})
+    agent.register(later, replace=True)
+    # Earlier sweeps could leave a retired job retryable under the replacement.
+    with agent.journal._connect() as db:
+        db.execute(
+            "UPDATE occurrences SET state='failed',code='lease_expired',lease_owner=NULL,"
+            "lease_expires_at=NULL WHERE occurrence_id=?",
+            [item.occurrence_id],
+        )
+        db.execute(
+            "UPDATE occurrence_attempts SET state='failed',code='lease_expired' "
+            "WHERE occurrence_id=?",
+            [item.occurrence_id],
+        )
+    handoff = replace(plan, items=(replace(item, attempts=1, config_digest=later.digest()),))
+    assert agent.plan().items == ()
+    assert agent.run_plan(handoff) == []
+    assert generation(agent) == 1
+
+
+def test_exhausted_history_keeps_its_identity_after_replacement(tmp_path: Path) -> None:
+    from ml_contracts import RetrainingConfig
+
+    old = job("first").model_copy(update={"retraining": RetrainingConfig(max_attempts=1)})
+    agent = s.Scheduler(tmp_path, clock=lambda: AT, job_runners={})
+    agent.register(old)
+    initial = agent.plan()
+    assert agent.run_plan(initial)[0]["state"] == "failed"
+    assert agent.plan().items == ()
+    agent.register(job("first").model_copy(update={"local_hour": 8}), replace=True)
+    current = agent.plan()
+    assert len(current.items) == 1
+    assert current.items[0].occurrence_id != initial.items[0].occurrence_id
+    with agent.journal._connect() as db:
+        assert db.execute(
+            "SELECT state,code,attempts FROM occurrences WHERE occurrence_id=?",
+            [initial.items[0].occurrence_id],
+        ).fetchone() == ("failed", "attempts_exhausted", 1)

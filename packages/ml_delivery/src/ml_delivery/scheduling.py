@@ -865,10 +865,11 @@ class Scheduler:
         loop (out of memory, say) does not spend every attempt at once.
         """
         rows = conn.execute(
-            "SELECT occurrence_id,schedule_id,config,attempts,lease_owner,lease_expires_at "
-            "FROM occurrences WHERE state='running'"
+            "SELECT o.occurrence_id,o.schedule_id,o.config,o.attempts,o.lease_owner,"
+            "o.lease_expires_at,o.config!=s.config FROM occurrences o "
+            "LEFT JOIN schedules s USING(schedule_id) WHERE o.state='running'"
         ).fetchall()
-        for key, schedule_id, config, attempts, owner, expires in rows:
+        for key, schedule_id, config, attempts, owner, expires, replaced in rows:
             if expires is not None and datetime.fromisoformat(expires) > now:
                 continue
             try:
@@ -878,9 +879,11 @@ class Scheduler:
                 retraining = RetrainingConfig(max_attempts=max(1, min(10, attempts)))
             exhausted = attempts >= retraining.max_attempts
             code: RetrainingCode = "attempts_exhausted" if exhausted else "lease_expired"
+            # Replacement cannot coalesce a running job until its lease expires.
+            retired = replaced and not exhausted
             retry_at = (
                 None
-                if exhausted
+                if exhausted or retired
                 else now
                 + timedelta(
                     seconds=retraining.backoff_seconds(max(1, attempts), self._rng.random())
@@ -892,10 +895,17 @@ class Scheduler:
                 [_stamp(now), ABANDONED, key, attempts],
             )
             conn.execute(
-                "UPDATE occurrences SET state='failed',error=?,code=?,lease_owner=NULL,"
+                "UPDATE occurrences SET state=?,error=?,code=?,lease_owner=NULL,"
                 "lease_expires_at=NULL,next_attempt_at=? WHERE occurrence_id=? "
                 "AND state='running' AND attempts=?",
-                [ABANDONED, code, None if retry_at is None else _stamp(retry_at), key, attempts],
+                [
+                    "coalesced" if retired else "failed",
+                    "schedule replaced" if retired else ABANDONED,
+                    code,
+                    None if retry_at is None else _stamp(retry_at),
+                    key,
+                    attempts,
+                ],
             )
             self._record_notice(
                 conn,
@@ -905,11 +915,17 @@ class Scheduler:
                     job_id=schedule_id,
                     run_id=key,
                     attempt=attempts,
-                    final=exhausted,
+                    final=retry_at is None,
                     next_attempt_at=retry_at,
                     message=(
                         f"worker {owner or 'unknown'} stopped renewing its lease; "
-                        + ("no attempts left" if exhausted else "another worker may take over")
+                        + (
+                            "schedule replaced"
+                            if retired
+                            else "no attempts left"
+                            if exhausted
+                            else "another worker may take over"
+                        )
                     ),
                 ),
                 batch=batch,
@@ -1759,7 +1775,8 @@ class Scheduler:
             rows = conn.execute(
                 "SELECT o.occurrence_id,o.schedule_id,o.due_at,o.attempts,s.config_digest "
                 "FROM occurrences o JOIN schedules s USING(schedule_id) WHERE "
-                "s.enabled=1 AND o.state IN ('pending','failed') AND o.due_at<=? "
+                "s.enabled=1 AND o.config=s.config AND COALESCE(o.code,'')!='attempts_exhausted' "
+                "AND o.state IN ('pending','failed') AND o.due_at<=? "
                 "AND (? IS NULL OR o.schedule_id=?) ORDER BY o.due_at,o.occurrence_id",
                 [_stamp(at), schedule_id, schedule_id],
             ).fetchall()
