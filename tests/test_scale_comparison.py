@@ -24,7 +24,11 @@ def test_skew_and_reordering() -> None:
     report = trial.aggregate(plan, expected, target)
     assert report.rows == 1000 and report.units == 500
     for mode in trial.MODES:
-        actual = trial.scored(features, mode)
+        with patch.object(trial, "dispatch", wraps=trial.dispatch) as send:
+            actual = trial.scored(features, mode)
+        if mode != "serial":
+            batches = [features[i : i + 128] for i in range(0, len(features), 128)]
+            send.assert_called_once_with(batches[::-1], mode)
         assert actual == expected
         assert trial.aggregate(plan, actual, target) == report
     assert trial.rank((("b", 1), ("a", 1), ("c", 2))) == ("c", "a", "b")
@@ -98,3 +102,24 @@ def test_published_matrix() -> None:
                 assert sum(times[:4]) == pytest.approx(times[-1], abs=0.0003)
                 assert math.isfinite(float(row["parent_mib"])) and float(row["parent_mib"]) > 0
                 assert (float(row["child_mib"]) > 0) == (row["mode"] == "pool")
+
+
+def test_guide_uses_single_rounding() -> None:
+    from decimal import ROUND_HALF_UP, Decimal
+    from statistics import median
+
+    root = Path(__file__).resolve().parents[1] / "docs" / "roadmap"
+    with (root / "scaling.csv").open() as data:
+        samples = list(csv.DictReader(data))
+    guide = (root / "scaling.md").read_text()
+
+    def display(t: Decimal) -> str:
+        return str(t.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+    for n in trial.SIZES:
+        for mode in trial.MODES:
+            rows = [s for s in samples if int(s["rows"]) == n and s["mode"] == mode]
+            fields = [display(median(Decimal(r[k]) for r in rows)) for k in trial.HEADER[3:8]]
+            times = [Decimal(r["total_ms"]) for r in rows]
+            interval = f"{display(min(times))}–{display(max(times))}"
+            assert "| " + " | ".join([f"{n:,}", mode.title(), *fields, interval]) + " |" in guide
