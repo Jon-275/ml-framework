@@ -156,20 +156,24 @@ class CommandNotifier:
         """Run the command once.
 
         Raises:
-            RuntimeError: the command exited nonzero (its output is not quoted,
-                since it can echo the notice or other data).
-            subprocess.TimeoutExpired: it ran past its timeout (it is killed).
-            OSError: the program could not be started.
+            RuntimeError: the approved command failed or timed out.
         """
-        completed = subprocess.run(  # nosec B603 - operator-configured argv, no shell
-            self.argv,
-            input=notice.model_dump_json().encode(),
-            capture_output=True,
-            timeout=self.timeout_seconds,
-            check=False,
-        )
+        try:
+            completed = subprocess.run(  # nosec B603 - operator-configured argv, no shell
+                self.argv,
+                env={"PATH": "/usr/bin:/bin"},
+                input=notice.model_dump_json().encode(),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=self.timeout_seconds,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("Notify command timed out") from None
+        except (OSError, ValueError):
+            raise RuntimeError("Notify command could not start") from None
         if completed.returncode != 0:
-            raise RuntimeError(f"notify command {self.argv[0]} exited {completed.returncode}")
+            raise RuntimeError("Notify command failed")
 
 
 class FanoutNotifier:
@@ -187,15 +191,20 @@ class FanoutNotifier:
         """Send ``notice`` to each receiver.
 
         Raises:
-            RuntimeError: one or more receivers failed; the message names each
-                receiver's type and error type.
+            RuntimeError: one or more receivers failed; only positions and categories
+                are safe to log or persist.
         """
         failures = []
-        for receiver in self.receivers:
+        for position, receiver in enumerate(self.receivers, 1):
             try:
                 receiver.notify(notice)
-            except Exception as error:  # every receiver is tried; reported together
-                failures.append(f"{type(receiver).__name__}: {type(error).__name__}: {error}")
+            except Exception:  # every receiver is tried; reported together
+                kind = {
+                    CommandNotifier: "Command",
+                    WebhookNotifier: "Webhook",
+                    LogNotifier: "Log",
+                }.get(type(receiver), "Custom")
+                failures.append(f"{kind} receiver {position} failed")
         if failures:
             raise RuntimeError("; ".join(failures)[:2048])
 

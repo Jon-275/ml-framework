@@ -1143,6 +1143,27 @@
         "worker-recovery"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "review-access",
+      "title": "Enforce private receipt review and isolate notifier commands",
+      "tier": 1,
+      "files": [
+        "packages/ml_delivery/src/ml_delivery/notifiers.py",
+        "packages/ml_delivery/src/ml_delivery/review_access.py",
+        "packages/ml_adapters/src/ml_adapters/artifacts.py",
+        "tests/test_review_access.py",
+        "docs/roadmap/trust.md",
+        "docs/roadmap/tasks.csv",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q -m \"not network\" tests/test_review_access.py tests/test_artifact_ownership.py tests/test_run_evidence.py tests/test_execution_states.py tests/test_roadmap.py",
+      "depends_on": [
+        "inspect-binary-run",
+        "artifact-ownership",
+        "migrate-local-store"
+      ],
+      "timeout": 3600
     }
   ]
 }
