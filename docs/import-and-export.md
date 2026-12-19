@@ -4,6 +4,9 @@ Install the workspace with `uv sync --locked` and activate its environment with
 `source .venv/bin/activate`. Installed ML Delivery distributions also expose the
 same commands. Use a private, empty workspace for each exercise.
 
+For a Python check of owner-supplied units, revisions and totals across CSV and
+DuckDB, see [source reconciliation](source-reconciliation.md).
+
 ## Check ten rows first
 
 ```sh

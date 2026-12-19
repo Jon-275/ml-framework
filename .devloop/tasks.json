@@ -299,6 +299,23 @@
         "correctness"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "reconciliation",
+      "title": "Compare physical sources and preserve canonical rows",
+      "tier": 1,
+      "files": [
+        "packages/ml_framework/src/ml_framework/reconciliation.py",
+        "packages/ml_adapters/src/ml_adapters/snapshots.py",
+        "tests/test_reconciliation.py",
+        "docs/**",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q tests/test_reconciliation.py tests/test_data_adapters.py tests/test_consumer_interfaces.py tests/test_roadmap.py",
+      "depends_on": [
+        "interfaces"
+      ],
+      "timeout": 3600
     }
   ]
 }
