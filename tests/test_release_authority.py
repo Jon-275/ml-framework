@@ -498,3 +498,58 @@ def test_enrolled_transition_trace(tmp_path: Path) -> None:
                 assert a.spent(db, key, op) == change
             releases.append(release)
         assert releases[0] == releases[2] != releases[1]
+
+
+def test_commit_reconciles_operation_and_reserved_keys(tmp_path: Path) -> None:
+    """Faults at the last insert cannot spend permission without its exact receipt."""
+    model, policy = prepare(tmp_path)
+    key = model.model_id
+    registry = ReleaseRegistry(tmp_path / "control.sqlite")
+    with patch.object(a, "_now", return_value=NOW):
+        change = proposed_change(tmp_path, model, "submit", "first")
+        a.approve(tmp_path, change, READER, END)
+
+        def submit() -> ReleaseReceipt:
+            return promote_run(tmp_path, model, policy, "first", "submit", reviewer=READER)
+
+        before = saved(tmp_path)
+        for write in (
+            "DELETE FROM release_events",
+            "UPDATE release_events SET operation_id='another'",
+            "UPDATE release_events SET binding='changed'",
+            "INSERT INTO reserved_claims VALUES('extra','submit','other')",
+        ):
+            with registry.journal._connect() as db:
+                db.execute(
+                    f"CREATE TRIGGER fault AFTER INSERT ON release_events BEGIN {write}; END"
+                )
+            with pytest.raises(ValueError, match="readback|Incomplete reserved"):
+                submit()
+            with registry.journal._connect() as db:
+                db.execute("DROP TRIGGER fault")
+            assert saved(tmp_path) == before
+        receipt = submit()
+        identifier = check(tmp_path, key, 1, 60)
+        assert (
+            receipt.candidate
+            == registry.release(identifier)
+            == registry.authorized_release(key, identifier)
+        )
+        with registry.journal._connect() as db:
+            assert a.spent(db, key, "submit") == change
+            operation, binding, payload = db.execute(
+                "SELECT operation_id,binding,payload FROM release_events"
+            ).fetchone()
+            assert operation == "submit" and payload == receipt.model_dump_json()
+            assert db.execute(
+                "SELECT operation,evidence,count(*) FROM reserved_claims GROUP BY 1,2"
+            ).fetchall() == [("submit", receipt.digest(), 60)]
+        after = saved(tmp_path)
+        assert registry.receipt(operation, binding) == submit() == receipt
+        assert saved(tmp_path) == after
+        with registry.journal._connect() as db:
+            db.execute("UPDATE release_events SET operation_id='another'")
+        with pytest.raises(ValueError):
+            registry.receipt("another", binding)
+        with pytest.raises(ValueError):
+            registry.authorized_release(key, identifier)

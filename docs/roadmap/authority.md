@@ -95,3 +95,22 @@ verified one qualified generation. Retrying a committed operation left
 the database unchanged. These checks cover local transactions and
 simulated failures. They cannot establish power loss recovery, external
 reviewer identity or permission to deploy.
+
+## Reconcile an interrupted promotion
+
+A review cannot spend an approval. The registry verifies the lease, active
+generation and current permission in the transaction that stores the release,
+claims, pointer and event. It reads back the operation ID, input binding,
+receipt bytes and reserved membership before commit. A failed readback
+aborts the transaction.
+
+If the reply is lost, retry with the same operation ID and inputs under
+current authority. Check that the receipt and active generation agree with
+history. A repeated request can return the original receipt even if a later
+operation changed the active model. A mismatched operation or unexpected
+claim requires investigation. Stop writes and restore the verified generation
+instead of creating another approval to work around the discrepancy.
+
+Run `.venv/bin/python -m pytest -q tests/test_release_authority.py` on
+disposable fixtures to reproduce interrupted writes, revocation during
+review, stale workers, acknowledgement loss and rollback.
