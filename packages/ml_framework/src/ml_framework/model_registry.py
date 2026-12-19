@@ -188,19 +188,16 @@ def register_algorithm(entry: AlgorithmRegistration) -> None:
     """
     if entry.factory is not None:
         warnings.warn(_FACTORY_DEPRECATED, DeprecationWarning, stacklevel=2)
-    algorithm_catalog.register(entry.to_algorithm())
-    declared = set(entry.artifact_classes)
-    if entry.estimator is not None:
-        try:
-            # Resolves the estimator class: a wrong path fails here.
-            declared |= algorithm_catalog.artifact_classes(entry.algorithm_id, entry.task)
-        except BaseException:
-            # Leave the id free, so the corrected registration can be retried.
-            algorithm_catalog.unregister(entry.algorithm_id, entry.task)
-            raise
-    _ARTIFACT_CLASSES[(entry.algorithm_id, entry.task)] = frozenset(declared)
-    if entry.capabilities is not None:
-        _CAPABILITIES_REGISTERED[(entry.algorithm_id, entry.task)] = entry.capabilities
+    declared = frozenset(entry.artifact_classes)
+    key = (entry.algorithm_id, entry.task)
+
+    def publish(classes: frozenset[type]) -> None:
+        """Publish only the classes validated for this registration."""
+        _ARTIFACT_CLASSES[key] = declared | classes
+        if entry.capabilities is not None:
+            _CAPABILITIES_REGISTERED[key] = entry.capabilities
+
+    algorithm_catalog._register(entry.to_algorithm(), publish)
 
 
 def unregister_algorithm(algorithm_id: str, task: str | None = None) -> None:
@@ -231,12 +228,8 @@ def artifact_classes() -> frozenset[type]:
     """
     # Only entries still in the catalog (one may be removed with
     # algorithm_catalog.unregister, which does not know this table).
-    return frozenset(
-        cls
-        for (algorithm_id, task), classes in _ARTIFACT_CLASSES.items()
-        if algorithm_catalog.canonical_id(algorithm_id, task) == algorithm_id
-        for cls in classes
-    )
+    with algorithm_catalog._REGISTRY_LOCK:
+        return frozenset(cls for classes in _ARTIFACT_CLASSES.values() for cls in classes)
 
 
 def list_algorithms(task: str | None = None) -> list[str]:

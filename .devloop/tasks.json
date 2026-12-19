@@ -697,6 +697,27 @@
         "cluster-interval"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "estimator-providers",
+      "title": "Inspect estimator declarations and refuse conflicts before importing providers",
+      "tier": 1,
+      "files": [
+        "packages/ml_framework/src/ml_framework/algorithm_catalog.py",
+        "packages/ml_framework/src/ml_framework/estimator_providers.py",
+        "packages/ml_framework/src/ml_framework/estimator_factory.py",
+        "packages/ml_framework/src/ml_framework/model_registry.py",
+        "tests/test_estimator_providers.py",
+        "docs/**",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q tests/test_estimator_providers.py tests/test_estimator_inventory.py tests/test_training_transforms.py tests/test_forecasting_catalog.py tests/test_consumer_interfaces.py tests/test_roadmap.py",
+      "depends_on": [
+        "interfaces",
+        "correctness",
+        "training-transforms"
+      ],
+      "timeout": 3600
     }
   ]
 }

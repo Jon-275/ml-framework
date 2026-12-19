@@ -1,0 +1,155 @@
+"""Inspect installed tabular declarations and register one explicitly reviewed class."""
+
+from __future__ import annotations
+
+import re
+from collections import Counter, defaultdict
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from importlib.metadata import PackageNotFoundError, distributions, version
+
+from . import algorithm_catalog as catalog
+from .model_registry import AlgorithmRegistration, register_algorithm
+
+GROUP = "ml_framework.estimators"
+
+
+@dataclass(frozen=True)
+class Provider:
+    """The complete selection to review independently before registration."""
+
+    algorithm_id: str
+    task: catalog.TabularTask
+    owner: str
+    version: str
+    target: str
+
+    def _registration(self) -> AlgorithmRegistration:
+        """Keep the existing class, fingerprint and artifact registration path."""
+        return AlgorithmRegistration(
+            algorithm_id=self.algorithm_id,
+            task=self.task,
+            estimator=self.target,
+            distributions=(self.owner,),
+        )
+
+
+@dataclass(frozen=True)
+class Offer:
+    """One installed declaration. A reason blocks registration."""
+
+    provider: Provider | None
+    reason: str | None
+
+
+@dataclass(frozen=True)
+class _Claim:
+    """Count even malformed declarations before selecting any provider."""
+
+    name: str
+    owner: str
+    version: str
+    target: str
+
+    def descriptor(self) -> Provider | None:
+        """Reject unsupported metadata without echoing it in diagnostics."""
+        task, _, identifier = self.name.partition(".")
+        if not (
+            len(identifier) <= 128
+            and re.fullmatch("[a-z][a-z0-9]*(?:-[a-z0-9]+)*", identifier)
+            and re.fullmatch("[a-z0-9]+(?:-[a-z0-9]+)*", self.owner)
+            and re.fullmatch("[A-Za-z0-9][A-Za-z0-9.+!_-]*", self.version)
+            and re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*:[A-Za-z_]\w*", self.target, re.ASCII)
+        ):
+            return None
+        for supported in catalog.TABULAR_TASKS:
+            if task == supported:
+                return Provider(identifier, supported, self.owner, self.version, self.target)
+        return None
+
+
+def _refusal(provider: Provider) -> str | None:
+    """Check reserved names and the reviewed environment without importing the class."""
+    try:
+        catalog.check_registration(provider._registration().to_algorithm())
+    except ValueError:
+        return "Catalog conflict. Check the algorithm ID and task."
+    try:
+        if version(provider.owner) != provider.version:
+            return "Provider version changed. Restore the reviewed environment."
+        for package in ("scikit-learn", "joblib", "threadpoolctl"):
+            version(package)
+    except PackageNotFoundError:
+        return "Missing provider or tabular dependencies. Restore the reviewed environment."
+    return None
+
+
+def _inventory() -> tuple[Offer, ...]:
+    """Read every distribution to preserve duplicate declarations across installations."""
+    claims: list[_Claim] = []
+    counts: Counter[str] = Counter()
+    owners: dict[str, set[tuple[str, str]]] = defaultdict(set)
+    totals: Counter[str] = Counter()
+    for dist in distributions():
+        for point in dist.entry_points:
+            if point.group != GROUP:
+                continue
+            owner = re.sub(r"[-_.]+", "-", dist.name.lower()) if dist.name else ""
+            claim = _Claim(point.name, owner, dist.version or "", point.value)
+            claims.append(claim)
+            identifier = point.name.partition(".")[2]
+            counts[point.name] += 1
+            owners[identifier].add((owner, claim.version))
+            totals[identifier] += 1
+
+    offers: list[Offer] = []
+    for claim in claims:
+        provider = claim.descriptor()
+        if provider is None:
+            offers.append(Offer(None, "Invalid estimator declaration. Review the installed wheel."))
+            continue
+        count = counts[claim.name]
+        if len(owners[provider.algorithm_id]) > 1:
+            count = totals[provider.algorithm_id]
+        reason = (
+            f"{count} providers conflict. Restore one reviewed provider and restart."
+            if count > 1
+            else _refusal(provider)
+        )
+        offers.append(Offer(provider, reason))
+    return tuple(offers)
+
+
+@contextmanager
+def _stage(stage: str) -> Iterator[None]:
+    """Withhold raw metadata and third-party exception text from operator diagnostics."""
+    try:
+        yield
+    except Exception:  # noqa: BLE001 - arbitrary third-party errors can contain private data
+        raise ValueError(
+            f"Estimator {stage} failed. Restore the reviewed environment and restart."
+        ) from None
+
+
+def inspect_providers() -> tuple[Offer, ...]:
+    """List declarations without loading them. Fail an incomplete metadata read."""
+    with _stage("discovery"):
+        return _inventory()
+
+
+def register_provider(expected: Provider) -> None:
+    """Recheck one reviewed selection before importing it at process startup.
+
+    Raises ValueError for changed metadata, a refused selection or a failed import.
+    Registration executes installed code. Only use reviewed, isolated environments.
+    """
+    for offer in inspect_providers():
+        if offer.provider is None or offer.provider != expected:
+            continue
+        if offer.reason:
+            raise ValueError(offer.reason)
+        with _stage("registration"):
+            register_algorithm(offer.provider._registration())
+        return
+    raise ValueError("Reviewed provider missing or changed. Inspect the environment again.")

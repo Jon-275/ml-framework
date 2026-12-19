@@ -70,9 +70,12 @@ def build_pipeline(
         ValueError: As :func:`build_estimator`, or a step of ``steps`` named
             :data:`ESTIMATOR_STEP`.
     """
-    from sklearn.pipeline import Pipeline
+    from .algorithm_catalog import ESTIMATOR_STEP, _installed_version, library_version, resolve
 
-    from .algorithm_catalog import ESTIMATOR_STEP
+    resolve(algorithm_id, task)
+    library_version(algorithm_id)
+    _installed_version(("scikit-learn",))
+    from sklearn.pipeline import Pipeline
 
     if any(name == ESTIMATOR_STEP for name, _ in steps):
         raise ValueError(f"the {ESTIMATOR_STEP!r} step is the catalog estimator")
