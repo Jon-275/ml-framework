@@ -51,12 +51,11 @@ import socket
 import sqlite3
 import threading
 import uuid
-from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from importlib.metadata import entry_points
+from importlib.metadata import EntryPoint, entry_points
 from pathlib import Path
 from typing import Annotated, Literal, Self, TypedDict
 from zoneinfo import ZoneInfo
@@ -97,6 +96,7 @@ from ml_framework.forecasting import BacktestPlan
 from pydantic import AwareDatetime, Field, JsonValue, model_validator
 
 from .forecast_runner import forecast_runtime_digest, run_forecast
+from .job_providers import inventory
 from .releases import FrozenReferenceMismatch, Result, TrainingEntityOverlap, promote_run
 from .runner import factory_built, run_experiment, runtime_digest
 from .schedule_calendar import due_on as due_on
@@ -238,35 +238,23 @@ def discover_job_runners() -> dict[str, ScheduledJobRunner]:
     return _runner_inventory()[0]
 
 
-def _runner_inventory() -> tuple[dict[str, ScheduledJobRunner], set[str]]:
-    """Count registrations before importing providers, even for a one-shot inventory."""
-    points = tuple(entry_points(group=JOB_RUNNER_GROUP))
-    counts = Counter(point.name for point in points)
-    conflicts = {kind for kind, count in counts.items() if count > 1}
-    public_kinds = {"sla-check", "outbox-drain"}
-    if conflicts:
-        # Only disclose the kinds the job contract accepts, never arbitrary metadata.
-        affected = sorted(conflicts.intersection(public_kinds))
+def _load_provider(point: EntryPoint) -> ScheduledJobRunner | None:
+    """Isolate import failures at the plug-in boundary and redact provider details."""
+    try:
+        runner: ScheduledJobRunner = point.load()
+    except Exception as error:
         logger.error(
-            "Multiple scheduled job providers for %d job kinds. Affected jobs: %s. "
-            "Other names withheld: %d.",
-            len(conflicts),
-            ", ".join(affected) or "none",
-            len(conflicts) - len(affected),
+            "scheduled job runner %s did not load: %s",
+            point.name if point.name in {"sla-check", "outbox-drain"} else "(name withheld)",
+            withheld_error(error),
         )
-    runners: dict[str, ScheduledJobRunner] = {}
-    for point in points:
-        if point.name in conflicts:
-            continue
-        try:
-            runners[point.name] = point.load()
-        except Exception as error:  # a broken plugin must not stop the scheduler
-            logger.error(
-                "scheduled job runner %s did not load: %s",
-                point.name if point.name in public_kinds else "(name withheld)",
-                withheld_error(error),
-            )
-    return runners, conflicts
+        return None
+    return runner
+
+
+def _runner_inventory() -> tuple[dict[str, ScheduledJobRunner], set[str]]:
+    """Resolve the installed jobs once per discovery pass."""
+    return inventory(entry_points(group=JOB_RUNNER_GROUP), _load_provider, logger)
 
 
 @dataclass(frozen=True)
