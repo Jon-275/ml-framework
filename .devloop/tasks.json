@@ -1104,6 +1104,26 @@
         "scheduler-planning"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "scale-comparison",
+      "title": "Profile scoring partitions and reconcile the full serial comparison",
+      "tier": 2,
+      "files": [
+        "examples/scale_comparison.py",
+        "tests/test_scale_comparison.py",
+        "docs/roadmap/scaling.md",
+        "docs/roadmap/scaling.csv",
+        "docs/roadmap/README.md",
+        "docs/roadmap/tasks.csv",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q -m \"not network\" tests/test_scale_comparison.py tests/test_assessment_engine.py tests/test_roadmap.py",
+      "depends_on": [
+        "local-workloads",
+        "worker-recovery"
+      ],
+      "timeout": 3600
     }
   ]
 }
