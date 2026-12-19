@@ -67,11 +67,16 @@ saved = recipe.model_dump_json()
 restored = load_contract("history-recipe", saved)
 assert isinstance(restored, HistoryRecipe)
 
+
 def reconstruct(revision, expected=None):
     return build_recipe_history(
-        queries, facts, recipe=restored, source_revision=revision,
+        queries,
+        facts,
+        recipe=restored,
+        source_revision=revision,
         expected_digest=expected,
     )
+
 
 first = reconstruct("usage-v3")
 assert first.history == result

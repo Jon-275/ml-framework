@@ -332,3 +332,19 @@ def test_replay_matches_independent_window_join() -> None:
             "selection": result.selection_digest,
         }
     )
+
+
+def test_observation_key_uses_ordered_recipe_types() -> None:
+    recipe = RECIPE.model_copy(update={"observation_key": ("string", "integer")})
+    queries = [QUERIES[0].model_copy(update={"key": (text, 42)}) for text in ("001", "1")]
+    result = build_recipe_history(queries, FACTS, recipe=recipe, source_revision="usage-v3")
+    assert [row.query.key for row in result.history.rows] == [("001", 42), ("1", 42)]
+    swapped = queries[0].model_copy(update={"key": (42, "001")})
+    with pytest.raises(ValueError, match="key"):
+        build_recipe_history([swapped], FACTS, recipe=recipe, source_revision="usage-v3")
+
+
+def test_recipe_copy_cannot_leave_mutable_keys_in_evidence() -> None:
+    invalid = RECIPE.model_copy(update={"entity_key": ["string", "string"]})
+    with pytest.raises(ValueError):
+        build_recipe_history(QUERIES, FACTS, recipe=invalid, source_revision="usage-v3")
