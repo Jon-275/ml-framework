@@ -508,3 +508,21 @@ def test_late_success_cannot_replace_retry(tmp_path: Path) -> None:
         assert db.execute(
             "SELECT state,worker FROM occurrence_attempts ORDER BY attempt"
         ).fetchall() == [("failed", "old"), ("succeeded", "new")]
+
+
+def test_calendar_replay_without_worker() -> None:
+    """Recreate missed days from JSON alone, with no scheduler or journal."""
+    from ml_delivery import schedule_calendar as calendar
+
+    spec = job("restart")
+    retained = spec.model_dump_json()
+    due = START
+    for day in range(7):
+        restored = s.load_schedule(retained)
+        assert restored.model_dump_json() == retained
+        assert due == START + timedelta(days=day)
+        assert calendar.occurrence_id(restored, due) == s.occurrence_id(spec, due)
+        due = calendar.next_due(due, restored)
+    skipped = spec.model_copy(update={"timezone": "Pacific/Apia"})
+    with pytest.raises(ValueError, match="could not resolve"):
+        calendar.due_on(datetime(2011, 12, 30, tzinfo=UTC).date(), skipped)
