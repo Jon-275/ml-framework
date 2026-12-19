@@ -868,6 +868,24 @@
         "execution"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "analyst-exercise",
+      "title": "Rehearse the synthetic first-run protocol without recording a pilot",
+      "tier": 2,
+      "files": [
+        "docs/profile.md",
+        "tests/test_analyst_exercise.py",
+        ".devloop/tasks.json",
+        "examples/prepare_analyst_review.py"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q -m \"not network\" tests/test_analyst_exercise.py tests/test_intake_guidance.py tests/test_partition_export.py tests/test_onboarding.py tests/test_roadmap.py",
+      "depends_on": [
+        "intake-guidance",
+        "training-coverage",
+        "analyst-onboarding"
+      ],
+      "timeout": 3600
     }
   ]
 }
