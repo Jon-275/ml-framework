@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from ml_adapters import SnapshotManifest, SnapshotStore
 from ml_adapters.control import RunJournal
+from ml_adapters.registry import ReleaseRegistry
 from ml_contracts import SplitSpec
 from ml_delivery.models import public_model
 
@@ -113,7 +114,7 @@ def experiment(root: Path, manifest: SnapshotManifest) -> str:
         "attempts": 1,
         "error": None,
     }
-    assert not (workspace / "active-model.json").exists()
+    assert ReleaseRegistry(database).active(model.model_id) is None
     return receipt
 
 
@@ -125,7 +126,8 @@ def test_two_fresh_restarts(
     monkeypatch.setenv("PARENT_TEST_MARKER", "unavailable")
     workspace = tmp_path / "lab"
     workspace.mkdir(mode=0o700)
-    assert invoke(tmp_path, WRITER, fault, code=exit_code) == b""
+    signal = invoke(tmp_path, WRITER, fault, code=exit_code)
+    assert signal == (b"staged=3\n" if fault == "batch" else b"")
     store = SnapshotStore(workspace / "snapshots")
     published = fault == "after"
     assert store.snapshot_ids() == (("orders",) if published else ())

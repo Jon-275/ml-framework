@@ -2,25 +2,16 @@
 
 import os
 import sys
-from collections.abc import Generator
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
 import pandas as pd
 from ml_adapters import FileSource
+from ml_adapters.batch_snapshots import _Rows
 from ml_contracts import ColumnSpec, DatasetSpec, Expectations, SourceDeclaration, SplitSpec
 from ml_contracts.intake import ControlTotal
 from ml_delivery.intake import freeze_batches
-
-
-class InterruptedSource(FileSource):
-    """Exit when the consumer requests the batch after the first write."""
-
-    def batches(self, spec: DatasetSpec, *, batch_size: int) -> Generator[pd.DataFrame, None, None]:
-        stream = super().batches(spec, batch_size=batch_size)
-        yield next(stream)
-        os._exit(71)
 
 
 def main(action: str) -> None:
@@ -61,7 +52,18 @@ def main(action: str) -> None:
         stream.write("id,amount\n")
         for key, value in zip(keys, amounts, strict=True):
             stream.write(f"{key:03},{value}\n")
-    data = InterruptedSource(path) if action == "batch" else FileSource(path)
+    data = FileSource(path)
+    add = _Rows.add
+
+    def stage(rows: _Rows, frame: pd.DataFrame) -> None:
+        """Check the open transaction before exiting without a commit."""
+        add(rows, frame)
+        if action == "batch":
+            if list(rows.strings()) != ['["001",1]', '["002",2]', '["003",3]']:
+                raise AssertionError("unexpected staged rows")
+            print("staged=3", flush=True)
+            os._exit(71)
+
     rename = os.rename
 
     def publish(src: Path, dst: Path) -> None:
@@ -72,7 +74,7 @@ def main(action: str) -> None:
         if target and action == "after":
             os._exit(73)
 
-    with patch("os.rename", publish):
+    with patch("os.rename", publish), patch.object(_Rows, "add", stage):
         try:
             result = freeze_batches(
                 workspace,
