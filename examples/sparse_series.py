@@ -16,19 +16,29 @@ from ml_contracts import (
     canonical_digest,
 )
 from ml_delivery.forecast_demo import demo_forecast_policy
-from ml_framework.promotion_evidence import forecast_gain
+from ml_framework.promotion_evidence import (
+    ForecastReview,
+    ForecastSupportPlan,
+    forecast_gain,
+    review_forecast,
+)
 
 SERIES, WINDOWS, HOURS = 3, 3, 24
 POLICY = demo_forecast_policy(SERIES, WINDOWS, HOURS)
 FIRST = datetime(2026, 1, 1, tzinfo=UTC)
 END = FIRST + timedelta(hours=WINDOWS * HOURS)
-PANEL = canonical_digest(
-    {"study": "sparse-series", "series": SERIES, "windows": WINDOWS, "hours": HOURS}
-)
+
+
+def _panel(series: int) -> str:
+    """Identify the fixed synthetic roster without using scored outcomes."""
+    return canonical_digest(
+        {"study": "sparse-series", "series": series, "windows": WINDOWS, "hours": HOURS}
+    )
 
 
 def _record(errors: tuple[float, ...], run_id: str) -> ForecastEvaluationRecord:
     """Repeat each series' constant scaled error at all three nonoverlapping origins."""
+    panel = _panel(len(errors))
     metrics = tuple(
         SeriesForecastMetric(series_id=f"s{i}", rows=HOURS, scale=1.0, mase=error)
         for i, error in enumerate(errors)
@@ -38,8 +48,8 @@ def _record(errors: tuple[float, ...], run_id: str) -> ForecastEvaluationRecord:
             cutoff=origin,
             evaluation_start=origin + timedelta(hours=1),
             evaluation_end=origin + timedelta(hours=HOURS),
-            panel_digest=canonical_digest({"panel": PANEL, "cutoff": origin.isoformat()}),
-            training_rows=SERIES * 672,
+            panel_digest=canonical_digest({"panel": panel, "cutoff": origin.isoformat()}),
+            training_rows=len(errors) * 672,
             series=metrics,
         )
         for origin in (FIRST + timedelta(hours=i * HOURS) for i in range(WINDOWS))
@@ -50,7 +60,7 @@ def _record(errors: tuple[float, ...], run_id: str) -> ForecastEvaluationRecord:
         run_id=run_id,
         artifact_sha256=canonical_digest(list(errors)),
         policy_digest=POLICY.digest(),
-        panel_digest=PANEL,
+        panel_digest=panel,
         score=fmean(errors),
         expected_rows=events,
         predicted_rows=events,
@@ -77,13 +87,46 @@ def panels() -> Iterator[
             np.array(base),
             candidate.expected_rows,
             {
-                "panel": PANEL,
+                "panel": candidate.panel_digest,
                 "candidate": candidate.artifact_sha256,
                 "reference": reference.artifact_sha256,
             },
         )
         decision = assess_candidate(POLICY, candidate, reference, decided_at=END, gain=estimate)
         yield gains, candidate, reference, decision
+
+
+def support_reviews() -> tuple[ForecastReview, ...]:
+    """Freeze the four-series floor and all eight synthetic comparisons before scoring."""
+    plans = []
+    for errors in product((1.5, 0.5), repeat=SERIES):
+        # Constant errors identify these synthetic forecasters, not a fitted model.
+        plan = ForecastSupportPlan(
+            policy_digest=POLICY.digest(),
+            candidate_sha256=canonical_digest(list(errors)),
+            reference_sha256=canonical_digest([1.0] * SERIES),
+            series=tuple(f"s{i}" for i in range(SERIES)),
+            windows=tuple(
+                (t, t + timedelta(hours=1), t + timedelta(hours=HOURS))
+                for t in (FIRST + timedelta(hours=i * HOURS) for i in range(WINDOWS))
+            ),
+            horizon=HOURS,
+            min_series=4,
+            dependence="independent",
+        )
+        plans.append((plan, plan.digest()))
+    return tuple(
+        review_forecast(
+            plan,
+            POLICY,
+            candidate,
+            reference,
+            decision,
+            expected_plan=digest,
+            expected_decision=decision.digest(),
+        )
+        for (plan, digest), (_, candidate, reference, decision) in zip(plans, panels(), strict=True)
+    )
 
 
 if __name__ == "__main__":

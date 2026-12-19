@@ -10,14 +10,27 @@ comparison always reaches the same decision.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import UTC
+from typing import Annotated, Literal, Self
 
 import numpy as np
 import pandas as pd
-from ml_contracts import GainEstimate, PromotionPolicy, canonical_digest
+from ml_contracts import (
+    ForecastEvaluationRecord,
+    GainEstimate,
+    PromotionDecision,
+    PromotionPolicy,
+    assess_candidate,
+    canonical_digest,
+)
+from ml_contracts.base import Contract, Digest, NonEmpty, PositiveInt, distinct
 from ml_contracts.promotion import DEFAULT_ALPHA, DEFAULT_BOOTSTRAP_RESAMPLES, Metric
+from ml_contracts.timestamps import EvidenceTime
 from numpy.typing import NDArray
-from pydantic import JsonValue
+from pydantic import Field, JsonValue, model_validator
 
 from .data import row_key
 
@@ -301,3 +314,200 @@ def forecast_gain(
     gain = float(improvement.mean())
     lower = _lower_bound(len(improvement), statistic, resamples, alpha, _seed(seed_material))
     return _estimate(policy.metric, rows, len(improvement), gain, lower, alpha, resamples)
+
+
+class ForecastSupportPlan(Contract):
+    """Predeclare one MASE comparison, the full roster and the independent series floor.
+
+    Each window gives the cutoff, first target and last target. The roster includes
+    zero-scale exclusions. Keep the plan digest separately before scoring.
+    """
+
+    policy_digest: Digest
+    candidate_sha256: Digest
+    reference_sha256: Digest
+    series: Annotated[tuple[NonEmpty, ...], Field(min_length=1)]
+    windows: Annotated[
+        tuple[tuple[EvidenceTime, EvidenceTime, EvidenceTime], ...], Field(min_length=2)
+    ]
+    horizon: PositiveInt
+    min_series: Annotated[int, Field(ge=2)]
+    dependence: Literal["independent", "unknown", "common_shock", "cross_series"]
+
+    @model_validator(mode="after")
+    def check(self) -> Self:
+        """Refuse ambiguous series and invalid or repeated origins."""
+        distinct(self.series, "series")
+        if any(s.strip() != s or not s for s in self.series):
+            raise ValueError("invalid series ID")
+        previous = None
+        for window in self.windows:
+            cutoff, start, end = (v.astimezone(UTC) for v in window)
+            if not cutoff < start <= end or (previous is not None and previous >= cutoff):
+                raise ValueError("invalid forecast windows")
+            previous = cutoff
+        return self
+
+
+@dataclass(frozen=True)
+class ForecastReview:
+    """Review-only result. The historical bound grants no authority to activate."""
+
+    plan_digest: str
+    decision_digest: str
+    events: int
+    series: int
+    excluded_series: int
+    minimum: int
+    candidate_score: float
+    reference_score: float
+    gain: float
+    legacy_lower_bound: float | None
+    legacy_status: str
+    legacy_reason: str
+    blockers: tuple[str, ...]
+
+    @property
+    def status(self) -> Literal["withheld", "recommend", "retain"]:
+        """Support can withhold a recommendation but cannot reverse a retention."""
+        if self.blockers:
+            return "withheld"
+        return "recommend" if self.legacy_status == "eligible" else "retain"
+
+
+def _check_forecast_gain(
+    policy: PromotionPolicy,
+    candidate: ForecastEvaluationRecord,
+    reference: ForecastEvaluationRecord,
+    estimate: GainEstimate,
+) -> None:
+    """Replay the runner's paired draws from equal-length folds in series ID order."""
+
+    def errors(record: ForecastEvaluationRecord) -> FloatArray:
+        """Use every fold for every series. All fold row counts have already been checked."""
+        return np.asarray(
+            [
+                [item.mase for item in sorted(fold.series, key=lambda m: m.series_id)]
+                for fold in record.folds
+            ],
+            dtype=np.float64,
+        ).mean(axis=0)
+
+    replay = forecast_gain(
+        policy,
+        errors(candidate),
+        errors(reference),
+        candidate.expected_rows,
+        {
+            "panel": candidate.panel_digest,
+            "candidate": candidate.artifact_sha256,
+            "reference": reference.artifact_sha256,
+        },
+    )
+    # The runner averages individual scaled errors. Stored fold means round separately.
+    # Never allow a tolerance to move a bound across a policy threshold.
+    if (
+        replay is None
+        or not math.isclose(replay.gain, estimate.gain, rel_tol=1e-10, abs_tol=1e-12)
+        or not math.isclose(replay.lower_bound, estimate.lower_bound, rel_tol=1e-10, abs_tol=1e-12)
+        or (
+            (replay.lower_bound > 0) != (estimate.lower_bound > 0)
+            or (replay.lower_bound >= policy.minimum_improvement)
+            != (estimate.lower_bound >= policy.minimum_improvement)
+        )
+    ):
+        raise ValueError("forecast gain differs from paired series")
+
+
+def review_forecast(
+    plan: ForecastSupportPlan,
+    policy: PromotionPolicy,
+    candidate: ForecastEvaluationRecord,
+    reference: ForecastEvaluationRecord,
+    decision: PromotionDecision,
+    *,
+    expected_plan: str,
+    expected_decision: str,
+) -> ForecastReview:
+    """Check a trusted forecast decision against an independently retained support plan.
+
+    Supply the plan digest from before scoring and the decision digest from the
+    completed comparison. Reject mismatched evidence. Retain descriptive scores
+    on insufficient support. Neither source authenticity nor independence is inferred.
+    """
+    plan = ForecastSupportPlan.model_validate(plan)
+    policy = PromotionPolicy.model_validate(policy)
+    candidate = ForecastEvaluationRecord.model_validate(candidate)
+    reference = ForecastEvaluationRecord.model_validate(reference)
+    decision = PromotionDecision.model_validate(decision)
+    if (
+        plan.digest() != expected_plan
+        or decision.digest() != expected_decision
+        or plan.policy_digest != policy.digest()
+        or plan.candidate_sha256 != candidate.artifact_sha256
+        or plan.reference_sha256 != reference.artifact_sha256
+        or policy.schema_version != "0.2.0"
+        or policy.mode != "automatic"
+    ):
+        raise ValueError("forecast plan or decision mismatch")
+    estimate = decision.gain
+    rebuilt = assess_candidate(
+        policy, candidate, reference, decided_at=decision.decided_at, gain=estimate
+    )
+    if rebuilt != decision or decision.reason in ("incomparable_evidence", "failed_checks"):
+        raise ValueError("unmatched forecast evidence")
+    excluded = candidate.excluded_zero_scale_series
+    included = {item.series_id for item in candidate.folds[0].series}
+    if included.union(excluded) != set(plan.series) or len(candidate.folds) != len(plan.windows):
+        raise ValueError("forecast roster or origins changed")
+    blockers = []
+    previous_end = None
+    for fold, window in zip(candidate.folds, plan.windows, strict=True):
+        times = (fold.cutoff, fold.evaluation_start, fold.evaluation_end)
+        if tuple(t.astimezone(UTC) for t in times) != tuple(
+            t.astimezone(UTC) for t in window
+        ) or any(item.rows != plan.horizon for item in fold.series):
+            raise ValueError("forecast window or row count changed")
+        if previous_end is not None and fold.evaluation_start.astimezone(UTC) <= previous_end:
+            if "overlapping horizons" not in blockers:
+                blockers.append("overlapping horizons")
+        previous_end = fold.evaluation_end.astimezone(UTC)
+    if plan.dependence != "independent":
+        blockers.append("unsupported dependence")
+    if len(included) < plan.min_series:
+        blockers.append("insufficient independent series")
+    if estimate is None:
+        blockers.append("missing gain evidence")
+    elif (
+        estimate.units != len(included)
+        or estimate.events != candidate.expected_rows
+        or estimate.resamples != policy.bootstrap_resamples
+        or estimate.alpha != policy.alpha
+    ):
+        raise ValueError("forecast gain support mismatch")
+    elif any(
+        not math.isfinite(item.mase * len(included))
+        for record in (candidate, reference)
+        for fold in record.folds
+        for item in fold.series
+    ):
+        blockers.append("unverified resamples")
+    else:
+        _check_forecast_gain(policy, candidate, reference, estimate)
+    if decision.status == "blocked" and decision.reason != "missing_gain_evidence":
+        blockers.append(decision.reason)
+    return ForecastReview(
+        plan_digest=expected_plan,
+        decision_digest=expected_decision,
+        events=candidate.expected_rows,
+        series=len(included),
+        excluded_series=len(excluded),
+        minimum=plan.min_series,
+        candidate_score=candidate.score,
+        reference_score=reference.score,
+        gain=estimate.gain if estimate else reference.score - candidate.score,
+        legacy_lower_bound=estimate.lower_bound if estimate else None,
+        legacy_status=decision.status,
+        legacy_reason=decision.reason,
+        blockers=tuple(blockers),
+    )

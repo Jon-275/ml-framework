@@ -218,3 +218,37 @@ no authority to activate a model. If counts or bounds differ, withhold the
 comparison and check the [eight cases](../../tests/test_promotion_evidence.py)
 and the [original demo](../../tests/test_forecast_cli_ux.py) against the
 matching locked versions.
+
+### Withhold a recommendation on sparse evidence
+
+For an optional review, run the [synthetic checks](../../tests/test_forecast_support.py)
+and print the original estimates beside their new support status. Both commands
+run in memory from the locked checkout.
+
+```sh
+.venv/bin/python -m pytest -q tests/test_forecast_support.py
+.venv/bin/python - <<'PY'
+from examples.sparse_series import support_reviews
+for item in support_reviews():
+    print(item.events, item.series, item.gain, item.legacy_lower_bound, item.status, item.blockers)
+PY
+```
+
+Expect eight withheld recommendations for insufficient independent series.
+All eight retain their original gains and lower bounds. The [study](inference.md#freeze-the-six-enhancement-replays)
+requires four independent series, a synthetic setting without a coverage guarantee.
+At four series a constant gain of 0.5 passes and a loss of 0.5 retains the reference.
+
+Before scoring, retain the digest of the [ForecastSupportPlan](../../packages/ml_framework/src/ml_framework/promotion_evidence.py)
+with the automatic forecast policy digest, both artifact identities, full series roster,
+windows (cutoff, first target, last target), observations per series per window,
+dependence and minimum series. Keep the completed decision digest independently.
+Use `review_forecast` with those two digests and the original policy, evaluation
+records and decision. The check requires equal-length folds and replays the runner's
+paired draws from per-series fold means. A mismatched digest, forecast schedule or
+bound stops review. Reconcile the original records before retrying.
+
+Zero-scale exclusions never count toward support. Unknown dependence, cross-series
+shocks or overlapping target windows withhold the recommendation. Inspect all
+blockers and the original reason. Verify the independence assumption and upstream
+inputs separately. A recommendation grants no approval or activation.
