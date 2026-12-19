@@ -4,6 +4,7 @@ import csv
 from datetime import UTC, datetime
 from pathlib import Path
 from traceback import format_exception
+from typing import Any
 
 import pandas as pd
 import pytest
@@ -188,4 +189,15 @@ def test_expense_layout_and_batch_size_are_checked_independently() -> None:
     too_wide = ExpenseSource(((*LEDGER[0], "PRIVATE"),))
     with pytest.raises(ValueError) as error:
         list(too_wide.batches(SPEC, batch_size=1))
+    safe(error.value)
+
+
+@pytest.mark.parametrize(
+    "records",
+    [list(LEDGER), (list(LEDGER[0]),), (("west", "2026-03-05T12:00:00Z", 15000, None, "PRIVATE"),)],
+    ids=["mutable-ledger", "mutable-row", "numeric-cell"],
+)
+def test_reject_untyped_application_input(records: Any) -> None:
+    with pytest.raises(ValueError) as error:
+        list(ExpenseSource(records).batches(SPEC, batch_size=1))
     safe(error.value)
