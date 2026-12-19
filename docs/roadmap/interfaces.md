@@ -36,6 +36,14 @@ a nested setting. If the digests disagree, preserve the workspace and the
 submitted JSON and withhold the result. Reconcile with the
 [recorded run](storage.md#trace-a-saved-experiment) before retrying.
 
+To rehearse an interrupted submission in disposable workspaces, run
+`.venv/bin/python -m pytest -q tests/test_submission_identity.py` in the
+locked checkout. The [submission tests](../../tests/test_submission_identity.py)
+cover classification, regression, clustering and forecasting. Expect a retry
+from the original JSON to match the interrupted fit's prediction digest.
+Changing a parameter or the runtime source prevents replay under that run ID.
+The four saved 1.0 model contracts retain their original hashes.
+
 ## Earlier 0.2 inventory
 
 M04a recorded the original caller paths. Keep these paths working while extracting smaller
