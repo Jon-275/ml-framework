@@ -138,3 +138,44 @@ with a separate in-memory SQL window join. With seed 224, 156 queries and
 There were 282 absent slots, 42 selected nulls and 144 other matches.
 The original example kept its digest. These synthetic checks do not
 establish that an independent operator has replayed a consumer snapshot.
+
+## Check training transforms
+
+Before fitting, confirm when each input becomes available. A holiday known
+on the decision date can be a `known_future` feature. An outcome recorded
+later must stay out of the feature list. A declaration cannot establish
+when a value was actually known. Check the source history with its owner.
+
+The [preprocessor](../packages/ml_framework/src/ml_framework/preprocessing.py)
+and [tabular factory dispatcher](../packages/ml_framework/src/ml_framework/algorithm_catalog.py)
+recheck supplied datasets, including copies made with `model_copy`. If you see
+`Invalid training dataset`, check for the target in the feature list, a
+selected `after_outcome` column or disagreement with the embedded schema.
+Correct the mapping and rebuild from the approved recipe and source. Keep
+earlier evidence private. Use a new run ID if any input changed.
+
+From the synced development checkout, run
+`devloop tasks verify --task training-transforms`. The
+[synthetic tests](../tests/test_training_transforms.py) at `ee94778` on
+December 19, 2026 UTC used 12 accounts over 24 UTC days. With a three-period
+label horizon, two periods immediately before each test block were excluded.
+The three six-day test blocks started on days 6, 12 and 18, counting from zero.
+
+| Cross-validation design | Training rows by fold | Test rows per fold |
+| --- | --- | --- |
+| Earlier periods | 48, 120, 192 | 72 |
+| Earlier periods with four accounts held out per fold | 32, 80, 128 | 24 |
+
+In all six logistic regression folds, changing excluded values, missingness,
+categories or labels left the learned medians, scaling statistics and category
+lists unchanged. Transformed rows matched a separate calculation using only
+eligible observations. Changing training amounts and adding a training
+category changed the learned values.
+
+The standard classification, regression and clustering trainers used a
+separate split. Of 288 rows, 144 trained the model, 36 went to validation,
+60 stayed reserved for audit and 48 fell in the two gaps. All three fitted
+transforms agreed with the training rows. Scores can change when validation
+data changes. These checks cover the tested built-in pipelines. A custom
+factory receives a checked dataset when supplied, but its fitting logic
+needs separate review.
