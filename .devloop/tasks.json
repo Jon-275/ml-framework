@@ -834,6 +834,23 @@
         "cluster-interval"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "artifact-ownership",
+      "title": "Trace a disposable classifier run from retained inputs to validation scores",
+      "tier": 2,
+      "files": [
+        "docs/roadmap/storage.md",
+        "docs/roadmap/README.md",
+        "docs/roadmap/tasks.csv",
+        "tests/test_artifact_ownership.py",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q -m \"not network\" tests/test_artifact_ownership.py tests/test_run_workflow.py tests/test_snapshot_manifest.py tests/test_snapshot_recovery.py tests/test_roadmap.py",
+      "depends_on": [
+        "snapshot-recovery"
+      ],
+      "timeout": 3600
     }
   ]
 }
