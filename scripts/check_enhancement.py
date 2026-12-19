@@ -76,10 +76,15 @@ def installed(directory: Path) -> dict[str, str]:
     """Read metadata directly, ignoring inventory claims from the build."""
     result: dict[str, str] = {}
     for item in metadata.distributions(path=[str(directory)]):
-        name = canonicalize_name(item.name)
-        if name in result or not item.version:
+        fields = item.metadata
+        names = fields.get_all("Name", [])
+        versions = fields.get_all("Version", [])
+        if len(names) != 1 or len(versions) != 1 or not versions[0]:
             raise ValueError("Ambiguous installed package")
-        result[name] = item.version
+        name = canonicalize_name(names[0], validate=True)
+        if name in result:
+            raise ValueError("Ambiguous installed package")
+        result[name] = versions[0]
     return result
 
 
