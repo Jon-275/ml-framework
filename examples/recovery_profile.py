@@ -177,11 +177,28 @@ def _read(root: Path, key: str, degraded: int) -> tuple[int, int]:
             [(key, 1, "failed", "lease_expired")] if degraded else []
         )
         expected.append((key, total, "succeeded", None))
-        notices = db.execute("""SELECT json_extract(payload,'$.attempt'),
-            json_extract(payload,'$.event'),
-            state FROM notices ORDER BY 1""").fetchall()
-        sent = [(1, "failed", "sent")] if degraded else []
-        sent.append((total, "completed", "sent"))
+        notices = []
+        for identity, payload, state, attempts, sent_at in db.execute(
+            "SELECT notice_id,payload,state,attempts,sent_at FROM notices ORDER BY rowid"
+        ):
+            try:
+                notice = RetrainingNotice.model_validate_json(payload)
+            except ValueError:
+                raise ValueError("Invalid notice history") from None
+            if (
+                notice.run_id != key
+                or notice.job_id != "demo"
+                or notice.notice_id != identity
+                or state != "sent"
+                or attempts != 1
+                or not sent_at
+            ):
+                raise ValueError("Inconsistent notice history")
+            notices.append((notice.attempt, notice.event, notice.code))
+        sent: list[tuple[int, str, str | None]] = (
+            [(1, "failed", "lease_expired")] if degraded else []
+        )
+        sent.append((total, "completed", None))
         if history != expected or notices != sent:
             raise ValueError("Incomplete job history")
         if degraded and db.execute("SELECT * FROM probe ORDER BY rowid").fetchall() != [

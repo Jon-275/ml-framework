@@ -117,7 +117,9 @@ def test_recorded_trials() -> None:
             )
 
 
-@pytest.mark.parametrize("failure", ["attempts", "notices"])
+@pytest.mark.parametrize(
+    "failure", ["attempts", "notices", "run_id", "job_id", "notice_id", "code"]
+)
 def test_missing_history_before_copy(failure: str) -> None:
     from contextlib import closing
 
@@ -130,8 +132,13 @@ def test_missing_history_before_copy(failure: str) -> None:
         with closing(connect_sqlite(root / "control.sqlite")) as db, db:
             if failure == "attempts":
                 db.execute("DELETE FROM occurrence_attempts")
-            else:
+            elif failure == "notices":
                 db.execute("DELETE FROM notices")
+            else:
+                db.execute(
+                    "UPDATE notices SET payload=json_set(payload,?,?) WHERE rowid=1",
+                    ("$." + failure, "timeout" if failure == "code" else "other"),
+                )
         return key
 
     with patch.object(r, "_job", incomplete), pytest.raises(ValueError, match="history"):
