@@ -97,7 +97,7 @@ from ml_framework.forecasting import BacktestPlan
 from pydantic import AwareDatetime, Field, JsonValue, model_validator
 
 from .forecast_runner import forecast_runtime_digest, run_forecast
-from .releases import FrozenReferenceMismatch, Result, promote_run
+from .releases import FrozenReferenceMismatch, Result, TrainingEntityOverlap, promote_run
 from .runner import factory_built, run_experiment, runtime_digest
 from .tabular_runner import run_tabular
 
@@ -1642,6 +1642,15 @@ class Scheduler:
                 receipt = promote_run(
                     self.workspace, spec.model, spec.policy, key, fence=self._fence(key)
                 )
+            except TrainingEntityOverlap:
+                return {
+                    "state": "alert",
+                    "code": "job_failed",
+                    "error": (
+                        "Activation blocked. The active model trained on validation entities. "
+                        "Pause the schedule and prepare a fresh split with unseen entities."
+                    ),
+                }
             except FrozenReferenceMismatch:
                 # Retrying this immutable occurrence cannot change its baseline.
                 return {

@@ -56,6 +56,10 @@ class FrozenReferenceMismatch(ValueError):
     """The comparison requires different baseline bytes than the contract pins."""
 
 
+class TrainingEntityOverlap(ValueError):
+    """The active model trained on a candidate validation entity."""
+
+
 def completed_run(workspace: Path, run_id: str) -> Result:
     """The stored result of succeeded run ``run_id``, as its own result type.
 
@@ -214,7 +218,9 @@ def _tabular_evidence(
             columns = model.dataset.entity_columns
             trained = set(entity_keys(old_split.train, columns) or ())
             if trained.intersection(entity_keys(split.validation, columns) or ()):
-                raise ValueError("incumbent training entities overlap candidate validation")
+                raise TrainingEntityOverlap(
+                    "incumbent training entities overlap candidate validation"
+                )
         elif model.dataset.split.strategy == "temporal":
             time = model.dataset.time_column
             assert time is not None
