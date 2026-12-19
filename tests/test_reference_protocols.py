@@ -19,6 +19,8 @@ def read_close() -> list[dict[str, str]]:
 
 def check_close(rows: list[dict[str, str]]) -> None:
     """Consumer rule for the synthetic two-period ledger. Keep it outside the engine."""
+    from ml_contracts import canonical_digest
+
     revisions = {"2026-01": "jan-v1", "2026-02": "feb-v1"}
     expected = {(center, period) for center in ("east", "west") for period in revisions}
     if len(rows) != len(expected) or {(r["center"], r["period"]) for r in rows} != expected:
@@ -42,6 +44,11 @@ def check_close(rows: list[dict[str, str]]) -> None:
             raise ValueError("unexpected close revision")
         if not period < datetime.fromisoformat(row["known_at"]) <= REVIEW:
             raise ValueError("close unavailable at review time")
+    # Bind amounts and exact disclosure times independently of file ordering.
+    retained = "36dba9873aeaa7f024c0fb9f7608d131457d463fe8786ae3e16c694743f54925"
+    ordered = sorted(rows, key=lambda r: (r["period"], r["center"]))
+    if canonical_digest([dict(row) for row in ordered]) != retained:
+        raise ValueError("ledger differs from the retained first close")
 
 
 @pytest.mark.parametrize("fault", ["missing", "duplicate", "currency", "basis", "late-forecast"])
@@ -148,3 +155,29 @@ def test_minimal_budget_comparison() -> None:
     assert (result.candidate_loss, result.reference_loss, result.gain) == (250, 600, 350)
     assert result.lower_95 == 300
     assert result.blockers == ("insufficient independent units",)
+    from ml_framework.group_assessment import GroupPolicy, review_groups
+
+    policy = GroupPolicy(plan_digest=plan.digest(), limits=(("all", 0.0),), independent=False)
+    review = review_groups(plan, panel[::-1], policy, policy.digest(), result.digest(), looks=1)
+    assert review.report.assessment == result
+    assert review.blockers == ("insufficient independent units", "all independence unconfirmed")
+    check_close(rows[::-1])
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("known_at", "2026-01-02T12:00:00Z"),
+        ("known_at", "2026-02-06T12:00:00Z"),
+        ("forecast_at", "2025-12-30T12:00:00Z"),
+        ("actual", "10100"),
+        ("budget", "10700"),
+        ("forecast", "9750"),
+    ],
+)
+def test_unchanged_revision_cannot_mask_new_inputs(field: str, value: str) -> None:
+    """Even plausible in-window substitutions must fail the retained first-close check."""
+    rows = read_close()
+    rows[0][field] = value
+    with pytest.raises(ValueError, match="first close"):
+        check_close(rows)

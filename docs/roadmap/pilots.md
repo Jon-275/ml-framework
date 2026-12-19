@@ -210,3 +210,20 @@ uv run --locked python -m pytest -q tests/test_reference_protocols.py tests/test
 
 The tests cover the synthetic ledger, a rejected revision, the existing one-cutoff ranking
 example and unequal histories. See the [application decisions](#application-dependencies) for limits on use.
+
+## Recheck the first signed close
+
+From the locked enhancement checkout, run
+`.venv/bin/python -m pytest -q tests/test_reference_protocols.py tests/test_fiscal_periods.py tests/test_simulated_cashflow.py`.
+The first two files reconcile the four signed observations against the
+[synthetic budget](../../tests/fixtures/budget-close.csv). A separate test
+checks [simulated paths](simulation.md). Keep simulation results out of the
+forecast accuracy comparison.
+
+The N04 replay matched the 600-cent budget error and 250-cent forecast
+error per observation. Equal weighting by center gave a 350-cent improvement.
+Two centers fall short of the minimum ten and may share monthly shocks.
+Withhold a recommendation. The original March 6 cutoff excludes the March 9
+correction. Six further controls changed a timestamp or amount under an
+unchanged revision. The frozen ledger digest refused all six. If a revision
+changes, retain the original close and start a separate review.
