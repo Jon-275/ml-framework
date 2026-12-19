@@ -1209,6 +1209,27 @@
         "release-authority"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "candidate-qualification",
+      "title": "Test local package upgrades, rollback and recovery",
+      "tier": 1,
+      "files": [
+        "scripts/qualify_candidate.py",
+        "tests/test_candidate_checks.py",
+        "docs/roadmap/candidate.md",
+        "docs/roadmap/candidate-trials.csv",
+        "docs/roadmap/candidate-installs.csv",
+        "docs/roadmap/README.md",
+        "docs/roadmap/tasks.csv",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q -m \"not network\" tests/test_candidate_checks.py tests/test_onboarding.py tests/test_forecast_cli_ux.py tests/test_roadmap.py",
+      "depends_on": [
+        "analyst-onboarding",
+        "recovery-profile"
+      ],
+      "timeout": 3600
     }
   ]
 }

@@ -59,8 +59,10 @@ still require their own evidence.
 
 The project owner closed M25c, M26c and M27c on December 19, 2026 UTC.
 The [decision record](pilots.md#application-dependencies) clears the way
-for M28c. The release candidate still needs its own installation and
-recovery evidence. Production use and publication require separate decisions.
+for M28c. The [local package checks](candidate.md) cover installation,
+upgrade, rollback and recovery for M28c and M24c. See the
+[stable decision](candidate.md#m28d--stable-decision) for the remaining
+requirements. Production use and publication require separate decisions.
 
 ## Current decisions
 
