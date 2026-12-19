@@ -529,6 +529,22 @@
         "expense-source"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "analyst-onboarding",
+      "title": "Reproduce comparison, profile and history examples",
+      "tier": 2,
+      "files": [
+        "README.md",
+        "docs/**",
+        "tests/test_onboarding.py",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q tests/test_onboarding.py tests/test_roadmap.py",
+      "depends_on": [
+        "training-coverage"
+      ],
+      "timeout": 3600
     }
   ]
 }

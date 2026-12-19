@@ -29,6 +29,8 @@ The summary shows each version’s status, completed task count, remaining perso
 Use `--ready` to choose work, then `--task` for the acceptance test, scope and dependencies.
 To see a milestone's full scope, filter the task register by its three-character ID prefix.
 
+Use the [analyst walkthroughs](../onboarding.md) to check an installation with synthetic data.
+
 ## Current decisions
 
 1. **Qualify 0.1.2.** The [local candidate](0.1.2.md) addresses scheduler conflicts,
