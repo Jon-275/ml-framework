@@ -42,8 +42,8 @@ checks the submitted pairs and declarations. Legacy methods retain their origina
   Preserve legacy behavior. Withhold a new inferential claim if any required draw
   is undefined or counts cannot be reconciled. Never resample until a desired count passes.
 - Report all existing blockers. Use one primary endpoint. Keep other groups and
-  horizons descriptive pending the M09c multiplicity decision. A predictive gain
-  establishes no treatment effect.
+  horizons descriptive. [Decline joint claims](inference.md) across endpoints and
+  repeated looks. A predictive gain establishes no treatment effect.
 
 ## Check a paired cluster interval
 
