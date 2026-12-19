@@ -280,3 +280,55 @@ def test_ambiguous_or_interrupted_batch_cannot_replace_a_prior_replay() -> None:
     with pytest.raises(OSError, match="interrupted"):
         build(interrupted(), saved)
     assert build(iter([future, fact]), saved) == saved
+
+
+@pytest.mark.parametrize("name", ["time", "groups"])
+def test_partial_orders_and_overflowing_periods_are_rejected(name: str) -> None:
+    # NumPy can rank repeated frozensets differently, or wrap 1500 into 2084.
+    cases: list[RowValues] = [
+        [frozenset({1}), frozenset({2})] * 2,
+        [
+            np.datetime64("9999"),
+            np.datetime64("2024-01-01", "ns"),
+            np.datetime64("2025"),
+            np.datetime64("9999"),
+        ],
+        [np.datetime64("1500"), np.datetime64("2000-01-01", "ns"), np.datetime64("1900")],
+    ]
+    for values in cases:
+        with pytest.raises(ValueError, match=name) as err:
+            splits(
+                len(values),
+                label_horizon=1,
+                test_size=0.5,
+                time=values if name == "time" else None,
+                groups=values if name == "groups" else None,
+            )
+        assert type(err.value) is ValueError
+
+
+def test_lossless_mixed_resolutions_stay_usable() -> None:
+    times = [
+        np.datetime64("2000"),
+        np.datetime64("2000-01-01", "ns"),
+        np.datetime64("2000-01-01T00:00:00.000000001", "ns"),
+        np.datetime64("2001"),
+    ]
+    assert positions(splits(4, time=times, label_horizon=1, test_size=2)) == [([0, 1], [2, 3])]
+
+
+@pytest.mark.parametrize("name", ["time", "groups"])
+def test_truncated_sequence_is_not_a_shortage_of_valid_folds(name: str) -> None:
+    class Truncated(list[int]):
+        def __len__(self) -> int:
+            return 4
+
+    with pytest.raises(ValueError, match=name) as err:
+        splits(
+            4,
+            label_horizon=1,
+            test_size=0.25,
+            time=Truncated([0]) if name == "time" else None,
+            groups=Truncated([0]) if name == "groups" else None,
+        )
+    assert type(err.value) is ValueError

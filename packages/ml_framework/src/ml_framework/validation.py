@@ -43,7 +43,7 @@ when they are built. Time-ordered folds and holdouts need only numpy.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import UTC, datetime
 from typing import Any, NamedTuple
 
@@ -132,7 +132,9 @@ def _check_lengths(n: int, name: str, values: RowValues | None) -> np.ndarray | 
 
 def _axis_item(value: Any) -> Any:
     """Preserve exact integer IDs and compare aware clocks by instant, including fold."""
-    if isinstance(value, (list, tuple, dict, set, np.ndarray)) or value is None or value != value:
+    if isinstance(value, Collection) and not isinstance(value, (str, bytes)):
+        raise ValueError("expected scalar")
+    if value is None or value != value:
         raise ValueError("missing or non-scalar value")
     if isinstance(value, datetime) and value.utcoffset() is not None:
         return value.astimezone(UTC)
@@ -154,13 +156,13 @@ def _axis(n: int, name: str, values: RowValues | None) -> np.ndarray | None:
     """
     if values is None:
         return None
-    if isinstance(values, (str, bytes)) or getattr(values, "ndim", 1) != 1:
+    if np.isscalar(values) or getattr(values, "ndim", 1) != 1:
         raise ValueError(f"{name} requires one value per row")
     if len(values) != n:
         raise ValueError(f"{name} has {len(values)} entries but there are {n} rows")
     try:
         axis = values if isinstance(values, np.ndarray) else np.asarray(values, dtype=object)
-        if axis.ndim != 1 or np.ma.is_masked(axis):
+        if axis.shape != (n,) or np.ma.is_masked(axis):
             raise ValueError("invalid axis")
         if axis.dtype.kind in "fMm" and not np.isfinite(axis).all():
             raise ValueError("missing or nonfinite value")
@@ -171,6 +173,14 @@ def _axis(n: int, name: str, values: RowValues | None) -> np.ndarray | None:
         for kind in ((bool, np.bool_), (np.timedelta64,), (np.datetime64,)):
             if sum(isinstance(v, kind) for v in items) not in (0, n):
                 raise ValueError("incompatible values")
+        if items and isinstance(items[0], (np.timedelta64, np.datetime64)):
+            # Sorting across units can wrap a distant date when NumPy chooses
+            # a finer unit. Require a lossless conversion before comparing.
+            common = np.asarray(items)
+            for converted, original in zip(common, items, strict=True):
+                if converted.astype(original.dtype) != original:
+                    raise ValueError("time conversion lost precision")
+            return common
         if name == "groups" and any(isinstance(v, str) for v in items):
             if not all(isinstance(v, (int, str)) for v in items):
                 raise ValueError("incompatible group IDs")
