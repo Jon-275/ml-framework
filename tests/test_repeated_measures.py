@@ -7,9 +7,11 @@ from datetime import timedelta
 from fractions import Fraction
 from unittest.mock import patch
 
+import numpy as np
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
+from ml_contracts import canonical_digest
 from ml_framework import assessment, resampling
 from scripts import check_repeated_measures as study
 
@@ -181,3 +183,16 @@ def test_promotion_drift_withholds_output(edits: dict[str, object]) -> None:
 
     with patch.object(study, "tabular_gain", altered):
         assert_withheld()
+
+
+def test_reference_multiplicities_match_draws_of_entity_labels() -> None:
+    """A shared lower bound could hide a change in seed or entity order."""
+    labels = [f"u{i}" for i in range(11)]
+    digest = canonical_digest({"bootstrap": {"study": "unequal-history"}})
+    expected: list[int] = []
+    for seed, order in ((7, sorted(labels)), (int(digest[:16], 16), labels)):
+        sample = np.random.default_rng(seed).choice(order, size=(1000, 11))
+        expected.extend(np.count_nonzero(sample == "u10", axis=1).tolist())
+    with patch.object(study, "gains", wraps=study.gains) as observed:
+        study.reference()
+    assert [call.args[0] for call in observed.call_args_list] == expected
