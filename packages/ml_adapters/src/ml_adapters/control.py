@@ -723,13 +723,23 @@ class RunJournal:
                        PRIMARY KEY(run_id, attempt),
                        FOREIGN KEY(run_id, attempt) REFERENCES attempts(run_id, attempt))"""
                 )
+                expected = (run_id, attempt, inventory.model_dump_json(), inventory.digest())
                 stored = connection.execute(
                     """INSERT INTO run_inventories(run_id, attempt, payload, digest)
                        VALUES (?, ?, ?, ?)""",
-                    [run_id, attempt, inventory.model_dump_json(), inventory.digest()],
+                    expected,
                 )
                 if stored.rowcount != 1:
                     raise ValueError("missing attempt inventory")
+                # AFTER triggers can change either side without affecting the insert count.
+                rows = connection.execute(
+                    """SELECT run_id, attempt, payload, digest FROM run_inventories
+                       WHERE run_id=? AND attempt=?""",
+                    (run_id, attempt),
+                ).fetchmany(2)
+                completed = connection.execute(SAVED_RUN, (run_id,)).fetchmany(2)
+                if rows != [expected] or completed != [(run_id, binding, attempt, result)]:
+                    raise ValueError("inconsistent inventory or completed attempt")
 
     def status(self, run_id: str) -> dict[str, object]:
         """The state, attempt count and last error of run ``run_id``.

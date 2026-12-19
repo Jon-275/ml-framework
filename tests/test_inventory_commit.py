@@ -119,3 +119,46 @@ def test_first_commit_rollback_and_competing_completions(tmp_path: Path) -> None
     saved = AttemptInventory.model_validate_json(payload[0])
     assert saved.attempt == 2
     assert saved.result_digest == winner.digest()
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "DELETE FROM run_inventories",
+        "UPDATE run_inventories SET payload=payload || ' '",
+        "UPDATE run_inventories SET digest='other'",
+        "UPDATE runs SET binding='other'",
+        "UPDATE runs SET result_json='{}'",
+        "UPDATE runs SET state='failed'",
+        "UPDATE runs SET attempts=99",
+        "UPDATE attempts SET state='failed'",
+        "UPDATE attempts SET finished_at=NULL",
+    ],
+)
+def test_inventory_readback_after_trigger(tmp_path: Path, damage: str) -> None:
+    """An insert can report success even when a trigger removes evidence or breaks its link."""
+    prior = RunIdentity(run_id="prior", snapshot_id="snap")
+    with Execution(tmp_path, prior, {}) as first:
+        first.finish(prior)
+    journal = first.journal
+    with journal._connect() as db:
+        db.execute(
+            "CREATE TRIGGER fault AFTER INSERT ON run_inventories BEGIN "
+            + damage
+            + " WHERE run_id=NEW.run_id; END"
+        )
+    identity = RunIdentity(run_id="trial", snapshot_id="snap")
+    with pytest.raises(ValueError, match="inventory"), Execution(tmp_path, identity, {}) as work:
+        work.finish(identity)
+    assert journal.status("trial")["state"] == "failed"
+    assert journal.completed("prior") == prior.model_dump_json()
+    with journal._connect() as db:
+        assert db.execute("SELECT run_id, attempt FROM run_inventories").fetchall() == [
+            ("prior", 1)
+        ]
+        assert db.execute("SELECT result_json FROM runs WHERE run_id='trial'").fetchone() == (None,)
+        db.execute("DROP TRIGGER fault")
+    with Execution(tmp_path, identity, {}) as retry:
+        assert retry.start.attempt == 2
+        retry.finish(identity)
+    assert journal.completed("trial") == identity.model_dump_json()
