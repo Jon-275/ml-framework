@@ -99,3 +99,19 @@ withheld a confidence bound because accounts may share shocks.
 No ranking establishes outreach impact or authority to act. A field trial
 requires the actual incumbent, independent evidence and an owner decision.
 See the [M25c decision](pilots.md#application-dependencies).
+
+## Verify the enhancement replay
+
+With the three verified files above, run
+`.venv/bin/python -m scripts.check_opportunities`. The second calculation
+uses integer percentage points and exact fractions for account-level Brier
+differences. It checks exclusions, calibration bins, both rankings, tie
+order, capacity and maturity against the example. A mismatch stops the run.
+Keep the input pins and reconcile the date and account filters first.
+
+At 100 slots, the four mature lists above gained −1, 11, 15 and 34 recorded
+wins, or 14.75 per list on average. The fifth remains withheld. Across
+5,130 matched scores in 85 accounts, equal-account Brier gain was
+−0.003171285. Finding more recorded wins on average did not improve
+probability error. Repeated opportunities and overlapping windows prevent
+an independent-week interpretation. No outreach was performed or evaluated.
