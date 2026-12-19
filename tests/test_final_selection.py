@@ -11,6 +11,7 @@ from statistics import median
 from threading import Event
 from unittest.mock import patch
 
+import numpy as np
 import pandas as pd
 import pytest
 from ml_adapters.control import LockBusyError, coordinator_lock
@@ -19,6 +20,7 @@ from ml_delivery import assessment
 from ml_delivery import selection as search
 from ml_framework import training_steps
 from ml_framework.tabular import make_regressor, regression_values
+from sklearn.linear_model import Ridge
 from tests.test_search_resume import PLAN, ROWS, START
 
 POINTS = tuple(START + timedelta(days=i) for i in range(16, 20))
@@ -48,7 +50,19 @@ class Cohort:
 
     def review(self) -> assessment.Assessment:
         """Inspect an existing receipt or spend the only ticket before starting the fit."""
-        with coordinator_lock(self.root):
+        original = Ridge.fit
+
+        def observed(model: Ridge, x: object, y: np.ndarray) -> Ridge:
+            """Witness the estimator invocation itself, including any duplicate fit."""
+            gate = self.root / "final"
+            assert not (gate / "ready").exists()
+            assert (gate / "spent").read_text() == self.plan.digest()
+            self.calls.append("fit")
+            if self.fault == "fit":
+                raise ValueError("PRIVATE")
+            return original(model, x, y)
+
+        with coordinator_lock(self.root), patch.object(Ridge, "fit", observed):
             try:
                 return self._review()
             except (OSError, ValueError, sqlite3.Error, ArithmeticError):
@@ -81,9 +95,6 @@ class Cohort:
         finally:
             os.close(handle)
 
-        self.calls.append("fit")
-        if self.fault == "fit":
-            raise ValueError("PRIVATE")
         fit = make_regressor(self.winner.algorithm, self.winner.dataset)
         train = ROWS[["x"]].copy()
         y = ROWS.y.to_numpy(copy=True)
@@ -298,3 +309,16 @@ def test_damaged_or_missing_ticket(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         cohort.review()
     assert not cohort.calls
+
+
+def test_ticket_sync_failure(tmp_path: Path) -> None:
+    cohort = prepare(tmp_path)
+    with (
+        patch.object(os, "fsync", side_effect=OSError("PRIVATE")),
+        pytest.raises(ValueError, match="withheld"),
+    ):
+        cohort.review()
+    with pytest.raises(ValueError, match="withheld"):
+        cohort.review()
+    assert not cohort.calls
+    assert (tmp_path / "final" / "spent").read_text() == cohort.plan.digest()
