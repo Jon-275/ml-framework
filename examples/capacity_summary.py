@@ -22,10 +22,30 @@ def _positive(value: str) -> float:
     return number
 
 
-def summary(records: list[dict[str, str]]) -> str:
+def reference_trials(records: list[dict[str, str]]) -> dict[tuple[int, str, int], tuple[str, str]]:
+    """Require the complete, reconciled serial record before using any prior identity."""
+    summary(records)
+    return {
+        (int(pin["rows"]), pin["name"], int(pin["width"])): (pin["source"], pin["digest"])
+        for pin in records
+    }
+
+
+def serial_pins() -> dict[tuple[int, str, int], tuple[str, str]]:
+    """Load the retained N12b input and output digests from the same checkout."""
+    source = Path(__file__).resolve().parents[1] / "docs/roadmap/enhancements/stages.csv"
+    with source.open() as stream:
+        return reference_trials(list(csv.DictReader(stream)))
+
+
+def summary(records: list[dict[str, str]], study: str = "stages") -> str:
     """Check order, receipt parity, stage accounting and resource limits before grouping."""
-    groups: dict[tuple[int, str, int], list[dict[str, str]]] = {}
-    for trial, record in zip(trials("stages"), records, strict=True):
+    if study not in ("stages", "alternatives"):
+        raise ValueError("unknown study")
+    paired = study == "alternatives"
+    pins = serial_pins() if paired else {}
+    groups: dict[tuple[int, str, int, str], list[dict[str, str]]] = {}
+    for trial, record in zip(trials(study), records, strict=True):
         repeat, rows, name, width, mode = trial
         repeated = name == "repeated"
         expected = {
@@ -64,7 +84,9 @@ def summary(records: list[dict[str, str]]) -> str:
             raise ValueError("invalid identity")
         if repeated and record["loss"] or not repeated and not math.isfinite(float(record["loss"])):
             raise ValueError("invalid loss")
-        group = groups.setdefault((rows, name, width), [])
+        if paired and pins[rows, name, width] != (record["source"], record["digest"]):
+            raise ValueError("different input or result")
+        group = groups.setdefault((rows, name, width, mode), [])
         if group and any(
             record[key] != group[0][key] for key in ("source", "digest", "input_bytes", "loss")
         ):
@@ -77,6 +99,7 @@ def summary(records: list[dict[str, str]]) -> str:
             "rows",
             "name",
             "width",
+            *(["mode"] if paired else []),
             *(f"{key}_{stat}" for key in MEASURES for stat in ("median", "min", "max")),
         ]
     )
@@ -87,10 +110,10 @@ def summary(records: list[dict[str, str]]) -> str:
             fields.extend(
                 [f"{fn(values):.4f}" for fn in (median, min, max)] if values else [""] * 3
             )
-        writer.writerow([*profile, *fields])
+        writer.writerow([*(profile if paired else profile[:3]), *fields])
     return buffer.getvalue()
 
 
 if __name__ == "__main__":
     with Path(sys.argv[1]).open() as stream:
-        print(summary(list(csv.DictReader(stream))), end="")
+        print(summary(list(csv.DictReader(stream)), *sys.argv[2:]), end="")

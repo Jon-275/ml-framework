@@ -1,4 +1,4 @@
-"""Run the predeclared serial stage measurements in private child processes."""
+"""Run the predeclared stage measurements in private child processes."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 from ml_contracts import canonical_digest
 
+from examples.capacity_alternatives import bounded_signature, chunked_csv
 from examples.capacity_profiles import (
     MAX_PEAK_MIB,
     MAX_SECONDS,
@@ -29,6 +30,7 @@ from examples.capacity_profiles import (
     training_rows,
     trials,
 )
+from examples.capacity_summary import serial_pins
 from examples.scale_comparison import inputs, save, signature
 
 if TYPE_CHECKING:
@@ -56,12 +58,15 @@ class Sample:
     retries: int = 1
 
 
-def intake(path: Path, rows: int, width: int) -> NDArray[np.float64]:
+def intake(path: Path, rows: int, width: int, mode: str = "serial") -> NDArray[np.float64]:
     """Load the full synthetic CSV in order and reject any lost or repeated key."""
     import pandas as pd
 
-    frame = pd.read_csv(path, header=None, dtype="float64")
-    data = np.ascontiguousarray(frame.to_numpy(), dtype=np.float64)
+    if mode == "bounded":
+        data = chunked_csv(path, rows, width)
+    else:
+        frame = pd.read_csv(path, header=None, dtype="float64")
+        data = np.ascontiguousarray(frame.to_numpy(), dtype=np.float64)
     if data.shape != (rows, width + 4) or not np.array_equal(data[:, 0], np.arange(rows)):
         raise ValueError("input roster")
     return data
@@ -129,7 +134,7 @@ def _ms(end: int, start: int) -> float:
     return (end - start) / 1e6
 
 
-def measure(root: Path, rows: int, name: str, width: int) -> Sample:
+def measure(root: Path, rows: int, name: str, width: int, mode: str = "serial") -> Sample:
     """Time one trial. Keep library import costs in process wall time."""
     if name != "repeated":
         import pandas
@@ -150,7 +155,10 @@ def measure(root: Path, rows: int, name: str, width: int) -> Sample:
         source = hashlib.sha256(raw).hexdigest()
         del raw
         prepared = fitted = perf_counter_ns()
-        digest, scored = signature(panel, features, labels, "serial")
+        if mode == "bounded":
+            digest, scored = bounded_signature(root / "rank.sqlite", panel, features, labels)
+        else:
+            digest, scored = signature(panel, features, labels, "serial")
         evaluated, loss, intake_ms, fit_ms = rows, None, None, None
     else:
         path = root / "input.csv"
@@ -160,7 +168,7 @@ def measure(root: Path, rows: int, name: str, width: int) -> Sample:
         with path.open("rb") as stream_in:
             source = hashlib.file_digest(stream_in, "sha256").hexdigest()
         prepared = perf_counter_ns()
-        data = intake(path, rows, width)
+        data = intake(path, rows, width, mode)
         ingested = perf_counter_ns()
         model = fit(name, data)
         fitted = perf_counter_ns()
@@ -194,15 +202,17 @@ def measure(root: Path, rows: int, name: str, width: int) -> Sample:
 
 def worker() -> None:
     """Report one sample. The parent owns cleanup even after a timeout."""
-    rows, name, width, root = sys.argv[1:]
-    sample = measure(Path(root), int(rows), name, int(width))
+    rows, name, width, mode, root = sys.argv[1:]
+    sample = measure(Path(root), int(rows), name, int(width), mode)
     rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     peak = rss / (1048576 if sys.platform == "darwin" else 1024)
     print(json.dumps({**asdict(sample), "peak_mib": peak}, allow_nan=False))
 
 
-def run(destination: Path) -> None:
+def run(destination: Path, study: str = "stages") -> None:
     """Append launch and parity failures to a new CSV and stop at the first problem."""
+    if study not in ("stages", "alternatives"):
+        raise ValueError("unknown capacity study")
     header = [
         "repeat",
         "rows",
@@ -218,11 +228,15 @@ def run(destination: Path) -> None:
         "peak_mib",
         *(field.name for field in fields(Sample)),
     ]
-    reference: dict[tuple[int, str, int], tuple[str, str]] = {}
+    reference = serial_pins() if study == "alternatives" else {}
+    if study == "alternatives" and any(
+        (rows, name, width) not in reference for _, rows, name, width, _ in trials(study)
+    ):
+        raise ValueError("missing reference trial")
     with destination.open("x", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=header, lineterminator="\n")
         writer.writeheader()
-        for repeat, rows, name, width, mode in trials("stages"):
+        for repeat, rows, name, width, mode in trials(study):
             record: dict[str, Any] = dict(
                 repeat=repeat, rows=rows, name=name, width=width, mode=mode
             )
@@ -244,6 +258,7 @@ def run(destination: Path) -> None:
                     str(rows),
                     name,
                     str(width),
+                    mode,
                 ]
                 with TemporaryDirectory(dir=".") as root:
                     started = perf_counter_ns()
@@ -290,4 +305,4 @@ def run(destination: Path) -> None:
 
 
 if __name__ == "__main__":
-    run(Path(sys.argv[1]))
+    run(Path(sys.argv[1]), *sys.argv[2:])
