@@ -83,7 +83,7 @@ row average must equal +80/110. Use absolute tolerance 1e−12. Preserve paired 
 Reject incomplete pairs and report missingness. Do not switch weighting after seeing
 the result. Under the proposed alternative a positive mean entity gain favors the candidate.
 The example checks arithmetic and direction only. A population claim still requires an
-independent sampling design and replication.
+independent sampling design and replication. See the [sampling plan](sampling.md).
 
 ## Run the examples
 

@@ -58,6 +58,10 @@ def test_original_draw_sequence_and_loss_arithmetic() -> None:
 
 
 def test_equal_entity_weight_can_reverse_the_sign() -> None:
+    import numpy as np
+    from ml_contracts import PromotionPolicy
+    from ml_framework.promotion_evidence import tabular_gain
+
     plan, _ = audit.example()
     m = plan.population[0]
     members = tuple(
@@ -88,7 +92,28 @@ def test_equal_entity_weight_can_reverse_the_sign() -> None:
         panel,
     )
     assert result.units == 11 and result.rows == 110
-    assert result.gain == pytest.approx(-19 / 11) and result.lower_95 == -2
+    assert result.gain == pytest.approx(-19 / 11, abs=1e-12) and result.lower_95 == -2
+    policy = PromotionPolicy(
+        schema_version="0.2.0",
+        policy_id="observations",
+        model_id="example",
+        task="regression",
+        metric="mae",
+        direction="minimize",
+    )
+    usable: list[int] = []
+    estimate = tabular_gain(
+        policy,
+        np.array([row.actual for row in panel]),
+        np.array([row.candidate for row in panel]),
+        np.array([row.reference for row in panel]),
+        {"study": "unequal-history"},
+        entities=[member.entity for member in members],
+        record_usable=usable.append,
+    )
+    assert estimate is not None
+    assert estimate.units == 11 and usable == [estimate.resamples]
+    assert estimate.gain == pytest.approx(80 / 110, abs=1e-12)
     assert ("absent", 0) in result.groups
     assert result.blockers == ("insufficient group absent", "gain not established")
 
