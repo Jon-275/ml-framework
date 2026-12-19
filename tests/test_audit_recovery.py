@@ -61,3 +61,61 @@ def test_lost_export_consumes_the_whole_panel(tmp_path: Path) -> None:
 if __name__ == "__main__":
     with patch.object(assessment, "_save", _exit_before_export):
         assessment.evaluate(Path(sys.argv[1]), sys.argv[2], assessment.example()[1])
+
+
+def test_migrate_twice_and_restore_report_after_commit(tmp_path: Path) -> None:
+    """An old claim stays spent and the new seal survives a failed export."""
+    import hashlib
+
+    plan, rows = assessment.example()
+    key = assessment.freeze(tmp_path, plan)
+    db_path = tmp_path / "assessments/audit.sqlite"
+    with closing(connect_sqlite(db_path)) as db, db:
+        db.execute("CREATE TABLE claims(member TEXT PRIMARY KEY, plan TEXT NOT NULL, result TEXT)")
+        db.execute("INSERT INTO claims VALUES('old','baseline','untouched')")
+    with patch.object(assessment, "_save", side_effect=OSError("full")), pytest.raises(OSError):
+        assessment.evaluate(tmp_path, key, rows)
+    expected = assessment.compare(plan, rows).model_dump_json().encode()
+    for _ in range(2):
+        with closing(connect_sqlite(db_path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            assessment._upgrade(db)
+            assert db.execute("SELECT result FROM claims WHERE member='old'").fetchone() == (
+                "untouched",
+            )
+            assert db.execute("SELECT plan,result,body,checksum FROM reports").fetchall() == [
+                (key, EXAMPLE_RESULT, expected, hashlib.sha256(expected).hexdigest())
+            ]
+
+
+def test_abort_at_every_statement(tmp_path: Path) -> None:
+    """Interrupt every individual claim and both final writes, then reopen and retry."""
+    import sqlite3
+
+    plan, rows = assessment.example()
+    key = assessment.freeze(tmp_path, plan)
+    path = tmp_path / "assessments/audit.sqlite"
+    with closing(connect_sqlite(path)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        assessment._upgrade(db)
+    for table, operation, count in (
+        ("claims", "INSERT", 12),
+        ("claims", "UPDATE", 12),
+        ("reports", "INSERT", 1),
+    ):
+        for limit in range(1, count + 1):
+            with closing(connect_sqlite(path)) as db, db:
+                db.execute("CREATE TABLE progress(n INTEGER)")
+                db.execute("INSERT INTO progress VALUES(0)")
+                db.execute(f"""CREATE TRIGGER fail AFTER {operation} ON {table}
+                BEGIN UPDATE progress SET n=n+1;
+                SELECT CASE WHEN (SELECT n FROM progress)={limit} THEN RAISE(ABORT,'interrupt') END;
+                END""")
+            with pytest.raises(sqlite3.IntegrityError, match="interrupt"):
+                assessment.evaluate(tmp_path, key, rows)
+            with closing(connect_sqlite(path)) as db, db:
+                assert not db.execute("SELECT * FROM reports").fetchall()
+                assert not db.execute("SELECT * FROM claims").fetchall()
+                db.execute("DROP TRIGGER fail")
+                db.execute("DROP TABLE progress")
+    assert assessment.evaluate(tmp_path, key, rows).digest() == EXAMPLE_RESULT
