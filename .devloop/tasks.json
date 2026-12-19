@@ -545,6 +545,24 @@
         "training-coverage"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "cluster-interval",
+      "title": "Verify paired cluster inference and the frozen experiment checks",
+      "tier": 1,
+      "files": [
+        "packages/ml_framework/src/ml_framework/resampling.py",
+        "scripts/check_cluster_interval.py",
+        "tests/test_resampling.py",
+        "docs/**",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q tests/test_resampling.py tests/test_assessment_engine.py tests/test_promotion_evidence.py tests/test_entity_evidence.py tests/test_roadmap.py",
+      "depends_on": [
+        "snapshot-manifests",
+        "correctness"
+      ],
+      "timeout": 3600
     }
   ]
 }
