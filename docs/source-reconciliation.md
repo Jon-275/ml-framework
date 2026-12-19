@@ -112,12 +112,22 @@ with TemporaryDirectory() as folder:
     path.write_text("order_id,amount\n002,200\n001,50\n", encoding="utf-8")
     cutoff = datetime(2026, 1, 31, tzinfo=UTC)
     saved = freeze_batches(
-        workspace, FileSource(path), producer, owner, "orders-1",
-        as_of=cutoff, batch_size=1,
+        workspace,
+        FileSource(path),
+        producer,
+        owner,
+        "orders-1",
+        as_of=cutoff,
+        batch_size=1,
     )
     retry = freeze_batches(
-        workspace, FileSource(path), producer, owner, "orders-1",
-        as_of=cutoff, batch_size=2,
+        workspace,
+        FileSource(path),
+        producer,
+        owner,
+        "orders-1",
+        as_of=cutoff,
+        batch_size=2,
     )
     print(saved.reference.row_count, saved == retry)
 ```
