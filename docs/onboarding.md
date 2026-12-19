@@ -153,3 +153,10 @@ done
 Require four successful test runs. Each engine run checks two cases.
 Each tabular run checks one. A failed command or missing result leaves
 the rehearsal incomplete.
+
+On December 19, 2026 UTC, the [local walkthrough checks](../tests/test_onboarding.py)
+at `32844f9` passed twice, once per build type. They used clean installs
+from `64c1cdc`, with no changes to the five package trees, lock or
+installer between revisions. All three expected refusals and remedies
+matched, and profiling left both snapshot files unchanged. This automated
+check leaves the timed analyst trial and independent backfill review open.
