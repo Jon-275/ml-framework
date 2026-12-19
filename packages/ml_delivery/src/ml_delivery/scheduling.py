@@ -727,54 +727,63 @@ class Scheduler:
         return errors
 
     def _send(self, notice_id: str) -> str | None:
-        """Claim, deliver and settle one pending notice; its delivery error, if any.
+        """Return only a failure recorded by the current sender.
 
-        A notice another process is sending (its claim is live), or one already
-        settled, is left alone and reported as delivered here.
+        A skipped or superseded delivery says nothing about acknowledgement.
         """
-        now = self._now()
+        if not self.notify_timeout > 0:
+            raise ValueError("notification timeout must be positive")
         claim = timedelta(seconds=self.notify_timeout + 30)
         with self.journal._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            now = self._now()
+            # The earlier scan may predate another sender's failure and backoff.
             row = conn.execute(
                 "SELECT payload,attempts FROM notices WHERE notice_id=? AND state='pending' "
+                "AND (next_attempt_at IS NULL OR next_attempt_at<=?) "
                 "AND (claimed_until IS NULL OR claimed_until<=?)",
-                [notice_id, _stamp(now)],
+                [notice_id, _stamp(now), _stamp(now)],
             ).fetchone()
             if row is None:
                 return None
+            deadline = _stamp(now + claim)
             conn.execute(
-                "UPDATE notices SET claimed_until=? WHERE notice_id=?",
-                [_stamp(now + claim), notice_id],
+                "UPDATE notices SET claimed_until=? WHERE notice_id=?", [deadline, notice_id]
             )
         payload, attempts = row
         notice = RetrainingNotice.model_validate_json(payload)
         error = deliver(self.notifier, notice, timeout=self.notify_timeout)
-        settled = self._now()
+        number = int(attempts) + 1
+        dead = error is not None and number >= MAX_NOTICE_ATTEMPTS
         with self.journal._connect() as conn:
-            if error is None:
-                conn.execute(
-                    "UPDATE notices SET state='sent',sent_at=?,attempts=attempts+1,"
-                    "claimed_until=NULL,last_error=NULL WHERE notice_id=?",
-                    [_stamp(settled), notice_id],
+            conn.execute("BEGIN IMMEDIATE")
+            settled = self._now()
+            retry = None
+            if error is not None and not dead:
+                delay = min(
+                    NOTICE_RETRY_MAX_SECONDS,
+                    NOTICE_RETRY_INITIAL_SECONDS * 2.0 ** min(number - 1, 32),
                 )
-                return None
-            number = int(attempts) + 1
-            dead = number >= MAX_NOTICE_ATTEMPTS
-            delay = min(
-                NOTICE_RETRY_MAX_SECONDS, NOTICE_RETRY_INITIAL_SECONDS * 2.0 ** min(number - 1, 32)
-            )
-            conn.execute(
+                retry = _stamp(settled + timedelta(seconds=delay))
+            # Reclaiming an abandoned send strictly advances its deadline.
+            # A settled retry increments attempts, even if the clock later moves back.
+            recorded = conn.execute(
                 "UPDATE notices SET state=?,attempts=?,last_error=?,claimed_until=NULL,"
-                "next_attempt_at=? WHERE notice_id=?",
+                "next_attempt_at=?,sent_at=? WHERE notice_id=? AND state='pending' "
+                "AND attempts=? AND claimed_until=?",
                 [
-                    "dead" if dead else "pending",
+                    "sent" if error is None else "dead" if dead else "pending",
                     number,
                     error,
-                    None if dead else _stamp(settled + timedelta(seconds=delay)),
+                    retry,
+                    _stamp(settled) if error is None else None,
                     notice_id,
+                    attempts,
+                    deadline,
                 ],
-            )
+            ).rowcount
+            if recorded != 1:
+                return None
         if dead:
             logger.error(
                 "notice %s for job %s was not delivered after %d attempts; it is kept as dead "
