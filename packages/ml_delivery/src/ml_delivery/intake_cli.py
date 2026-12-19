@@ -34,6 +34,12 @@ def add_intake_commands(sub: argparse._SubParsersAction[EnvelopeArgumentParser])
     cmd.add_argument(
         "--task", required=True, choices=("classification", "regression", "clustering")
     )
+    cmd.add_argument(
+        "--group-by",
+        metavar="FEATURE",
+        action="append",
+        help="show training coverage for one non-key string or boolean feature",
+    )
     cmd = sub.add_parser("plan", help="check a decision without scheduling or fitting")
     cmd.add_argument("--decision", required=True, type=Path, help="decision package directory")
     cmd = sub.add_parser("export-scores", help="export a complete offline classification batch")
@@ -56,14 +62,28 @@ def execute_intake(args: argparse.Namespace) -> None:
             }
         elif args.command == "profile-data":
             from ml_adapters.snapshots import SnapshotStore
+            from ml_framework.coverage import InvalidGroup
             from ml_framework.profile import training_profile
 
+            if args.group_by and len(args.group_by) != 1:
+                raise CLIError("INVALID_INPUT", "Choose only one grouping feature.")
             root = args.workspace / "snapshots"
             try:
                 if not root.is_dir():
                     raise ValueError("no snapshots")
                 manifest, frame = SnapshotStore(root).load(args.snapshot)
-                output = training_profile(frame, manifest.spec, args.task)
+                output = training_profile(
+                    frame,
+                    manifest.spec,
+                    args.task,
+                    group_by=args.group_by[0] if args.group_by else None,
+                )
+            except InvalidGroup:
+                raise CLIError(
+                    "INVALID_INPUT",
+                    InvalidGroup.message,
+                    field="group_by",
+                ) from None
             except (ValueError, OSError, OverflowError):
                 raise CLIError(
                     "INVALID_INPUT", "Check the snapshot, split and tabular task."

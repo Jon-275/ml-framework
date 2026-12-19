@@ -7,10 +7,9 @@ import numpy as np
 import pandas as pd
 from ml_contracts import DatasetSpec
 
+from .coverage import MIN_SUPPORT, training_coverage
 from .data import split_dataset
 from .promotion_evidence import entity_keys
-
-_MIN_SUPPORT = 10
 
 
 def _numeric(series: pd.Series) -> list[float] | None:
@@ -25,8 +24,14 @@ def _numeric(series: pd.Series) -> list[float] | None:
     return values if all(math.isfinite(x) for x in values) else None
 
 
-def training_profile(frame: pd.DataFrame, spec: DatasetSpec, task: str) -> dict[str, Any]:
-    """Return training-only summaries without publishing identifiers or category values."""
+def training_profile(
+    frame: pd.DataFrame, spec: DatasetSpec, task: str, *, group_by: str | None = None
+) -> dict[str, Any]:
+    """Return training summaries and coverage without identifiers or category values.
+
+    Use group_by for one non-key string or boolean feature observed at decision time.
+    An invalid selector raises ValueError. Small cells withhold the affected table.
+    """
     if task not in ("classification", "regression", "clustering"):
         raise ValueError("choose a tabular task")
     if (task == "clustering") != (spec.target is None):
@@ -62,11 +67,11 @@ def training_profile(frame: pd.DataFrame, spec: DatasetSpec, task: str) -> dict[
         """Keep identifier, small sample and calculation failures distinct."""
         if identifier:
             withhold("identifier", "Keep identifiers out of numeric summaries.")
-        elif support(column.notna()) < _MIN_SUPPORT:
+        elif support(column.notna()) < MIN_SUPPORT:
             withhold(
                 "low_numeric_support",
                 f"Quartiles need observed values from at least "
-                f"{_MIN_SUPPORT} training {unit}. Review missing values with the owner.",
+                f"{MIN_SUPPORT} training {unit}. Review missing values with the owner.",
             )
         else:
             values = _numeric(column)
@@ -78,10 +83,10 @@ def training_profile(frame: pd.DataFrame, spec: DatasetSpec, task: str) -> dict[
     types = {c.name: c.dtype for c in spec.columns}
     blockers = []
     warnings = []
-    if units < _MIN_SUPPORT:
+    if units < MIN_SUPPORT:
         warnings.append("small_training_sample")
         guidance["small_training_sample"] = (
-            f"Review training coverage with the owner. There are fewer than {_MIN_SUPPORT} {unit}."
+            f"Review training coverage with the owner. There are fewer than {MIN_SUPPORT} {unit}."
         )
     if identities and spec.split.strategy == "random":
         seen = set(identities)
@@ -110,21 +115,21 @@ def training_profile(frame: pd.DataFrame, spec: DatasetSpec, task: str) -> dict[
             if events == 0:
                 blockers.append("only_one_class")
                 guidance["only_one_class"] = "Both classes need observed training labels."
-            if events < _MIN_SUPPORT:
+            if events < MIN_SUPPORT:
                 warnings.append("low_class_support")
                 withhold(
                     "low_class_support",
-                    f"Class summaries need at least {_MIN_SUPPORT} "
+                    f"Class summaries need at least {MIN_SUPPORT} "
                     f"training {unit} per class. Collect mature training outcomes. "
                     "Keep validation and audit outcomes reserved.",
                 )
             target = {
-                "positives": int(positive.sum()) if events >= _MIN_SUPPORT else None,
+                "positives": int(positive.sum()) if events >= MIN_SUPPORT else None,
                 "positive_rate": float(positive.sum() / labels.count())
-                if events >= _MIN_SUPPORT
+                if events >= MIN_SUPPORT
                 else None,
-                "minority_support": events if events >= _MIN_SUPPORT else None,
-                "suppressed": events < _MIN_SUPPORT,
+                "minority_support": events if events >= MIN_SUPPORT else None,
+                "suppressed": events < MIN_SUPPORT,
             }
         else:
             if types[spec.target] not in {"integer", "float"}:
@@ -159,7 +164,9 @@ def training_profile(frame: pd.DataFrame, spec: DatasetSpec, task: str) -> dict[
             "flags": flags,
             "quartiles": summary,
         }
+    coverage = training_coverage(train, spec, identities, group_by=group_by)
     return {
+        "coverage": {"input_rows": len(frame), **coverage},
         "task": task,
         "partition": "train",
         "split_digest": split.digest,
@@ -168,7 +175,7 @@ def training_profile(frame: pd.DataFrame, spec: DatasetSpec, task: str) -> dict[
         "audit": len(split.test),
         "purged": len(frame) - len(train) - len(split.validation) - len(split.test),
         "entities": units if identities is not None else None,
-        "support_floor": _MIN_SUPPORT,
+        "support_floor": MIN_SUPPORT,
         "support_unit": unit,
         "issue_counts": {
             "warnings": len(warnings),
