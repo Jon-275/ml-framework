@@ -56,6 +56,7 @@ Use the [analyst walkthroughs](../onboarding.md) to check an installation with s
    weighting rules and the [cluster interval](sampling.md#check-a-paired-cluster-interval).
    Review the [coverage limits](sampling.md#m09b-coverage-results) and
    [choose one primary comparison](inference.md) before seeing final outcomes.
+   [Check the weighting and baseline](../comparison.md#check-what-a-gain-means) before comparing gains.
 5. **Protect retries.** The [execution rules](execution.md) describe job leases,
    notice delivery and crash recovery. Preserve these rules when separating planning
    from execution.

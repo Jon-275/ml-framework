@@ -53,6 +53,47 @@ the report, including the uncertainty bound and blockers. A changed digest raise
 This same-engine replay checks consistency. It cannot establish the origin of the inputs,
 verify a seal or grant release authority.
 
+## Check what a gain means
+
+Run this example with the two development wheels. The [engine](../packages/ml_framework/src/ml_framework/evidence.py)
+derives a [versioned description](../packages/ml_contracts/src/ml_contracts/evidence_descriptor.py)
+in memory. Existing receipts keep their original digests.
+
+```python
+from ml_framework.assessment import example
+from ml_framework.evidence import describe_panel
+
+plan, panel = example()
+expected = "eca989ae037fd44be17a0d73303b9ceb09d41d6003d2e1fe3ddbd644ec35e482"
+detail = describe_panel(plan, panel, expected)
+print(detail.weight, detail.sampling, detail.score_unit, detail.excluded_draws)
+```
+
+Expect `entity entity squared probability 0`. Each of six entities counts equally
+and each bootstrap draw samples whole entities. All 1,000 draws contribute.
+The Brier gain of 0.2275 is reference loss minus candidate loss. The 12 observations
+have horizons of one to twelve days. `lead_us` gives the UTC elapsed range in
+microseconds. See the [sampling rules](roadmap/sampling.md) before interpreting a bound.
+
+Use `detail.require_match(other)` on two freshly checked development panels.
+This requires the same snapshot, assignments, observation times, outcomes, reference
+predictions and study design. Candidate predictions may differ. Treat descriptors
+as metadata. A saved descriptor alone cannot verify a result or establish independence.
+
+For promotion evidence, call `describe_promotion(policy, candidate, reference, decision)`
+with both evaluations and the actual decision. Supply `sampling`, `usable`, `unit` and
+`horizon_days` only from verified records where applicable. Unknown counts stay
+unavailable. A missing gain has no interval to describe. Row losses, whole-panel
+ranking and equal-series forecast errors answer different questions. Check
+`weight`, `sampling`, `direction`, `interval`, `alpha`, `events` and `zero_scale_series`.
+A forecast evaluation window alone cannot establish the individual horizons.
+Keep upstream exclusions and reserved audit rows separate from scored observations.
+
+On December 19, 2026 UTC, local M10a checks at `fce113a` reproduced the example,
+preserved both historical digest fixtures and refused a one-microsecond change to
+an interior horizon. Run `devloop tasks verify --task evidence-descriptor` for the
+[readback tests](../tests/test_evidence_descriptor.py) and export checks.
+
 ## Seal a reserved panel once
 
 With delivery installed, start with the synthetic classification example.
@@ -79,6 +120,7 @@ per frozen observation. Use `mae` with the measurement unit for numeric targets 
 ```sh
 ml-delivery --workspace trial evaluate --plan "$plan_digest" --panel panel.json
 ml-delivery --workspace trial inspect --candidate "$result_digest"
+ml-delivery --workspace trial report --candidate "$result_digest"
 ```
 
 The delivery command calls `ml_delivery.assessment.inspect_result(workspace, digest)`.
@@ -97,3 +139,9 @@ files for independent replay in a fresh workspace. An interrupted evaluation
 can consume the panel without producing a report. Record the incident and use
 a fresh audit cohort. File permissions and reviewer independence remain the
 operator's responsibility. This tool cannot detect fitting outside the workspace.
+
+Add `--previous "$prior_digest"` to the report command to read two sealed histories.
+Both checks must pass before output. A different reference, weighting, horizon mix,
+group requirement or threshold blocks joint display. Review each receipt separately
+if the designs differ. Separate panels cannot establish a paired improvement.
+Never evaluate consumed observations again to restore a missing seal.

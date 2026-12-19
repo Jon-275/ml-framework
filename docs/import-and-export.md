@@ -96,7 +96,7 @@ The report compares the candidate with a constant score derived from the trainin
 class frequency. It shows the preferred metric direction, policy threshold, recorded
 gain and confidence bound when available, and the reason for the decision. Earlier
 runs may have counted rows as units even when accounts recur. Check the original
-method before using those counts. A favorable comparison still requires a separate
+method before using those counts. See [gain definitions](comparison.md#check-what-a-gain-means). A favorable comparison still requires a separate
 review against the operating rule. Keep customer actions disabled.
 
 The export checks the input manifest, model, comparison policy and persisted
