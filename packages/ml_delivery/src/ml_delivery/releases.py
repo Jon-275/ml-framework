@@ -198,7 +198,7 @@ def _tabular_evidence(
         probabilities (classification) or predictions (regression), row by row.
 
     Raises:
-        ValueError: the incumbent is incompatible or trained on the panel's period.
+        ValueError: incompatible incumbent, overlapping training data or invalid chronology.
     """
     if incumbent:
         if (
@@ -210,7 +210,12 @@ def _tabular_evidence(
         old_split = split_dataset(old_frame, incumbent.model.dataset)
         if set(keys(old_split.train, model.dataset)) & set(keys(split.validation, model.dataset)):
             raise ValueError("incumbent training overlaps candidate validation")
-        if model.dataset.split.strategy == "temporal":
+        if model.dataset.split.strategy == "entity":
+            columns = model.dataset.entity_columns
+            trained = set(entity_keys(old_split.train, columns) or ())
+            if trained.intersection(entity_keys(split.validation, columns) or ()):
+                raise ValueError("incumbent training entities overlap candidate validation")
+        elif model.dataset.split.strategy == "temporal":
             time = model.dataset.time_column
             assert time is not None
             if old_split.train[time].max() >= split.validation[time].min():

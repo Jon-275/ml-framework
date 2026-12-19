@@ -189,7 +189,7 @@ def test_incumbent_training_scope(tmp_path: Path, strategy: str, case: str) -> N
             new.loc[:4, "account_id"] -= 20000
         i = {"entity": 0, "temporal": 180, "random": 5}[strategy]
         new.loc[i, "account_id"] = 101
-        new.loc[i, "segment"] = "other" if case == "other-segment" else old.loc[101, "segment"]
+        new.loc[i, "segment"] = "other" if case == "other-segment" else str(old.loc[101, "segment"])
 
     train = split_dataset(old, spec).train
     validation = split_dataset(new, spec).validation
@@ -206,10 +206,12 @@ def test_incumbent_training_scope(tmp_path: Path, strategy: str, case: str) -> N
     draft = demo_model(spec)
     policy = demo_policy(10).model_copy(update={"bootstrap_resamples": 200})
     run_experiment(tmp_path, draft, policy, first, "draft")
-    model = freeze_reference(tmp_path, draft, policy, "draft")
+    model = freeze_reference(tmp_path, draft, policy, "draft").model_copy(
+        update={"lifecycle": "active"}
+    )
     run_experiment(tmp_path, model, policy, first, "initial")
     prior = promote_run(tmp_path, model, policy, "initial")
-    assert prior.active and prior.activated
+    assert prior.active and prior.activated and prior.holdout and prior.holdout.rows == 60
     run_experiment(tmp_path, model, policy, second, "next")
     if strategy == "entity" and case == "returning":
         db = tmp_path / "control.sqlite"
@@ -220,7 +222,7 @@ def test_incumbent_training_scope(tmp_path: Path, strategy: str, case: str) -> N
             assert promote_run(tmp_path, model, policy, "initial") == prior
             with sqlite3.connect(db) as conn:
                 assert conn.execute("SELECT count(*) FROM release_events").fetchone() == (1,)
-                assert conn.execute("SELECT count(*) FROM reserved_claims").fetchone() == (0,)
+                assert conn.execute("SELECT count(*) FROM reserved_claims").fetchone() == (60,)
     else:
         decision = promote_run(tmp_path, model, policy, "next")
         assert decision.reference_evaluation is not None
