@@ -511,6 +511,24 @@
         "snapshot-manifests"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "backfill-walkthrough",
+      "title": "Check a synthetic backfill before independent operator review",
+      "tier": 2,
+      "files": [
+        "examples/replay_history.py",
+        "tests/test_backfill.py",
+        "docs/**",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q tests/test_backfill.py tests/test_history_recipes.py tests/test_snapshot_manifest.py tests/test_time_boundaries.py tests/test_roadmap.py",
+      "depends_on": [
+        "snapshot-recovery",
+        "time-boundaries",
+        "expense-source"
+      ],
+      "timeout": 3600
     }
   ]
 }
