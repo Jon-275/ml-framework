@@ -18,6 +18,7 @@ from ml_adapters.predictions import PredictionStore
 from ml_adapters.snapshots import SnapshotStore
 from ml_contracts import (
     Contract,
+    DatasetSpec,
     DataSnapshotRef,
     EvaluationRecord,
     ModelContract,
@@ -29,7 +30,7 @@ from ml_contracts import (
 from ml_contracts.base import Digest, Identifier
 from ml_framework import algorithm_catalog
 from ml_framework.algorithms import probabilities
-from ml_framework.data import table_digest
+from ml_framework.data import DatasetSplit, table_digest
 from ml_framework.outputs import prediction_digest
 from ml_framework.promotion_evidence import entity_keys
 from ml_framework.training import fit_binary, score_binary
@@ -194,6 +195,13 @@ def runtime_digest() -> str:
     return canonical_digest({"versions": versions, "sources": sources})
 
 
+def validation_panel(split: DatasetSplit, spec: DatasetSpec) -> str:
+    """Bind the same validation population during training and export readback."""
+    return canonical_digest(
+        {"rows": table_digest(split.validation, spec), "split": split.digest, "role": "validation"}
+    )
+
+
 def run_experiment(
     workspace: Path, contract: ModelContract, policy: PromotionPolicy, snapshot_id: str, run_id: str
 ) -> RunResult:
@@ -259,13 +267,7 @@ def run_experiment(
                 replace=not_reusable is not None,
             )
             # Bind the same validation panel and split for candidate and frozen baseline.
-            panel = canonical_digest(
-                {
-                    "rows": table_digest(fitted.split.validation, manifest.spec),
-                    "split": fitted.split.digest,
-                    "role": "validation",
-                }
-            )
+            panel = validation_panel(fitted.split, manifest.spec)
             time = contract.dataset.time_column
             if time is None:
                 trained_through = evaluation_start = evaluation_end = manifest.reference.as_of

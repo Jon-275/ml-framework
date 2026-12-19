@@ -227,6 +227,10 @@ def test_describe_ranking_from_recorded_draws() -> None:
     assert detail != describe_promotion(policy, a, b, decision, sampling="row", usable=draws[0])
     with pytest.raises(ValueError):
         detail.require_match(detail)
+    for support in ({"events": 2}, {"units": 1}):
+        malformed = decision.model_copy(update={"gain": gain.model_copy(update=support)})
+        with pytest.raises(ValueError):
+            describe_promotion(policy, a, b, malformed)
     for amount in (-1, 0, gain.resamples + 1):
         with pytest.raises(ValueError):
             describe_promotion(policy, a, b, decision, usable=amount)
@@ -301,3 +305,20 @@ def test_describe_rows_with_mixed_label_histories() -> None:
     assert detail.lead_us == (86400000000, 86400000000)
     with pytest.raises(ValueError):
         describe_promotion(policy, a, b, decision, sampling="row")
+
+
+def test_promotion_legacy_mean_rounding() -> None:
+    from ml_framework.evidence import describe_promotion
+
+    policy = public_policy(_bike_model())
+    y = np.zeros(300)
+    x = np.full(300, 100_000.0)
+    r = x.copy()
+    r[::3] += 1.01
+    a, b = (
+        _record(policy, k, score("mae", y, v), 300).model_copy(update={"task": "regression"})
+        for k, v in (("a", x), ("b", r))
+    )
+    gain = tabular_gain(policy, y, x, r, {})
+    decision = assess_candidate(policy, a, b, decided_at=T0 + timedelta(days=4), gain=gain)
+    assert describe_promotion(policy, a, b, decision, unit="usd").score_unit == "usd"

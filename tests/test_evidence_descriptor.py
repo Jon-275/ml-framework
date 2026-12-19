@@ -54,6 +54,7 @@ def test_readback_never_changes_claims(sequence: list[str]) -> None:
         before = stored()
         expected = audit_brief(root, last, first)
         assert "Separate historical panels" in expected
+        assert "Previous review" not in audit_brief(root, first, last)
         assert expected.count("12 of 12") == 2 and expected.count("1 to 12 days") == 2
         assert (
             expected.count("0 excluded draws") == 2 and expected.count(plan.reference_digest) == 2
@@ -219,3 +220,16 @@ def test_extreme_legacy_draws_are_not_marked_finite() -> None:
         plan = plan.model_copy(update={"population": plan.population[:6]})
         result = compare(plan, panel[:6])
     assert describe_assessment(plan, result).usable is None
+
+
+def test_matching_training_window() -> None:
+    plan, rows = example()
+    detail = describe_panel(plan, rows, compare(plan, rows).digest())
+    for change in (
+        {"training_end": plan.training_end - timedelta(days=1)},
+        {"train_entities": ("changed",)},
+        {"evaluation_time": plan.evaluation_time + timedelta(days=1)},
+    ):
+        revised = plan.model_copy(update=change)
+        with pytest.raises(ValueError):
+            detail.require_match(describe_panel(revised, rows, compare(revised, rows).digest()))

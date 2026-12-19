@@ -56,11 +56,13 @@ class EvidenceDescriptor(Contract):
         else:
             forecast = self.metric == "mase"
             if (
-                self.matched_basis
+                self.units < 2
+                or not self.events
+                or (self.metric not in ("mae", "mase") and 2 * self.events > self.rows)
+                or self.matched_basis
                 or self.design
                 or (self.sampling == "series") != forecast
                 or (self.zero_scale_series is not None) != forecast
-                or not self.events
                 or (self.sampling == "row" and self.units != self.rows)
                 or (forecast and self.events != self.rows)
                 or (self.metric == "mae" and self.events != self.units)
@@ -114,16 +116,10 @@ class EvidenceDescriptor(Contract):
     def check_history(self, other: Self) -> None:
         """Require matching assessment designs before separate historical readback."""
         a, b = map(EvidenceDescriptor.model_validate, (self, other))
-        if (
-            a.usable is None
-            or b.usable is None
-            or not a.design
-            or a.design != b.design
-            or any(
-                getattr(a, k) != getattr(b, k)
-                for k in ("metric", "baseline", "unit", "lead_us", "attempted", "rows", "units")
-            )
-        ):
+        fields = {"metric", "baseline", "unit", "lead_us", "attempted", "rows", "units", "design"}
+        if not a.design or not a.usable or not b.usable:
+            raise ValueError("unverified assessment design or draws")
+        if a.model_dump(include=fields) != b.model_dump(include=fields):
             raise ValueError("incompatible study designs")
 
     def require_match(self, other: Self) -> None:

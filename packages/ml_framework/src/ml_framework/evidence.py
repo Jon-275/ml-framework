@@ -95,7 +95,15 @@ def describe_panel(
                 row.reference,
             ]
         )
-    basis = canonical_digest({"snapshot": plan.snapshot_digest, "members": members})
+    basis = canonical_digest(
+        {
+            "snapshot": plan.snapshot_digest,
+            "members": members,
+            "training": [key for key in sorted(plan.train_entities)],
+            "cutoff": plan.training_end.astimezone(UTC).isoformat(),
+            "review": plan.evaluation_time.astimezone(UTC).isoformat(),
+        }
+    )
     return describe_assessment(plan, result).model_copy(update={"matched_basis": basis})
 
 
@@ -131,7 +139,11 @@ def describe_promotion(
     )
     difference = candidate.score - reference.score
     expected = difference if policy.direction == "maximize" else -difference
-    if decision != rebuilt or not math.isclose(gain.gain, expected, abs_tol=1e-12, rel_tol=1e-12):
+    # Mean paired losses can retain low bits lost in subtracting two large mean scores.
+    tolerance = 8 * math.ulp(max(candidate.score, reference.score))
+    if decision != rebuilt or not math.isclose(
+        gain.gain, expected, abs_tol=tolerance, rel_tol=1e-12
+    ):
         raise ValueError("decision differs from the recorded evidence")
     lead = None
     excluded = None

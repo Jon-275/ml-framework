@@ -69,35 +69,25 @@ def _section(workspace: Path, digest: str) -> tuple[EvidenceDescriptor, str]:
     }
     for reason in item.blockers:
         if reason.startswith("insufficient group "):
-            lines.append("- Group below minimum")
-        else:
-            lines.append(
-                "- "
-                + (
-                    reason
-                    if reason in reasons
-                    else "Unrecognized blocker. Review the restricted record."
-                )
-            )
-    groups = dict(item.groups)
-    for i, group in enumerate(sorted(set(groups).union(plan.required_groups)), 1):
-        count = groups.get(group, 0)
+            reason = "Group below minimum"
+        elif reason not in reasons:
+            reason = "Unrecognized blocker. Review the restricted record."
+        lines.append("- " + reason)
+    for index, (group, units) in enumerate(item.groups, 1):
         state = (
             "below minimum"
-            if group in plan.required_groups and count < plan.min_group_units
+            if group in plan.required_groups and units < plan.min_group_units
             else "reported"
         )
-        lines.append(f"- Group {i} has {count} entities ({state}).")
-    lines.extend(
-        [
-            "",
-            f"Result `{digest}`",
-            f"Plan `{item.plan_digest}`",
-            f"Input `{plan.snapshot_digest}`",
-            f"Panel `{item.panel_digest}`",
-            f"Candidate `{detail.candidate}`",
-        ]
-    )
+        lines.append(f"- Group {index} has {units} entities ({state}).")
+    lines += [
+        "",
+        f"Result `{digest}`",
+        f"Plan `{item.plan_digest}`",
+        f"Input `{plan.snapshot_digest}`",
+        f"Panel `{item.panel_digest}`",
+        f"Candidate `{detail.candidate}`",
+    ]
     return detail, "\n".join(lines)
 
 
@@ -114,13 +104,11 @@ def audit_brief(workspace: Path, digest: str, previous: str | None = None) -> st
             raise ValueError("a result cannot be its own previous comparison")
         prior, history = _section(workspace, previous)
         detail.check_history(prior)
-        sections.extend(
-            [
-                "## Previous review",
-                "Separate historical panels. Differences in gain do not establish improvement.",
-                history,
-            ]
-        )
+        sections += [
+            "## Other sealed report",
+            "Separate historical panels. Differences in gain do not establish improvement.",
+            history,
+        ]
     return "\n\n".join(sections) + "\n"
 
 

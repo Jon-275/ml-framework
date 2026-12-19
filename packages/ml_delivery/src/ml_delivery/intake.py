@@ -409,7 +409,10 @@ def _partitions(
     result: RunResult, frame: pd.DataFrame, spec: DatasetSpec
 ) -> tuple[dict[str, str], dict[str, int]]:
     """Replay the original split by full key, including excluded boundary rows."""
+    from .runner import validation_panel
+
     split = split_dataset(frame, spec)
+    panel = validation_panel(split, spec)
     if (
         split.digest != result.split_digest
         or len(split.train) != result.training_rows
@@ -417,6 +420,8 @@ def _partitions(
         or len(split.test) != result.audit_rows_reserved
         or any(
             record.expected_rows != len(split.validation)
+            or record.panel_digest != panel
+            or record.run_id != result.run_id
             for record in (result.candidate, result.baseline)
         )
     ):
@@ -441,6 +446,7 @@ def _comparison(
     result: RunResult, policy: PromotionPolicy, counts: dict[str, int], horizon_days: int
 ) -> bytes:
     """Report the recorded comparison without interpreting historical units as accounts."""
+    from ml_contracts import assess_candidate
     from ml_framework.evidence import describe_promotion
 
     decision = result.decision
@@ -453,8 +459,14 @@ def _comparison(
     direction = "higher" if policy.direction == "maximize" else "lower"
     gain = decision.gain
     evidence = "The run has no recorded gain estimate or confidence bound."
-    if gain is None and result.usable_resamples == 0:
-        evidence += " No usable draws were recorded."
+    if gain is None and decision.schema_version == "0.2.0":
+        replay = assess_candidate(
+            policy, result.candidate, result.baseline, decided_at=decision.decided_at
+        )
+        if replay != decision or result.usable_resamples not in (None, 0):
+            raise ValueError("decision differs from the recorded evidence")
+        if result.usable_resamples == 0:
+            evidence += " No usable draws were recorded."
     if gain:
         usable = result.usable_resamples
         description = describe_promotion(

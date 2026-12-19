@@ -106,3 +106,34 @@ def test_stale_split(
     with pytest.raises(ValueError, match="split"):
         export_scores(w, d, "fit", tmp_path / "bad")
     assert not (tmp_path / "bad").exists()
+
+
+@pytest.mark.parametrize("field", ["baseline_sha256", "panel_digest", "run_id", "lost_gain"])
+def test_stale_evaluation(
+    trained: tuple[Path, Path, RunResult],
+    field: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from ml_contracts import assess_candidate
+
+    w, d, run = trained
+    if field == "baseline_sha256":
+        run = run.model_copy(update={field: "0" * 64})
+    elif field == "lost_gain":
+        run = run.model_copy(update={"decision": run.decision.model_copy(update={"gain": None})})
+    else:
+        change = {field: "unrelated" if field == "run_id" else "0" * 64}
+        a, b = (record.model_copy(update=change) for record in (run.candidate, run.baseline))
+        decision = assess_candidate(
+            load_decision(d).policies[0],
+            a,
+            b,
+            decided_at=run.decision.decided_at,
+            gain=run.decision.gain,
+        )
+        run = run.model_copy(update={"candidate": a, "baseline": b, "decision": decision})
+    monkeypatch.setattr(RunJournal, "completed", lambda *_: run.model_dump_json())
+    with pytest.raises(ValueError):
+        export_scores(w, d, "fit", tmp_path / "bad")
+    assert not (tmp_path / "bad").exists()
