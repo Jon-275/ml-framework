@@ -201,3 +201,27 @@ without extra metadata. Supply native integer or floating labels up to
 binary64 precision. Text, Decimal, boolean and missing labels are refused.
 This prevents distinct labels from sharing a pin after rounding and keeps
 unused category metadata out of training.
+
+## Audit the selected model once
+
+Run `devloop tasks verify --task final-selection` in the locked checkout
+with Python 3.12. The [automated drill](../../tests/test_final_selection.py)
+uses a disposable synthetic cohort. It binds one ticket to the selected
+model and assessment plan, checks the exact development ledger and spends
+the ticket under lock before the fit or any request for outcomes.
+
+On December 19, 2026 UTC, the ten cases at `d3eda12` passed. One fit and
+one batch read covered periods 16 through 19. With alpha 0.001 the mean
+absolute error was 0.00113626 versus 12.5 for the development median.
+All four rows belong to one series. The two-unit minimum blocked inference.
+
+Retries after a lost acknowledgment read the existing receipt. Competing
+callers could not start a second fit. Failure during fitting, reading,
+checking keys or saving the result left a spent ticket. Without a valid
+receipt the drill withheld the result on every retry. The development
+ledger stayed unchanged. Use fresh outcomes for a new selection.
+
+The ticket belongs to this drill. The assessment function receives
+outcomes from its caller and cannot stop earlier access. The exercise
+assumes a trusted workspace with no restoration of an unspent ticket.
+It gives no evidence of production access controls or model readiness.
