@@ -627,6 +627,27 @@
         "calibration-windows"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "simulation-inputs",
+      "title": "Match two declared policy inputs to a frozen simulated scenario",
+      "tier": 1,
+      "files": [
+        "packages/ml_contracts/src/ml_contracts/simulation.py",
+        "packages/ml_contracts/src/ml_contracts/__init__.py",
+        "packages/ml_contracts/src/ml_contracts/cli.py",
+        "packages/ml_contracts/src/ml_contracts/schemas/simulation-0.1.0.json",
+        "packages/ml_contracts/tests/test_simulation.py",
+        "tests/fixtures/simulation.json",
+        "packages/ml_contracts/src/ml_contracts/serialization.py",
+        "docs/**",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q packages/ml_contracts/tests/test_simulation.py packages/ml_contracts/tests/test_contracts.py tests/test_consumer_interfaces.py tests/test_roadmap.py",
+      "depends_on": [
+        "interfaces"
+      ],
+      "timeout": 3600
     }
   ]
 }

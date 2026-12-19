@@ -1,0 +1,169 @@
+{
+  "$defs": {
+    "PeriodInput": {
+      "additionalProperties": false,
+      "description": "An exact number of ticks for one period in a simulated path.",
+      "properties": {
+        "period": {
+          "exclusiveMaximum": 9223372036854775808,
+          "exclusiveMinimum": 0,
+          "title": "Period",
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "0.1.0",
+          "default": "0.1.0",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "value": {
+          "exclusiveMaximum": 9223372036854775808,
+          "minimum": -9223372036854775808,
+          "title": "Value",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "period",
+        "value"
+      ],
+      "title": "PeriodInput",
+      "type": "object"
+    },
+    "SimulationPath": {
+      "additionalProperties": false,
+      "description": "One sampling unit with its original chronological sequence.",
+      "properties": {
+        "inputs": {
+          "items": {
+            "$ref": "#/$defs/PeriodInput"
+          },
+          "minItems": 1,
+          "title": "Inputs",
+          "type": "array"
+        },
+        "path_id": {
+          "pattern": "^[a-z][a-z0-9_.-]{0,127}$",
+          "title": "Path Id",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "0.1.0",
+          "default": "0.1.0",
+          "title": "Schema Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path_id",
+        "inputs"
+      ],
+      "title": "SimulationPath",
+      "type": "object"
+    }
+  },
+  "$id": "urn:ml-platform:contracts:simulation:0.1.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "A single simulated series per path on a shared grid numbered from one.\n\nThe supplied realizations, generator metadata, assumptions and scale all\ncontribute to the digest. Only path order is immaterial. Consumers verify\nprovenance and actual generator execution independently.",
+  "properties": {
+    "assumptions_digest": {
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Assumptions Digest",
+      "type": "string"
+    },
+    "assumptions_revision": {
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,127}$",
+      "title": "Assumptions Revision",
+      "type": "string"
+    },
+    "generator_id": {
+      "pattern": "^[a-z][a-z0-9_.-]{0,127}$",
+      "title": "Generator Id",
+      "type": "string"
+    },
+    "generator_version": {
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_.+-]{0,127}$",
+      "title": "Generator Version",
+      "type": "string"
+    },
+    "grid": {
+      "items": {
+        "exclusiveMaximum": 9223372036854775808,
+        "exclusiveMinimum": 0,
+        "type": "integer"
+      },
+      "minItems": 1,
+      "title": "Grid",
+      "type": "array"
+    },
+    "kind": {
+      "const": "simulation",
+      "title": "Kind",
+      "type": "string"
+    },
+    "paths": {
+      "items": {
+        "$ref": "#/$defs/SimulationPath"
+      },
+      "minItems": 1,
+      "title": "Paths",
+      "type": "array"
+    },
+    "period_unit": {
+      "pattern": "^[a-z][a-z0-9_.-]{0,127}$",
+      "title": "Period Unit",
+      "type": "string"
+    },
+    "sampling_unit": {
+      "const": "path",
+      "title": "Sampling Unit",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": "0.1.0",
+      "default": "0.1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "seed": {
+      "exclusiveMaximum": 18446744073709551616,
+      "minimum": 0,
+      "title": "Seed",
+      "type": "integer"
+    },
+    "source": {
+      "const": "simulated",
+      "title": "Source",
+      "type": "string"
+    },
+    "ticks_per_unit": {
+      "exclusiveMaximum": 9223372036854775808,
+      "exclusiveMinimum": 0,
+      "title": "Ticks Per Unit",
+      "type": "integer"
+    },
+    "unit": {
+      "pattern": "^[a-z][a-z0-9_.-]{0,127}$",
+      "title": "Unit",
+      "type": "string"
+    }
+  },
+  "required": [
+    "kind",
+    "source",
+    "generator_id",
+    "generator_version",
+    "seed",
+    "assumptions_revision",
+    "assumptions_digest",
+    "unit",
+    "ticks_per_unit",
+    "sampling_unit",
+    "period_unit",
+    "grid",
+    "paths"
+  ],
+  "title": "SimulationInputs",
+  "type": "object"
+}

@@ -32,6 +32,7 @@ from .promotion import (
 )
 from .retraining import LogNotifier, RetrainingConfig, RetrainingNotice, RetrainingNotifier
 from .serialization import load_contract, schema_document
+from .simulation import SimulationInputs, match_simulation_inputs
 
 __version__ = "0.2.0.dev0"
 __all__ = [
@@ -63,6 +64,7 @@ __all__ = [
     "RetrainingNotice",
     "RetrainingNotifier",
     "SafeValueError",
+    "SimulationInputs",
     "SnapshotManifest",
     "SourceDeclaration",
     "SplitSpec",
@@ -73,5 +75,6 @@ __all__ = [
     "feature_spec_for",
     "load_contract",
     "normalise_category",
+    "match_simulation_inputs",
     "schema_document",
 ]

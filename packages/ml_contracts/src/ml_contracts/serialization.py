@@ -18,6 +18,7 @@ from .manifest import SnapshotManifest
 from .model import ForecastSpec, ModelContract
 from .prediction import PredictionRecord
 from .promotion import EvaluationRecord, PromotionDecision, PromotionPolicy
+from .simulation import SimulationInputs
 
 CONTRACT_TYPES: dict[str, type[ContractBase]] = {
     "decision-spec": DecisionSpec,
@@ -27,6 +28,7 @@ CONTRACT_TYPES: dict[str, type[ContractBase]] = {
     "model": ModelContract,
     "dataset": DatasetSpec,
     "forecast": ForecastSpec,
+    "simulation": SimulationInputs,
     "snapshot": DataSnapshotRef,
     "snapshot-manifest": SnapshotManifest,
     "policy": PromotionPolicy,
@@ -67,9 +69,11 @@ def load_contract(kind: str, payload: str | bytes) -> ContractBase:
         )
         return CONTRACT_TYPES[kind].model_validate_json(json.dumps(value, allow_nan=False))
     except (ValueError, RecursionError, OverflowError):
-        if kind != "snapshot-manifest":
+        if kind not in {"snapshot-manifest", "simulation"}:
             raise
     # Extra field names and decoder errors can include private source values.
+    if kind == "simulation":
+        raise ValueError("invalid simulation inputs, check source, paths and periods")
     raise ValueError("invalid snapshot manifest")
 
 

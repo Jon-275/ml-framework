@@ -49,6 +49,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
     except (OSError, ValueError) as error:
-        print(json.dumps({"valid": False, "error": str(error)}), file=sys.stderr)
+        message = str(error)
+        if args.kind == "simulation" and isinstance(error, OSError):
+            message = "cannot read simulation input"
+        print(json.dumps({"valid": False, "error": message}), file=sys.stderr)
         return 1
     return 0
