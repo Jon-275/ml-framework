@@ -316,8 +316,9 @@ The match count rose from seven to eight because the explicit null counts
 as a match. The original and replay digests agree. The revised preparation
 and table digests differ. All three split digests agree.
 
-The [automated checks](../tests/test_backfill.py) at `ca7dc08` also cover a
-future-only edit, a mislabeled revision, failed reads and immutable retry.
+The [automated checks](../tests/test_backfill.py) at `a645603` also cover a
+future-only edit, a mislabeled revision, interruptions on the revised read and original replay,
+and immutable retry.
 Run `devloop tasks verify --task backfill-walkthrough` to repeat them.
 
 </details>
