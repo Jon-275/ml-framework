@@ -440,3 +440,61 @@ def test_enrolled_forecast_is_unsupported(tmp_path: Path) -> None:
     a.enroll(tmp_path, model.model_id)
     with pytest.raises(ValueError, match="tabular"):
         proposed_change(tmp_path, model, "comparison", "run")
+
+
+def test_enrolled_transition_trace(tmp_path: Path) -> None:
+    """No draft or stale lease may spend authority, including on a replay."""
+    from ml_adapters.control import LeaseFence, StaleLeaseError
+
+    model, policy = prepare(tmp_path)
+    key = model.model_id
+    registry = ReleaseRegistry(tmp_path / "control.sqlite")
+    expired = LeaseFence("abandoned", 1)
+    with patch.object(a, "_now", return_value=NOW):
+        with registry.journal._connect() as db:
+            assert a.enrolled(db, key)
+        assert registry.active(key) is None
+        state = saved(tmp_path)
+        with pytest.raises(ValueError):
+            promote_run(
+                tmp_path,
+                model.model_copy(update={"lifecycle": "draft"}),
+                policy,
+                "draft",
+                reviewer=READER,
+            )
+        assert saved(tmp_path) == state
+        releases = []
+        for generation, op in enumerate(("first", "next", "restore"), 1):
+            candidate = op if op != "restore" else None
+            change = proposed_change(tmp_path, model, op, candidate)
+            a.approve(tmp_path, change, READER, END)
+
+            def attempt(
+                fence: LeaseFence | None, candidate: str | None = candidate, op: str = op
+            ) -> ReleaseReceipt:
+                if candidate is None:
+                    return rollback(tmp_path, key, op, reviewer=READER, fence=fence)
+                return promote_run(
+                    tmp_path, model, policy, candidate, op, reviewer=READER, fence=fence
+                )
+
+            state = saved(tmp_path)
+            with pytest.raises(StaleLeaseError):
+                attempt(expired)
+            # Simulate a lease lost after optimistic review but before registry apply.
+            with patch.object(ReleaseRegistry, "check_fence"), pytest.raises(StaleLeaseError):
+                attempt(expired)
+            assert saved(tmp_path) == state
+            receipt = attempt(None)
+            state = saved(tmp_path)
+            assert receipt == attempt(None)
+            with pytest.raises(StaleLeaseError):
+                attempt(expired)
+            assert saved(tmp_path) == state
+            release = check(tmp_path, key, generation, min(generation, 2) * 60)
+            assert receipt.active and receipt.active.release_id == release
+            with registry.journal._connect() as db:
+                assert a.spent(db, key, op) == change
+            releases.append(release)
+        assert releases[0] == releases[2] != releases[1]
