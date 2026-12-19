@@ -309,3 +309,50 @@ workers on different hosts. Compare complete operations before choosing a driver
    workers, require a measured improvement or a documented unmet local requirement, plus
    a tested replacement for host locks. Keep existing readers until migration and restore
    pass M19c. Record rejected options, cost and the trigger to revisit the decision.
+
+## Check a completed binary run
+
+Use this private reader on a trusted, stopped, checkpointed copy only.
+Never point it at a live journal. SQLite immutable mode assumes the
+database cannot change. If a WAL, shared-memory file or rollback
+journal is present, obtain a complete checkpointed backup. Preserve
+all files in the original generation.
+
+From the locked Python 3.12 checkout run the
+[disposable checks](../../tests/test_run_evidence.py).
+
+```sh
+devloop tasks verify --task inspect-binary-run
+```
+
+For an authorized copy, give the [reader](../../packages/ml_delivery/src/ml_delivery/run_evidence.py)
+the original run ID, attempt number, binding and result digest retained
+independently at completion. Keep returned records private.
+
+```python
+from ml_delivery.run_evidence import Receipt, inspect_run
+
+receipt = Receipt(run_id, attempt, binding, result_digest)
+saved = inspect_run(copy_root, receipt)
+```
+
+The journal lookup checks the latest successful attempt is current and
+finished. The reader reconstructs the binding with the saved runtime,
+checks both evaluations against the decision and verifies candidate and
+baseline bytes without loading either model. On failure, preserve the copy
+and restore a complete trusted generation. Never reuse an earlier attempt
+to replace a missing one.
+
+On December 19, 2026 UTC, the check at `0e5b4f6` read a disposable run
+produced by the Python sources at `v0.1.1` (`fee19d2`) using the current
+locked environment. The original reader recorded 180 predictions on
+108 training, 36 validation and 36 reserved rows. Both inspections
+reproduced the receipt and left file hashes unchanged. That release
+used journal version 8. A separate version 1 fixture checked the older
+two-table layout against a full scan. Two competing completions of
+one attempt produced one winner. Missing attempt detail or an aborted
+update rolled back the run record.
+
+The reader checks stored links and files. It cannot authenticate the
+producer, recompute scores or authorize activation. Follow the
+[full trace](#inspect-a-consistent-copy) to check inputs and predictions.
