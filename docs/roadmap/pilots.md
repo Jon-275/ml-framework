@@ -152,6 +152,36 @@ u10 and removal of k0 from both the plan and submissions. Never average
 a shortened panel. Also reject changes to values, dates or method. Retain discrepancies and investigate against the
 original design before replay. M27c requires separate independent review.
 
+### Reproduce the synthetic comparison
+
+From the repository root with Python 3.12 and the locked development
+environment, run the read-only check. It prints JSON to standard output.
+
+```sh
+uv run --locked python scripts/check_repeated_measures.py
+uv run --locked python -m pytest -q tests/test_repeated_measures.py tests/test_assessment_engine.py tests/test_resampling.py tests/test_reference_protocols.py tests/test_roadmap.py
+```
+
+The local engineering review on December 19, 2026 UTC used the inputs above
+at revision `ffa823c`. All 101 focused tests passed. All 110 pairs matched.
+Equal weighting gave a reference loss of 1/11 USD and candidate loss of
+20/11 USD. The gain was −19/11 USD per entity. The row gain was +80/110
+USD because the longest history accounts for 100 of 110 observations.
+
+Both lower bounds matched −2 USD within tolerance. The reference calculation
+used 1,000 draws per method. Promotion reported 1,000 usable draws and zero
+exclusions. Assessment specifies 1,000 draws and reports no usable count.
+Its required group was empty and gain was unproven. The experimental method
+refused the original sample, all three edits and both unsupported designs
+before drawing. The separate roster check also rejected the shortened plan.
+
+Require exit status zero and a complete report ending in
+“Synthetic arithmetic reconciled. Population inference withheld.”
+On failure discard partial output, retain the diagnostics privately, check
+the frozen inputs and locked environment, and repeat the same command.
+These results verify arithmetic on one fixture. The shared lower bound
+cannot distinguish every change in sampling or establish population coverage.
+
 ## Run the examples
 
 ```sh

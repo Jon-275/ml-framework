@@ -54,6 +54,7 @@ Use the [analyst walkthroughs](../onboarding.md) to check an installation with s
    A second operator can [reproduce a backfill](../history.md#reproduce-a-backfill-independently).
 4. **Declare the sampling unit.** The [sampling plan](sampling.md) covers the two
    weighting rules and the [cluster interval](sampling.md#check-a-paired-cluster-interval).
+   [Reproduce the weighting reversal](pilots.md#reproduce-the-synthetic-comparison) with unequal histories.
    Review the [coverage limits](sampling.md#m09b-coverage-results) and
    [choose one primary comparison](inference.md) before seeing final outcomes.
    [Check the weighting and baseline](../comparison.md#check-what-a-gain-means) before comparing gains.
