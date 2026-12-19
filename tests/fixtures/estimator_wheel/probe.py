@@ -123,6 +123,10 @@ def verify_rows(
     }
     actual = dict(zip(rows.row_key, rows.prediction, strict=True))
     assert actual == pytest.approx(expected, abs=1e-12, rel=0)
+    validation = sum(abs(expected[f"[{i}]"] - (100 + i)) for i in range(48, 64)) / 16
+    assert result.candidate is not None and result.candidate.metric == "mae"
+    assert result.candidate.expected_rows == result.candidate.predicted_rows == 16
+    assert result.candidate.score == pytest.approx(validation, abs=1e-12, rel=0)
 
 
 def exercise(root: Path, mode: str) -> dict[str, str]:
@@ -139,10 +143,6 @@ def exercise(root: Path, mode: str) -> dict[str, str]:
         parameters={"offset": offset},
     )
     model = ModelContract.model_validate_json(json.dumps(payload))
-    if mode == "incompatible":
-        with pytest.raises(ValueError, match="implementation version"):
-            model_registry.make_model(model.algorithm, spec)
-        return {"version": "refused"}
     snapshot = root / "fixture.txt"
     if mode == "fit":
         check_aliases(spec, frame)
@@ -161,6 +161,16 @@ def exercise(root: Path, mode: str) -> dict[str, str]:
     if key != "original":
         with pytest.raises(ValueError, match="already binds"):
             run("original")
+        assert journal.status("original")["attempts"] == 1
+        assert journal.status("original")["state"] == "succeeded"
+    if mode == "incompatible":
+        with pytest.raises(ValueError, match="implementation version"):
+            model_registry.make_model(model.algorithm, spec)
+        with pytest.raises(ValueError, match="implementation version"):
+            run(key)
+        assert journal.status(key)["state"] == "failed" and journal.status(key)["attempts"] == 1
+        assert store.read(model.model_id, model.model_version, key).empty
+        return {"version": "refused"}
     result = run(key)
     assert journal.status(key)["attempts"] == journal.status("original")["attempts"] == 1
     receipt = root / "original.json"
@@ -170,7 +180,9 @@ def exercise(root: Path, mode: str) -> dict[str, str]:
         assert result == TabularRunResult.model_validate_json(receipt.read_bytes())
     identity = (result.model_id, result.model_version)
     rows = store.read(*identity, key)
-    verify_rows(root, result, model, frame, rows, offset + (2 if mode == "runtime" else 0))
+    delta = {"module": 1, "runtime": 2, "helper": 3}.get(mode, 0)
+    verify_rows(root, result, model, frame, rows, offset + delta)
+    assert result.candidate is not None
     if mode == "config":
         old = store.read(*identity, "original")
         assert tabular_digest(old, "regression") != result.prediction_digest
@@ -180,6 +192,7 @@ def exercise(root: Path, mode: str) -> dict[str, str]:
         store.write(*identity, key, rows, replace=True)
         assert run(key) == result and journal.status(key)["attempts"] == 1
     return {
+        "panel": result.candidate.panel_digest,
         "runtime": result.runtime_digest,
         "model": result.model_contract_digest,
         "class": catalog.registered_fingerprint("trial-shift", "regression"),

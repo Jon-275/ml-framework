@@ -77,6 +77,7 @@ from typing import Any, Literal
 
 from .estimator_factory import build_estimator as build_estimator
 from .estimator_factory import build_pipeline as build_pipeline
+from .provider_identity import ProviderIdentity
 from .search_space import ChoiceParam as ChoiceParam
 from .search_space import ChoiceValue as ChoiceValue
 from .search_space import FloatParam as FloatParam
@@ -635,7 +636,11 @@ def check_registration(algorithm: Algorithm) -> None:
             raise ValueError("another registration is pending for this name")
 
 
-def _register(algorithm: Algorithm, publish: Callable[[frozenset[type]], None] | None) -> None:
+def _register(
+    algorithm: Algorithm,
+    publish: Callable[[frozenset[type]], None] | None,
+    identity: ProviderIdentity | None = None,
+) -> None:
     """Reserve names, stage class identities outside the lock, then publish together."""
     names = {algorithm.id, *algorithm.aliases}
     with _REGISTRY_LOCK:
@@ -649,6 +654,7 @@ def _register(algorithm: Algorithm, publish: Callable[[frozenset[type]], None] |
         except (TypeError, ValueError) as error:
             raise ValueError(f"{algorithm.id}: estimator defaults must be JSON values") from error
         _installed_version(algorithm.distributions)
+        payload = identity.measure() if identity else {}
         classes: set[type] = set()
         fingerprints: dict[str, str] = {}
         for task in algorithm.estimators:
@@ -658,7 +664,12 @@ def _register(algorithm: Algorithm, publish: Callable[[frozenset[type]], None] |
                 target = _load_class(algorithm.estimators[task])
                 classes.add(target)
             try:
-                fingerprints[task] = factory_fingerprint(target)
+                fingerprint = factory_fingerprint(target)
+                if identity is not None:
+                    if not isinstance(target, type):
+                        raise ValueError("Expected an installed class")
+                    fingerprint = identity.bind(payload, target, fingerprint)
+                fingerprints[task] = fingerprint
             except ValueError as error:
                 raise ValueError(f"{algorithm.id} {task}: {error}") from error
         with _REGISTRY_LOCK:
@@ -1476,7 +1487,8 @@ def registered_fingerprint(algorithm_id: str, task: str) -> str:
     """The fingerprint of what a runtime entry builds for ``algorithm_id`` and ``task``.
 
     Its registered factory (:func:`factory_fingerprint`) or its estimator
-    class (:func:`estimator_fingerprint`), taken once, when it was
+    class (:func:`estimator_fingerprint`) plus the measured payload for
+    a reviewed wheel, taken once, when it was
     registered: the run identity is the plug-in as registered, so state it
     changes while building, or modules it imports later, do not move it.
 

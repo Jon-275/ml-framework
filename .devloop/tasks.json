@@ -722,8 +722,13 @@
     {
       "id": "estimator-wheel",
       "title": "Qualify an installed regression estimator and reject stale reuse",
-      "tier": 2,
+      "tier": 1,
       "files": [
+        "packages/ml_framework/src/ml_framework/algorithm_catalog.py",
+        "packages/ml_framework/src/ml_framework/estimator_providers.py",
+        "packages/ml_framework/src/ml_framework/model_registry.py",
+        "packages/ml_framework/src/ml_framework/provider_identity.py",
+        "tests/test_estimator_providers.py",
         "tests/test_estimator_wheel.py",
         "tests/fixtures/estimator_wheel/**",
         "docs/**",

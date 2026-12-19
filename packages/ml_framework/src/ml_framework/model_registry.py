@@ -31,6 +31,7 @@ from ml_contracts import AlgorithmSpec, DatasetSpec
 
 from . import algorithm_catalog
 from .algorithm_catalog import Algorithm, NotTuned, Task
+from .provider_identity import ProviderIdentity
 
 #: The capabilities a contract of each task declares (the old registry's default).
 _CAPABILITIES: dict[str, tuple[str, ...]] = {
@@ -188,6 +189,11 @@ def register_algorithm(entry: AlgorithmRegistration) -> None:
     """
     if entry.factory is not None:
         warnings.warn(_FACTORY_DEPRECATED, DeprecationWarning, stacklevel=2)
+    _register_algorithm(entry, None)
+
+
+def _register_algorithm(entry: AlgorithmRegistration, identity: ProviderIdentity | None) -> None:
+    """Publish the class permissions with the matching registered identity."""
     declared = frozenset(entry.artifact_classes)
     key = (entry.algorithm_id, entry.task)
 
@@ -202,7 +208,7 @@ def register_algorithm(entry: AlgorithmRegistration) -> None:
             _CAPABILITIES_REGISTERED.pop(key, None)
             raise
 
-    algorithm_catalog._register(entry.to_algorithm(), publish)
+    algorithm_catalog._register(entry.to_algorithm(), publish, identity)
 
 
 def unregister_algorithm(algorithm_id: str, task: str | None = None) -> None:

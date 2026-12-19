@@ -12,4 +12,4 @@ dependencies = ["numpy>=2,<3", "scikit-learn>=1.6,<2"]
 "regression.trial-shift" = "trial_estimator:Shift"
 
 [tool.hatch.build.targets.wheel]
-only-include = ["trial_estimator.py"]
+only-include = ["trial_estimator.py", "trial_settings.py"]

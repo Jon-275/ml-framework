@@ -1,10 +1,14 @@
 """A small test estimator with an independently calculable prediction."""
 
+from importlib import import_module
 from typing import Self
 
 import numpy as np
 from numpy.typing import NDArray
 from sklearn.utils import RegressorTags, Tags, TargetTags
+
+trial_settings = import_module("trial_settings")
+SHIFT = 0.0
 
 
 class Shift:
@@ -30,4 +34,7 @@ class Shift:
         return self
 
     def predict(self, X: NDArray[np.float64]) -> NDArray[np.float64]:
-        return np.asarray(X[:, 0] + self.center_ + self.offset + 0.0, dtype=np.float64)
+        return np.asarray(
+            X[:, 0] + self.center_ + self.offset + SHIFT + trial_settings.SHIFT + 0.0,
+            dtype=np.float64,
+        )

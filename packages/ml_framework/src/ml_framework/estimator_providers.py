@@ -14,7 +14,8 @@ from importlib.metadata import PackageNotFoundError, PathDistribution, version
 from pathlib import Path
 
 from . import algorithm_catalog as catalog
-from .model_registry import AlgorithmRegistration, register_algorithm
+from .model_registry import AlgorithmRegistration, _register_algorithm
+from .provider_identity import ProviderIdentity
 
 GROUP = "ml_framework.estimators"
 
@@ -55,6 +56,7 @@ class _Claim:
     owner: str
     version: str
     target: str
+    installation: _LocalDistribution
 
     def descriptor(self) -> Provider | None:
         """Reject unsupported metadata without echoing it in diagnostics."""
@@ -144,7 +146,7 @@ def distributions() -> Iterator[_LocalDistribution]:
                 yield dist
 
 
-def _inventory() -> tuple[Offer, ...]:
+def _inventory() -> list[tuple[Offer, _LocalDistribution]]:
     """Read every distribution to preserve duplicate declarations across installations."""
     claims: list[_Claim] = []
     counts: Counter[str] = Counter()
@@ -155,18 +157,19 @@ def _inventory() -> tuple[Offer, ...]:
             if point.group != GROUP:
                 continue
             owner = re.sub(r"[-_.]+", "-", dist.name.lower()) if dist.name else ""
-            claim = _Claim(point.name, owner, dist.version or "", point.value)
+            claim = _Claim(point.name, owner, dist.version or "", point.value, dist)
             claims.append(claim)
             identifier = point.name.partition(".")[2]
             counts[point.name] += 1
             owners[identifier].add((owner, claim.version))
             totals[identifier] += 1
 
-    offers: list[Offer] = []
+    offers: list[tuple[Offer, _LocalDistribution]] = []
     for claim in claims:
         provider = claim.descriptor()
         if provider is None:
-            offers.append(Offer(None, "Invalid estimator declaration. Review the installed wheel."))
+            reason: str | None = "Invalid estimator declaration. Review the installed wheel."
+            offers.append((Offer(None, reason), claim.installation))
             continue
         count = counts[claim.name]
         if len(owners[provider.algorithm_id]) > 1:
@@ -176,8 +179,8 @@ def _inventory() -> tuple[Offer, ...]:
             if count > 1
             else _refusal(provider)
         )
-        offers.append(Offer(provider, reason))
-    return tuple(offers)
+        offers.append((Offer(provider, reason), claim.installation))
+    return offers
 
 
 @contextmanager
@@ -194,7 +197,7 @@ def _stage(stage: str) -> Iterator[None]:
 def inspect_providers() -> tuple[Offer, ...]:
     """List declarations without loading them. Fail an incomplete metadata read."""
     with _stage("discovery"):
-        return _inventory()
+        return tuple(offer for offer, _ in _inventory())
 
 
 def register_provider(expected: Provider) -> None:
@@ -203,12 +206,15 @@ def register_provider(expected: Provider) -> None:
     Raises ValueError for changed metadata, a refused selection or a failed import.
     Registration executes installed code. Only use reviewed, isolated environments.
     """
-    for offer in inspect_providers():
+    with _stage("discovery"):
+        inventory = _inventory()
+    for offer, dist in inventory:
         if offer.provider is None or offer.provider != expected:
             continue
         if offer.reason:
             raise ValueError(offer.reason)
         with _stage("registration"):
-            register_algorithm(offer.provider._registration())
+            identity = ProviderIdentity(dist.folder, expected.target.partition(":")[0])
+            _register_algorithm(offer.provider._registration(), identity)
         return
     raise ValueError("Reviewed provider missing or changed. Inspect the environment again.")

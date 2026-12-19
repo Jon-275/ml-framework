@@ -11,6 +11,7 @@ from importlib import metadata
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -182,8 +183,11 @@ def distribution(
     point = metadata.EntryPoint(
         name=f"{task}.{name}", value=target, group="ml_framework.estimators"
     )
+    files = metadata.files("scikit-learn")
+    assert files
+    folder = next(Path(f.locate()).parent for f in files if f.name == "RECORD")
     return SimpleNamespace(
-        name=owner, version=metadata.version("scikit-learn"), entry_points=(point,)
+        folder=folder, name=owner, version=metadata.version("scikit-learn"), entry_points=(point,)
     )
 
 
@@ -443,3 +447,126 @@ def test_special_metadata_is_refused_before_read(
 
     with patch.object(Path, "read_text", guarded), pytest.raises(ValueError, match="discovery"):
         points.inspect_providers()
+
+
+@given(
+    st.lists(
+        st.sampled_from(["reorder", "missing", "escape", "duplicate", "altered"]),
+        min_size=1,
+        max_size=5,
+    )
+)
+@settings(deadline=None, max_examples=10)
+def test_wheel_identity_recovers_after_faults(steps: list[str]) -> None:
+    """Registration reads the declaring payload completely or leaves no trace."""
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as temp:
+        exercise_manifest(Path(temp), steps)
+
+
+@pytest.mark.parametrize(
+    "fault",
+    ["directory", "link", "pipe", "record-link", "shadow", "denied", "malformed", "omitted"],
+)
+def test_wheel_identity_refuses_unsafe_files(tmp_path: Path, fault: str) -> None:
+    exercise_manifest(tmp_path, [fault])
+
+
+def exercise_manifest(root: Path, steps: list[str]) -> None:
+    """Keep the provider in a private installation and retry after each fault."""
+    import base64
+    import hashlib
+    import os
+
+    from ml_framework import estimator_providers as points
+
+    info = root / "synthetic-1.0.dist-info"
+    info.mkdir()
+    (info / "METADATA").write_text("Name: synthetic\nVersion: 1.0\n")
+    module = root / "synthetic_provider.py"
+    module.write_text("class Demo:\n    pass\n")
+    helper = root / "PRIVATE"
+    record = info / "RECORD"
+    target = "synthetic_provider:Demo"
+    (info / "entry_points.txt").write_text(f"[{points.GROUP}]\nregression.{NAME} = {target}\n")
+    expected = points.Provider(NAME, "regression", "synthetic", "1.0", target)
+    before = catalog.runtime_entries(), registry.artifact_classes()
+
+    def row(path: Path) -> str:
+        value = path.read_bytes()
+        digest = base64.urlsafe_b64encode(hashlib.sha256(value).digest()).rstrip(b"=").decode()
+        return f"{path.name},sha256={digest},{len(value)}\n"
+
+    def check() -> str:
+        points.register_provider(expected)
+        try:
+            return catalog.registered_fingerprint(NAME, "regression")
+        finally:
+            registry.unregister_algorithm(NAME)
+
+    helper.write_text("123")
+    opened = Path.open
+    original = row(module) + row(helper)
+    with pytest.MonkeyPatch.context() as env:
+        env.syspath_prepend(str(root))
+        env.setattr(points, "distributions", lambda: iter([points._LocalDistribution(info)]))
+        try:
+            record.write_text(original)
+            fingerprint = check()
+            for fault in steps:
+                with pytest.MonkeyPatch.context() as case:
+                    if fault == "reorder":
+                        record.write_text(row(helper) + row(module))
+                        assert check() == fingerprint
+                    elif fault == "missing":
+                        helper.unlink()
+                    elif fault == "escape":
+                        record.write_text(original.replace("PRIVATE", "../PRIVATE"))
+                    elif fault == "duplicate":
+                        record.write_text(original + row(helper))
+                    elif fault == "altered":
+                        helper.write_text("321")
+                    elif fault == "directory":
+                        helper.unlink()
+                        helper.mkdir()
+                    elif fault == "link":
+                        other = root / "other"
+                        helper.rename(other)
+                        helper.symlink_to(other)
+                    elif fault == "pipe":
+                        helper.unlink()
+                        os.mkfifo(helper)
+                    elif fault == "record-link":
+                        record.rename(root / "copy")
+                        record.symlink_to(root / "copy")
+                    elif fault == "shadow":
+                        case.setattr(sys.modules[module.stem], "__file__", str(root / "shadow.py"))
+                    elif fault == "denied":
+
+                        def denied(path: Path, *args: Any, **kwargs: Any) -> object:
+                            if path == helper:
+                                raise PermissionError("PRIVATE")
+                            return opened(path, *args, **kwargs)
+
+                        case.setattr(Path, "open", denied)
+                    elif fault == "malformed":
+                        record.write_text(original + "PRIVATE\n")
+                    elif fault == "omitted":
+                        record.write_text(row(helper))
+                    if fault != "reorder":
+                        with pytest.raises(ValueError, match="registration") as error:
+                            check()
+                        assert "PRIVATE" not in str(error.value)
+                assert (catalog.runtime_entries(), registry.artifact_classes()) == before
+                record.unlink()
+                record.write_text(original)
+                if helper.is_dir():
+                    helper.rmdir()
+                else:
+                    helper.unlink(missing_ok=True)
+                helper.write_text("123")
+                assert check() == fingerprint
+        finally:
+            sys.modules.pop(module.stem, None)
+    assert (catalog.runtime_entries(), registry.artifact_classes()) == before
