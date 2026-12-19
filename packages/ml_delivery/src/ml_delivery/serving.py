@@ -77,20 +77,10 @@ def score_active(
                     raise ValueError("batch ID already pins different scoring inputs")
                 active = ActiveModel.model_validate_json(pin[1])
             else:
-                current = conn.execute(
-                    (
-                        "SELECT generation,release_id,predecessor_id FROM active_models WHERE model_id=?"  # noqa: E501
-                    ),
-                    [model_id],
-                ).fetchone()
+                current = registry.active_in(conn, model_id)
                 if current is None:
                     raise ValueError("model has no active release")
-                active = ActiveModel(
-                    model_id=model_id,
-                    generation=current[0],
-                    release_id=current[1],
-                    predecessor_id=current[2],
-                )
+                active = current
             release = registry.authorized_release(model_id, active.release_id, conn=conn)
             if not pin:
                 conn.execute(

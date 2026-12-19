@@ -262,22 +262,29 @@ class ReleaseRegistry:
         """The active reference of ``model_id``, or ``None`` before its first activation."""
         with self.journal._connect() as conn:
             conn.execute("BEGIN")
-            row = conn.execute(
-                "SELECT generation,release_id,predecessor_id FROM active_models WHERE model_id=?",
-                [model_id],
-            ).fetchone()
-            if authority.enrolled(conn, model_id):
-                authority.check_generation(conn, model_id, row)
-            return (
-                None
-                if row is None
-                else ActiveModel(
-                    model_id=model_id,
-                    generation=int(row[0]),
-                    release_id=row[1],
-                    predecessor_id=row[2],
-                )
+            return self.active_in(conn, model_id)
+
+    @staticmethod
+    def active_in(conn: sqlite3.Connection, model_id: str) -> ActiveModel | None:
+        """Pin a verified current generation inside the caller's transaction."""
+        if not conn.in_transaction:
+            raise ValueError("Expected a registry transaction")
+        row = conn.execute(
+            "SELECT generation,release_id,predecessor_id FROM active_models WHERE model_id=?",
+            [model_id],
+        ).fetchone()
+        if authority.enrolled(conn, model_id):
+            authority.check_generation(conn, model_id, row)
+        return (
+            None
+            if row is None
+            else ActiveModel(
+                model_id=model_id,
+                generation=int(row[0]),
+                release_id=row[1],
+                predecessor_id=row[2],
             )
+        )
 
     def release(self, release_id: str) -> Release:
         """The stored release ``release_id``.
@@ -565,17 +572,7 @@ class ReleaseRegistry:
             )
             if model_id is None:
                 raise ValueError("release receipt has no model identity")
-            row = conn.execute(
-                "SELECT generation,release_id,predecessor_id FROM active_models WHERE model_id=?",
-                [model_id],
-            ).fetchone()
-            observed = (
-                None
-                if row is None
-                else ActiveModel(
-                    model_id=model_id, generation=row[0], release_id=row[1], predecessor_id=row[2]
-                )
-            )
+            observed = self.active_in(conn, model_id)
             if observed != expected:
                 raise ValueError("active generation changed during comparison")
             if receipt.action != "rollback" and not recomputed:

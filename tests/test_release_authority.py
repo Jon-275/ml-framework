@@ -20,6 +20,7 @@ from ml_delivery.demo import demo_model, demo_policy, synthetic_dataset
 from ml_delivery.public_data import freeze_public
 from ml_delivery.releases import freeze_reference, promote_run, proposed_change, rollback
 from ml_delivery.runner import run_experiment
+from ml_delivery.serving import score_active
 
 READER = "local-review"
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
@@ -268,6 +269,17 @@ def test_faults_and_restoration(tmp_path: Path) -> None:
                     and receipt.active.release_id == active
                 )
             assert saved(tmp_path) == after
+        assert previous is not None
+        with registry.journal._connect() as db:
+            db.execute(
+                "UPDATE active_models SET generation=2,release_id=?,predecessor_id=?",
+                (previous.release_id, first),
+            )
+        with pytest.raises(ValueError, match="generation"):
+            score_active(tmp_path, key, stale.snapshot_id, "stale-batch")
+        with registry.journal._connect() as db:
+            assert not db.execute("SELECT * FROM scoring_pins").fetchall()
+            db.execute("UPDATE active_models SET release_id=?", (first,))
         with registry.journal._connect() as db:
             assert previous is not None
             db.execute("UPDATE active_models SET generation=1,predecessor_id=NULL")

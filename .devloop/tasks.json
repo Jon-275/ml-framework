@@ -1177,7 +1177,8 @@
         "docs/roadmap/authority.md",
         "docs/roadmap/README.md",
         "docs/roadmap/tasks.csv",
-        ".devloop/tasks.json"
+        ".devloop/tasks.json",
+        "packages/ml_delivery/src/ml_delivery/serving.py"
       ],
       "acceptance": "uv run --locked python -m pytest -q -m \"not network\" tests/test_release_authority.py tests/test_holdout.py tests/test_m1_activation_and_install.py tests/test_forecast_releases.py tests/test_roadmap.py",
       "depends_on": [
