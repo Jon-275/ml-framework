@@ -229,3 +229,33 @@ def test_overlapping_horizons_withhold_a_recommendation() -> None:
         plan, POLICY, a, b, d, expected_plan=plan.digest(), expected_decision=d.digest()
     )
     assert result.status == "withheld" and result.blockers == ("overlapping horizons",)
+
+
+@pytest.mark.parametrize("field", ["alpha", "bootstrap_resamples"])
+def test_review_uses_effective_policy_defaults(field: str) -> None:
+    """An explicit null setting uses the same default at decision and review."""
+    from ml_contracts import PromotionPolicy
+
+    policy = PromotionPolicy.model_validate({**POLICY.model_dump(), field: None})
+    a, b, _ = control(0.5)
+    a = a.model_copy(update={"policy_digest": policy.digest()})
+    b = b.model_copy(update={"policy_digest": policy.digest()})
+    plan = plan_for(a, b).model_copy(update={"policy_digest": policy.digest()})
+    estimate = forecast_gain(
+        policy,
+        np.full(4, 0.5),
+        np.ones(4),
+        a.expected_rows,
+        {"panel": a.panel_digest, "candidate": a.artifact_sha256, "reference": b.artifact_sha256},
+    )
+    decision = assess_candidate(policy, a, b, decided_at=END, gain=estimate)
+    result = review_forecast(
+        plan,
+        policy,
+        a,
+        b,
+        decision,
+        expected_plan=plan.digest(),
+        expected_decision=decision.digest(),
+    )
+    assert result.status == "recommend"
