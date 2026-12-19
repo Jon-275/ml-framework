@@ -127,14 +127,22 @@ on the target host. Keep these five diagnostic runs outside the paired sample.
 ## Reference replays
 
 A separate direct tabular installation at `79beee4` matched the candidate wheel hashes.
-Use its absolute interpreter path as `PY`. In a private directory outside the checkout,
-copy the [pinned inputs](public-inputs.md) into `work/sources`, the `examples`, `scripts`,
-`tests` and `docs` directories, and the locked pytest runner into `runner`.
-For the runner, export constraints with `uv export --locked --offline --no-emit-workspace --no-hashes`
-in the checkout and use `uv --offline --no-config pip install --no-build --target runner -c constraints.txt pytest`
-in the private directory. The original run copied only the referenced files.
+Set `PY` to the absolute path of the verified direct tabular interpreter. Start
+in the checkout with the [pinned inputs](public-inputs.md) under `work/sources`.
+Run in a fresh shell. Keep the private copy until you verify both output hashes
+and the test count. The original run copied only the referenced files.
 
 ```sh
+set -eu
+umask 077
+PRIVATE=$(mktemp -d)
+mkdir -p "$PRIVATE/work/sources"
+cp work/sources/pipeline.zip work/sources/hour.csv work/sources/county.csv "$PRIVATE/work/sources/"
+cp -R scripts tests docs examples "$PRIVATE/"
+uv export --locked --offline --no-emit-workspace --no-hashes >"$PRIVATE/constraints.txt"
+cd "$PRIVATE"
+uv --offline --no-config pip install --no-build --target runner -c constraints.txt pytest
+export HOME="$PRIVATE" TMPDIR="$PRIVATE"
 "$PY" -BI -c 'import sys; sys.path.insert(0,"."); from examples.replay_opportunities import main; sys.exit(main())' >gtm.json
 "$PY" -BI scripts/check_repeated_measures.py >study.json
 "$PY" -BI -c 'import sys; sys.path.append("runner"); import pytest; sys.exit(pytest.main(["-q","--noconftest","-c","/dev/null","tests/test_reference_protocols.py"]))'
@@ -158,8 +166,8 @@ maintainers need to supply the following.
    Freeze the [supported interfaces](interfaces.md). Record consumer release dispositions
    for that revision, including any explicit waiver of sign-off.
 2. Name the support owner and approve the supported environments, response hours,
-   maintenance period, deprecation window and recovery policy. Record the signed local operating limits for the 0.7.0 release gate. Proposed initial scope
-   is one local writer on the tested Mac. Shared scheduling and managed delivery stay
+   maintenance period, deprecation window and recovery policy. Record the signed
+   local operating limits for the 0.7.0 release gate. Proposed initial scope is one local writer on the tested Mac. Shared scheduling and managed delivery stay
    outside that scope. Recalibrate for different data, models, hardware and concurrency.
 3. Have an independent operator install the exact final artifacts, repeat all three
    references and recover the prior environment and backup. Record inputs, exceptions,

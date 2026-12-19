@@ -221,3 +221,54 @@ def test_sequential_qualification() -> None:
         record = tasks[key]
         if record["status"] == "Done":
             assert record["evidence"] == proof + "@docs/roadmap/candidate.md"
+
+
+@pytest.mark.parametrize("fault", ["backup", "working", "restored", None])
+def test_full_profile_audit(tmp_path: Path, fault: str | None) -> None:
+    """Exercise real seals in the synced environment and inject each readback failure."""
+    run = q.run
+    events = []
+    expected = [
+        ("upgrade", "backup", "create"),
+        ("upgrade", "working", "inspect"),
+        ("restore", "restored", "inspect"),
+    ]
+
+    def audit(root: Path, python: Path, *args: str) -> None:
+        """Substitute the synced interpreter for the installer and break one digest."""
+        target, action = args[-2:]
+        events.append((python.parents[1].name, target, action))
+        assert args[:-2] == ("-BI", "-c", q.AUDIT)
+        probe = q.AUDIT
+        if target == fault:
+            probe = probe.replace("eca989ae", "00000000")
+        run(root, sys.executable, "-BI", "-c", probe, target, action)
+        if target == "working":
+            # A later write to the upgrade copy must not reach the rollback copy.
+            (root / target / "assessments/audit.sqlite").unlink()
+
+    with (
+        patch.object(q, "install", return_value={"pkg": "test"}),
+        patch.object(q, "walks", return_value="1,1,1"),
+        patch.object(q, "run", side_effect=audit),
+    ):
+        if fault is None:
+            assert len(q.exercise(tmp_path, "direct", "tabular")) == 2
+            assert events == expected
+        else:
+            with pytest.raises(ValueError, match="failed"):
+                q.exercise(tmp_path, "direct", "tabular")
+            assert (
+                events == expected[: 1 + next(i for i, x in enumerate(expected) if x[1] == fault)]
+            )
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_identify_failed_trial(tmp_path: Path, first: bool) -> None:
+    """Identify the phase without exposing child output or raw rows."""
+    valid = subprocess.CompletedProcess([], 0, "1311,1,0,700,200,0,40,1,1")
+    invalid = subprocess.CompletedProcess([], 0, "PRIVATE")
+    side_effect = [ValueError("PRIVATE")] if first else [valid, invalid]
+    with patch.object(q, "run", side_effect=side_effect), pytest.raises(ValueError) as caught:
+        q.trials(tmp_path)
+    assert str(caught.value) == f"Recovery failed for rows=1311 pair=1 interrupted={int(not first)}"

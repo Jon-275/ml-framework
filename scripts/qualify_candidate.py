@@ -253,10 +253,15 @@ def trials(root: Path) -> list[str]:
         for size in (1311, 8800, 17379):
             for mode in (0, 1) if pair % 2 else (1, 0):
                 key = (size, pair, mode)
-                line = run(
-                    root, root / "clean/bin/python", "-BI", "-c", command, *map(str, key)
-                ).stdout.strip()
-                check_trial(line, key)
+                try:
+                    line = run(
+                        root, root / "clean/bin/python", "-BI", "-c", command, *map(str, key)
+                    ).stdout.strip()
+                    check_trial(line, key)
+                except (OSError, ValueError):
+                    raise ValueError(
+                        f"Recovery failed for rows={size} pair={pair} interrupted={mode}"
+                    ) from None
                 records.append(line)
         print("pair", pair, flush=True)
     return records
