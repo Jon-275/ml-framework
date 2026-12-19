@@ -10,6 +10,7 @@ import sys
 import tempfile
 from pathlib import Path
 from time import perf_counter
+from typing import NamedTuple
 
 from scripts.verify_install import PACKAGES, PROBE, ROOT
 
@@ -31,6 +32,16 @@ CANDIDATE = {
     "ml_http": "b6fa93a2fa19ab958239a25a43760b3c176d676f7367e021a5d44eb694b35a2c",
 }
 LOCK = "97168f8fc6708348d6b92625389ab654f93e7685e36ff9c6b73825892d4e3270"
+
+
+class Release(NamedTuple):
+    """Keep the reviewed wheel identities together for a single rehearsal."""
+
+    version: str
+    pins: dict[str, str]
+
+
+DEVELOPMENT = Release(NEW, CANDIDATE)
 BASELINE = """
 import importlib, importlib.metadata as md, json, pathlib, sys
 for package, version in json.loads(sys.argv[1]).items():
@@ -86,13 +97,13 @@ def wheel(name: str, version: str) -> str:
     return f"{name}-{version}-py3-none-any.whl"
 
 
-def prepare(root: Path, prior: Path, build: Path) -> None:
+def prepare(root: Path, prior: Path, build: Path, release: Release = DEVELOPMENT) -> None:
     """Check both sets against the same candidate digests before running any installer."""
     stage(build / "constraints.txt", root / "constraints.txt", LOCK)
     for label, folder, pins, version in (
         ("prior", prior, PRIOR, OLD),
-        ("direct", build / "direct", CANDIDATE, NEW),
-        ("rebuilt", build / "rebuilt", CANDIDATE, NEW),
+        ("direct", build / "direct", release.pins, release.version),
+        ("rebuilt", build / "rebuilt", release.pins, release.version),
     ):
         if folder.is_symlink() or {p.name for p in folder.glob("*.whl")} != {
             wheel(name, version) for name in PACKAGES
@@ -136,9 +147,11 @@ def same(before: dict[str, str], after: dict[str, str]) -> None:
         raise ValueError("Dependency inventory differs")
 
 
-def install(root: Path, python: Path, build: str, profile: str) -> dict[str, str]:
+def install(
+    root: Path, python: Path, build: str, profile: str, release: Release = DEVELOPMENT
+) -> dict[str, str]:
     """Create or upgrade one private environment and check its installed packages."""
-    version = OLD if build == "prior" else NEW
+    version = OLD if build == "prior" else release.version
     packages = {name: version for name in PACKAGES[: PROFILES[profile]]}
     files = [
         str(root.parent / build / wheel(name, version))
@@ -162,7 +175,7 @@ def install(root: Path, python: Path, build: str, profile: str) -> dict[str, str
     )
     run(root, *uv, "pip", "check", "--python", python)
     probe = BASELINE if version == OLD else PROBE
-    if version == NEW and "ml_framework" in packages:
+    if build != "prior" and "ml_framework" in packages:
         probe += WARNINGS
     if profile == "forecast":
         probe += "\nimport statsforecast, mlforecast"
@@ -195,18 +208,18 @@ def walks(root: Path, python: Path, profile: str) -> str:
     return ",".join(times)
 
 
-def exercise(root: Path, build: str, profile: str) -> list[str]:
+def exercise(root: Path, build: str, profile: str, release: Release = DEVELOPMENT) -> list[str]:
     """Compare a new installation with an upgrade and restore from the saved generation."""
     clean, upgrade, restored = (
         root / name / "bin/python" for name in ("clean", "upgrade", "restore")
     )
-    first = install(root, clean, build, profile)
+    first = install(root, clean, build, profile, release)
     clean_times = walks(root, clean, profile)
     old = install(root, upgrade, "prior", profile)
     if PROFILES[profile] == 5:
         run(root, upgrade, "-BI", "-c", AUDIT, "backup", "create")
         shutil.copytree(root / "backup", root / "working")
-    same(first, install(root, upgrade, build, profile))
+    same(first, install(root, upgrade, build, profile, release))
     if PROFILES[profile] == 5:
         run(root, upgrade, "-BI", "-c", AUDIT, "working", "inspect")
     upgrade_times = walks(root, upgrade, profile)
@@ -267,18 +280,18 @@ def trials(root: Path) -> list[str]:
     return records
 
 
-def qualify(prior: Path, build: Path) -> Path:
+def qualify(prior: Path, build: Path, release: Release = DEVELOPMENT) -> Path:
     """Release aggregate records together only after every check succeeds."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
-        prepare(root, prior, build)
+        prepare(root, prior, build, release)
         installs = ["build,profile,path,packages,restored,comparison_s,history_s,profile_s"]
         for label in ("direct", "rebuilt"):
             for profile in PROFILES:
                 print(label, profile, flush=True)
                 folder = root / f"{label}-{profile}"
                 folder.mkdir()
-                installs.extend(exercise(folder, label, profile))
+                installs.extend(exercise(folder, label, profile, release))
         recovery = trials(root / "direct-tabular")
         work = ROOT / "work"
         work.mkdir(exist_ok=True)
