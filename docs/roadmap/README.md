@@ -32,6 +32,7 @@ To see a milestone's full scope, filter the task register by its three-character
 Use the [analyst walkthroughs](../onboarding.md) to check an installation with synthetic data.
 
 See [release authority](authority.md) before enrolling a new local model.
+Use the [recovery runbook](reliability.md) to measure a workload on its host.
 
 ## Automated acceptance for 0.3.0
 

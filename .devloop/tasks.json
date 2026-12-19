@@ -1187,6 +1187,28 @@
         "worker-recovery"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "recovery-profile",
+      "title": "Reconcile clean and interrupted local jobs by workload size",
+      "tier": 2,
+      "files": [
+        "examples/recovery_profile.py",
+        "tests/test_recovery_profile.py",
+        "docs/roadmap/reliability.md",
+        "docs/roadmap/recovery.csv",
+        "docs/roadmap/tasks.csv",
+        "docs/roadmap/README.md",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q -m \"not network\" tests/test_recovery_profile.py tests/test_local_workloads.py tests/test_m4_delivery_recovery.py tests/test_roadmap.py",
+      "depends_on": [
+        "local-workloads",
+        "worker-recovery",
+        "scale-comparison",
+        "release-authority"
+      ],
+      "timeout": 3600
     }
   ]
 }
