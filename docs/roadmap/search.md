@@ -195,3 +195,9 @@ The search therefore rejects both, along with paused models, duplicate
 effective alpha values, missing targets and integer labels that would
 lose precision on conversion. The timeout test now crosses the deadline
 on the last prediction. A late result still earns no score.
+
+At `2b42a31`, all 19 restart tests passed. Use a plain column index
+without extra metadata. Supply native integer or floating labels up to
+binary64 precision. Text, Decimal, boolean and missing labels are refused.
+This prevents distinct labels from sharing a pin after rounding and keeps
+unused category metadata out of training.
