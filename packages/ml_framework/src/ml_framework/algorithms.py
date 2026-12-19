@@ -243,12 +243,11 @@ def contract_overrides(
     if contract is not None:
         return contract.model_validate_json(json.dumps(algorithm.parameters)).overrides()
     accepted = algorithm_catalog.parameter_names(algorithm_id, task)
-    if accepted is None:  # the constructor takes **kwargs
-        return dict(algorithm.parameters)
-    unknown = sorted(set(algorithm.parameters) - accepted)
-    if unknown:
-        raise ValueError(f"{algorithm_id} {task} takes no parameter {unknown[0]!r}")
-    return dict(algorithm.parameters)
+    if accepted is not None:  # the constructor does not take **kwargs
+        unknown = sorted(set(algorithm.parameters) - accepted)
+        if unknown:
+            raise ValueError(f"{algorithm_id} {task} takes no parameter {unknown[0]!r}")
+    return algorithm.fit_copy().parameters
 
 
 def make_classifier(algorithm: AlgorithmSpec, dataset: DatasetSpec) -> Classifier:

@@ -21,6 +21,21 @@ Run the commands below in the locked checkout. If a check fails, compare the
 reported call or saved record with the original version before changing code.
 Keep the original fixtures for replay. A new release needs its own evidence.
 
+## Bind a model for training
+
+Finish editing the model before entering `run_experiment`, `run_tabular` or
+`run_forecast`. The runner takes a validated JSON snapshot before binding a
+run. Each registered factory receives a separate algorithm copy. Estimator
+arguments and deferred forecast settings also keep private nested values.
+A provider may consume or modify its own copy. Keep the exact submitted JSON
+for retries. Use a fresh run ID after changing a parameter or runtime.
+
+The [configuration tests](../../tests/test_configuration_snapshot.py)
+check the stored binding, receipt and fitted estimator after a factory removes
+a nested setting. If the digests disagree, preserve the workspace and the
+submitted JSON and withhold the result. Reconcile with the
+[recorded run](storage.md#trace-a-saved-experiment) before retrying.
+
 ## Earlier 0.2 inventory
 
 M04a recorded the original caller paths. Keep these paths working while extracting smaller
@@ -64,7 +79,8 @@ Run from the framework root after syncing the locked development environment.
 
 ```sh
 uv run --locked python -m pytest -q tests/test_consumer_interfaces.py \
-  tests/test_compatibility_baseline.py tests/test_previous_release.py
+  tests/test_compatibility_baseline.py tests/test_previous_release.py \
+  tests/test_configuration_snapshot.py
 uv run --locked python scripts/export_schemas.py --check
 ```
 
