@@ -180,6 +180,44 @@ data changes. These checks cover the tested built-in pipelines. A custom
 factory receives a checked dataset when supplied, but its fitting logic
 needs separate review.
 
+### Compare the three training paths
+
+The [shared steps](../packages/ml_framework/src/ml_framework/training_steps.py)
+build an unfitted catalog pipeline, select the declared features in order
+and fit on training rows. Scoring takes keys and features from the same
+normalized input. A custom factory still owns its transformations.
+
+From a locked development checkout, run
+`devloop tasks verify --task shared-training`. The acceptance tests use
+synthetic data and temporary workspaces. The [comparison](../tests/test_shared_training.py)
+uses [results frozen at 8e6e912](../tests/fixtures/shared_training.json)
+before the refactor. Keep that reference unchanged if a check fails.
+
+Each trainer sees the same 60 ordered keys, supplied in shuffled order.
+Keys 0–35 train the pipeline, 36–47 validate supervised models and 48–59
+stay reserved. Amounts include missing values. A new category appears
+after training. Scoring all 60 rows checks alignment. It does not extend
+the validation sample.
+
+| Trainer | Measure | Candidate | Baseline |
+| --- | --- | ---: | ---: |
+| Logistic regression | Validation average precision | 0.833333 | 0.416667 from the training prior |
+| Ridge regression | Validation mean absolute error in target units | 7.387882 | 7.083333 from the training median |
+| K-means | Training cluster sizes by ID 0, 1 and 2 | 13, 13, 10 | No comparison |
+
+On December 19, 2026 UTC, the local engineering review at `365febc`
+passed all 171 focused checks. All 180 keyed outputs matched. Keys,
+labels, assignments and split digests matched exactly. Finite predictions,
+validation scores and cluster diagnostics agreed within absolute error
+1e−12 with zero relative tolerance. The table rounds scores to six decimal
+places. Ridge had higher error than its baseline. This exercise checks
+compatibility and makes no model recommendation.
+
+If results differ, preserve the evidence privately and check the lock,
+feature order and split. Framework source contributes to run identity.
+Use a fresh run ID after upgrading. Restore the original trusted
+environment and workspace together for historical replay.
+
 ## Check time and identity boundaries
 
 When calling [validation.splits](../packages/ml_framework/src/ml_framework/validation.py)
