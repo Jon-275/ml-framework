@@ -816,6 +816,24 @@
         "shared-training"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "forecast-horizons",
+      "title": "Reconcile fiscal forecast errors, coverage and exclusions",
+      "tier": 1,
+      "files": [
+        "docs/roadmap/forecasting.md",
+        "docs/roadmap/tasks.csv",
+        "packages/ml_framework/src/ml_framework/forecast_horizons.py",
+        "tests/test_forecast_horizons.py",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q -m \"not network\" tests/test_forecast_horizons.py tests/test_vintage_backtest.py tests/test_fiscal_periods.py tests/test_forecasting.py tests/test_resampling.py tests/test_paired_inference.py tests/test_roadmap.py",
+      "depends_on": [
+        "vintage-backtest",
+        "cluster-interval"
+      ],
+      "timeout": 3600
     }
   ]
 }
