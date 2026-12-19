@@ -45,3 +45,32 @@ def test_mismatched_inventory_cannot_close_a_recovery(tmp_path: Path, fault: str
     ):
         drill.profile(tmp_path, 180, 1, 0)
     assert not list(tmp_path.iterdir())
+
+
+def test_recorded_recovery_has_no_lost_generation() -> None:
+    import csv
+
+    from examples.capacity_summary import recovery_summary
+
+    root = Path(__file__).resolve().parents[1] / "docs/roadmap"
+    with (root / "enhancements/recovery.csv").open() as source:
+        records = list(csv.DictReader(source))
+    expected = recovery_summary(records)
+    assert expected in (root / "storage.md").read_text()
+    with pytest.raises(ValueError):
+        recovery_summary(records[:-1])
+    for field, replacement in (
+        ("source", "0" * 64),
+        ("digest", "0" * 64),
+        ("prediction", "0" * 64),
+        ("inventory", "0" * 64),
+        ("restored", "0" * 64),
+        ("calls", "2"),
+        ("receipts", "2"),
+        ("queue_ms", "nan"),
+        ("wait_ms", "0"),
+        ("restore_ms", "0"),
+        ("status", "error"),
+    ):
+        with pytest.raises(ValueError):
+            recovery_summary([{**records[0], field: replacement}, *records[1:]])

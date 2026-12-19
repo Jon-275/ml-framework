@@ -12,6 +12,88 @@ prototype remains an experiment. See the [Mac reference](#mac-reference-for-one-
 | Scan historical data and predictions | [DuckDB adapter](../../packages/ml_adapters/src/ml_adapters/duckdb_store.py) | Preserve data types, row counts, time order and historical results within the memory budget. |
 | Store model files | [Artifact store](../../packages/ml_adapters/src/ml_adapters/artifacts.py) | Verify bytes before use. Never point a release at an incomplete object. |
 
+## Single-writer decision after the capacity trials
+
+Keep SQLite for local job and release state, DuckDB for analytical data
+and the existing artifact files. Keep one local writer and serial job
+dispatch. The [capacity protocol](enhancements/capacity.md) found no
+reason to replace them on this host. Recheck on a different workload
+or host. Shared scheduling requires a separate study.
+
+The [six recovery trials](enhancements/recovery.csv) used 17,379
+synthetic accounts per process, the same logistic regression and one
+due job. Each column shows the median and minimum–maximum of three
+processes. Only the injected faults differed within each pair.
+
+| Measure | Clean | Interrupted |
+| --- | ---: | ---: |
+| Queue delay, ms | 5.2954 (5.2349–5.5666) | 4.0710 (4.0179–5.1636) |
+| Writer wait, ms | 0.0031 (0.0028–0.0032) | 312.4279 (302.8890–315.3926) |
+| Verified restore, ms | 289.7713 (284.9365–296.8036) | 289.0289 (287.8227–290.1922) |
+| Workflow, ms | 2,170.1905 (2,121.6972–2,171.1292) | 2,461.5250 (2,439.9589–2,491.3380) |
+| Process, ms | 2,507.5556 (2,454.5880–2,525.0533) | 2,798.3894 (2,772.1734–2,848.5907) |
+| Peak RSS, MiB | 265.2969 (264.7031–265.6719) | 265.2031 (264.9844–265.6719) |
+
+The largest clean queue delay and writer wait were both below the
+one-second investigation threshold. Every restore finished within 297 ms,
+below ten seconds. Interrupted median workflow time was 2,462 ms,
+below twice clean plus 250 ms (4,590 ms). Peak RSS stayed below 266 MiB
+against a 1,536 MiB limit. The three pairs describe one lightly loaded
+host. They cannot establish a tail latency or a concurrency limit.
+
+- Queue delay runs from submitting the due plan to first local receiver
+  service, including planning and claim. Clean runs used a normal tick.
+  The interrupted drill claimed the initial job directly to simulate a
+  lost acknowledgement. A shorter measured delay in this arm offers no
+  evidence of faster dispatch. The injected 901-second expiry and 120-second
+  retry advance only the scheduler clock.
+- Writer wait measures `BEGIN IMMEDIATE` after opening the connection.
+  A competing transaction met the configured 250 ms busy timeout and
+  refused the write in all three interrupted runs. Wall time ranged from
+  303 to 315 ms. Budget for measured overhead. After the lock released,
+  one retry committed. Simulated allocation failure left no partial rows.
+- Restore includes a same-volume copy, file inventory, run and artifact
+  verification, attempt inventory, job and notice history, predictions
+  and cached replay. Every interrupted run refused stale completion and
+  produced one destination receipt from two calls. Clean runs used one
+  call. All six matched logical inputs, installed versions, split,
+  prediction, scores, decision and occurrence. Each time-bearing receipt
+  matched its own restored copy exactly. No generation was lost.
+- Workflow covers preparation through verified restore. Process time
+  includes interpreter startup and cleanup. All six processes completed
+  without an unexpected failure. The receiver was a private local fake.
+  Power loss, remote delivery and shared writers remain untested.
+
+### Repeat the six trials
+
+Use Python 3.12.16 on the [declared Mac](enhancements/capacity.md#check-the-host-first).
+Source `3f2f881812b29654ab7bf3e22e8fe8883b91fc2e` used the local
+1.1.0rc1 packages and lock SHA-256
+`08458ca000d3b1788acf65138c17c5282fe4f1d01db1827a4e6bdfed3d1b0d77`.
+The earlier stage trials used the previous 1.0.0 workspace. Compare
+clean and interrupted measurements from this recovery series only.
+On December 19, 2026 from 23:42:17 to 23:42:33 UTC the launches saw
+normal memory pressure, 6.65–6.80 GiB estimated available RAM, over
+199 GiB disk headroom and one-minute load 1.87–2.52.
+
+From the locked checkout with the [summary reader](../../examples/capacity_summary.py),
+use a fresh destination. The [runner](../../examples/capacity_stages.py)
+creates and removes private workspaces and writes a new CSV. Keep other
+heavy jobs paused until all six processes finish.
+
+```sh
+mkdir -p work/capacity
+env -i PATH=/usr/bin:/bin .venv/bin/python -B -m examples.capacity_profiles recovery
+env -i PATH=/usr/bin:/bin .venv/bin/python -B -m examples.capacity_stages work/capacity/recovery-1.csv recovery
+.venv/bin/python -B -m examples.capacity_summary work/capacity/recovery-1.csv recovery
+.venv/bin/python -m pytest -q tests/test_capacity_recovery.py tests/test_recovery_profile.py
+```
+
+Expect six successful samples and six summary measures. If a check
+fails, preserve the partial CSV, examine the [recovery checks](../../tests/test_capacity_recovery.py)
+and repeat on a fresh copy after resolving the cause. Never resume a
+real workspace from partial evidence. Follow the [recovery guide](reliability.md).
+
 ## Trace a saved experiment
 
 Start with a successful run. Check it against independently retained
