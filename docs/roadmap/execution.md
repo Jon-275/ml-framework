@@ -99,5 +99,7 @@ using the log receiver. With claim expiry at 60 and retry at 120, sent counts we
 Use `ml-delivery --workspace WORKSPACE schedule-status` on the matching local version.
 Pending includes claimed and delayed notices. Totals cover all notices. Details include
 at most the first 200 unsent records in creation and ID order. Outer attempts and retry
-times concern delivery. The nested notice describes the job. Sent means the notifier
-returned successfully. It cannot establish the recipient’s final state.
+times concern delivery. The nested notice describes the job. For new deliveries, sent means the notifier
+returned successfully. Older versions could mark a notice sent after an abnormal
+thread exit. Upgrading leaves those records unchanged. Check with the receiver
+before retrying an uncertain delivery.

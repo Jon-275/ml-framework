@@ -303,3 +303,16 @@ def test_retained_provider_checkpoint_cannot_modify_another_attempt(
     with pytest.raises(LeaseLostError):
         worker.checkpoint(prior[0].occurrence_id, "stale", "other")
     assert scheduler().status() == before
+
+
+@pytest.mark.parametrize("timeout", [0, -1])
+def test_invalid_timeout_leaves_notice_available(tmp_path: Path, timeout: int) -> None:
+    worker = Scheduler(tmp_path, clock=lambda: START, notify_timeout=timeout)
+    enqueue(worker)
+    before = saved(worker)
+    with pytest.raises(ValueError):
+        worker.deliver_notices()
+    retry = Scheduler(tmp_path, clock=lambda: START)
+    assert saved(retry) == before
+    assert retry.deliver_notices() == {}
+    assert retry.status()["notices"]["sent"] == 1
