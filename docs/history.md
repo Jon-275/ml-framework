@@ -179,3 +179,43 @@ transforms agreed with the training rows. Scores can change when validation
 data changes. These checks cover the tested built-in pipelines. A custom
 factory receives a checked dataset when supplied, but its fitting logic
 needs separate review.
+
+## Check time and identity boundaries
+
+When calling [validation.splits](../packages/ml_framework/src/ml_framework/validation.py)
+directly, pass timezone-aware datetimes for event times. On November 2, 2025,
+01:30 occurred twice in Los Angeles. The first occurrence was 08:30 UTC and
+the second was 09:30 UTC. They count as two periods. Two representations of
+the same instant count as one. Strings are ordered as labels. The splitter
+does not interpret offsets in text.
+
+Pass one group ID per row. Preserve mixed integer and text IDs in a Python
+list or a NumPy object array. The groups `1`, `"1"` and `"01"` are distinct.
+The splitter orders integers numerically before text. A history recipe still
+requires the declared type at each key position.
+
+If the time or group values are missing or incompatible, check the original
+source before retrying. An array already converted to text cannot recover the
+original ID types. For `ambiguous feature version`, ask the source owner to
+resolve the duplicate. Reopen both inputs and check the saved digest before
+using the previous revision. Preserve prior evidence. Save corrected results
+separately because fold membership can change.
+
+### Reproduce the boundary checks
+
+From the synced development checkout, run
+`devloop tasks verify --task time-boundaries`. The
+[boundary tests](../tests/test_time_boundaries.py) at `544c1a0` used 16
+consecutive half-hour instants with two observations each, shuffled with
+seed 107. Four label horizons and six splits per horizon gave 24 comparisons
+per transition. The reference assigned positions before converting to local
+time.
+
+On December 19, 2026 UTC, the direct splitter at `a7df314` disagreed with
+the reference in 94 of 96 comparisons across four backward clock changes.
+The corrected splitter matched all 96, plus 48 forward-clock and 144 UTC
+comparisons. These deliberately selected cases measure the behavior of the
+direct API. The separate snapshot example retained the same membership and
+digest in both versions. The history tests also checked reordered batches,
+missing facts, null corrections, duplicate versions and recovery after an
+interrupted read.
