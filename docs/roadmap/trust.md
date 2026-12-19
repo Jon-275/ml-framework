@@ -49,9 +49,10 @@ runs. No real secret or external destination was used. That revision predates M2
 For a failed check, stop the affected job, preserve restricted evidence and have the
 owner review it before retrying. Keep private paths, raw records, credentials and
 tracebacks out of shared tickets. The log
-notifier records notice fields. Only put approved content in notices. A configured
-delivery failure identifies the receiver type and position. Check its settings
-before retrying. Deduplicate retries by notice ID.
+notifier records notice fields. Only put approved content in notices. Failures list the type and position of the first 20 failed
+receivers and count any others. Count the log as position one, then webhooks
+and commands in order. If details were omitted, check all destinations
+against the receiver receipts before retrying. Deduplicate retries by notice ID.
 
 To reproduce safely, use a disposable environment with a synthetic marker as the
 only variable. This runs a local Python child and fails if the marker reaches it.

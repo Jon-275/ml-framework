@@ -214,7 +214,11 @@ class FanoutNotifier:
                 }.get(type(receiver), "Custom")
                 failures.append(f"{kind} receiver {position} failed")
         if failures:
-            raise RuntimeError("; ".join(failures)[:2048])
+            # Leave room for the exception prefix in the scheduler's bounded message.
+            shown = failures[:20]
+            if len(failures) > len(shown):
+                shown.append(f"{len(failures) - len(shown)} more failures omitted")
+            raise RuntimeError("; ".join(shown))
 
 
 def _timeout(text: str | None) -> float:

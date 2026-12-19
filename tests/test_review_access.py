@@ -231,3 +231,20 @@ def test_ambiguous_program_stays_queued(tmp_path: Path, program: str) -> None:
     retry = Scheduler(tmp_path, clock=lambda: NOW + timedelta(seconds=30), notifier=receiver)
     assert retry.deliver_notices() == {} and retry.status()["notices"]["sent"] == 1
     assert json.loads(output.read_text()) == NOTICE.model_dump(mode="json")
+
+
+def test_long_failure_list_is_counted(tmp_path: Path) -> None:
+    config = notifiers.NotifierConfig(
+        commands=(notifiers.CommandSettings(argv=("/missing",)),) * 100
+    )
+    worker = Scheduler(
+        tmp_path, clock=lambda: NOW, notifier=notifiers.build_notifier(config, environ={})
+    )
+    with patch.object(
+        notifiers.CommandNotifier, "notify", side_effect=RuntimeError(MARKER)
+    ) as send:
+        error = worker.notify(NOTICE, "one")
+    assert send.call_count == 100 and error and MARKER not in error
+    assert "Command receiver 21 failed" in error and error.endswith("80 more failures omitted")
+    with worker.journal._connect() as db:
+        assert db.execute("SELECT last_error FROM notices").fetchone() == (error,)
