@@ -98,7 +98,7 @@ read a live workspace. Check the aggregate errors below before treating
 the run as a match.
 
 On December 19, 2026 UTC, the local engineering review froze this plan
-at `b1423e9` before fitting. All 126 focused checks passed at `36a19cf`.
+at `b1423e9` before fitting. All 127 focused checks passed at `92ecdea`.
 Three candidates completed in six fits before the deadline. There were
 no failed, interrupted, late or unused starts in the numerical run.
 All 18 predictions matched the formula. The median baseline error
@@ -116,6 +116,13 @@ training and prediction keys at each pipeline call. An intentional
 reserved read in a separate control raised an error. Changed keys and
 changed development values stopped the exercise. Simulated failures
 and deadlines checked slot accounting separately.
+
+Review found that the table digest sorts observations before hashing.
+A source could return the right rows in the wrong order and move a future
+observation into training. The rehearsal now verifies the exact timestamp
+sequence before fitting. It also checks every returned error against its
+key. Both fault injections failed after the repair. The three original
+scores were unchanged.
 
 This checks the design under a trusted local runtime. It cannot establish
 isolation from arbitrary code, termination of an overlong fit, recovery
