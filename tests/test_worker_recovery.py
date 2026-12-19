@@ -1,6 +1,5 @@
 """Stop the fixture process at actual commit boundaries and reopen the same workspace."""
 
-import json
 import os
 import random
 import sqlite3
@@ -160,6 +159,9 @@ def test_restart(
         assert trial.worker.tick(DUE) == []
         with trial.worker.journal._connect() as db:
             assert db.execute("SELECT state FROM occurrences").fetchall() == [("failed",)]
+            (payload,) = db.execute("SELECT payload FROM notices").fetchall()
+            expired = RetrainingNotice.model_validate_json(payload[0])
+            assert (expired.event, expired.code, expired.attempt) == ("failed", "lease_expired", 1)
         trial.now += timedelta(seconds=120)
     if claimed:
         trial.now += timedelta(seconds=34)
@@ -199,7 +201,17 @@ def test_restart(
         assert sum(k != key for k, p in calls) == final + int(
             point in ("after-receipt", "before-settle")
         )
-        assert all(json.loads(p)["run_id"] == key for k, p, _, _ in delivered)
+        records = [RetrainingNotice.model_validate_json(p) for _, p, _, _ in delivered]
+        assert all(
+            n.run_id == key and n.notice_id == k
+            for n, (k, *_) in zip(records, delivered, strict=True)
+        )
+        expected_notices: list[tuple[str, str | None, int]] = [("completed", None, final)]
+        if aborted:
+            expected_notices.insert(0, ("failed", "lease_expired", 1))
+        assert [
+            (n.event, n.code, n.attempt) for n in sorted(records, key=lambda n: n.attempt)
+        ] == expected_notices
     saved = dump(tmp_path)
     trial.now += timedelta(days=1)
     assert trial.worker.tick(DUE) == []
