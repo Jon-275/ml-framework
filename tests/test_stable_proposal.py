@@ -179,3 +179,48 @@ def test_stable_command_failure(
     result = capsys.readouterr()
     assert failure.value.code == 1
     assert not result.out and "Verification stopped" in result.err and "SECRET" not in result.err
+
+
+@pytest.mark.parametrize(
+    ("build", "version"), [("prior", "0.1.1"), ("direct", "0.2.0.dev0"), ("rebuilt", "1.0.0")]
+)
+def test_forecast_install_generation(tmp_path: Path, build: str, version: str) -> None:
+    """Check exact wheels, expected runtime and deprecation checks at the process boundary."""
+    import json
+    import subprocess
+
+    from scripts import qualify_candidate as q
+    from scripts.verify_install import PACKAGES
+
+    release = q.DEVELOPMENT if build == "direct" else q.Release("1.0.0", {})
+    result = subprocess.CompletedProcess([], 0, '{"inventory":{}}')
+    with patch.object(q, "run", return_value=result) as run:
+        q.install(tmp_path, tmp_path / "env/bin/python", build, "forecast", release)
+    calls = run.call_args_list
+    assert calls[1].args[-5:] == tuple(
+        str(tmp_path.parent / build / f"{pkg}-{version}-py3-none-any.whl")
+        + ("[forecast]" if pkg == "ml_delivery" else "")
+        for pkg in PACKAGES
+    )
+    probe, expected = calls[-1].args[-2:]
+    assert json.loads(expected) == dict.fromkeys(PACKAGES, version)
+    assert (q.WARNINGS in probe) == (build != "prior")
+    assert "import statsforecast, mlforecast" in probe
+
+
+def test_local_support_decision() -> None:
+    """Keep stable acceptance evidence separate from publishing a release."""
+    import csv
+
+    docs = ROOT / "docs/roadmap"
+    with (docs / "tasks.csv").open() as source:
+        task = next(t for t in csv.DictReader(source) if t["id"] == "M28d")
+    assert task["status"] == "Done" and not task["hold"]
+    assert task["evidence"] == "review@docs/roadmap/stable.md"
+    with (docs / "releases.csv").open() as source:
+        release = next(r for r in csv.DictReader(source) if r["version"] == "1.0.0")
+    assert "waiver" in release["gate"]
+    assert "stable.md" in (docs / "README.md").read_text()
+    record = (docs / "stable.md").read_text()
+    assert "ef80989fa6c68e02eb1071ba31c87224e9641c9a" in record
+    assert "Jon Malone" in record and "best-effort" in record

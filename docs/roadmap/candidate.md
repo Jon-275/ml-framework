@@ -1,5 +1,10 @@
 # Local package qualification
 
+This historical study used the development packages. Use a clean checkout of
+`1039533adfc97a27a366a25f0a8acf79ecd971cb` to reproduce it. That revision contains
+the driver and the same package inputs. See the [1.0 decision](stable.md) for the
+subsequent package set, support policy and verification.
+
 Use this record to decide whether to prepare final packages. On December 19, 2026 UTC,
 the automated local operator tested five `0.2.0.dev0` distributions built at
 `5b9a3703ac0e448177da316799bf2a184e1f5fde`. The 0.9.0 roadmap milestone names the
@@ -158,7 +163,7 @@ shasum -a 256 gtm.json study.json
 
 ## M28d · Stable decision
 
-Hold 1.0. The [application decisions](pilots.md) stand. These development wheels and
+At the time of this study, the decision was to hold 1.0. The [application decisions](pilots.md) stand. These development wheels and
 automated replays do not establish production adoption. To complete the stable review,
 maintainers need to supply the following.
 

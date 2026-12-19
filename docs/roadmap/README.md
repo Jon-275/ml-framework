@@ -12,6 +12,7 @@ in consumers. Keep the statistical core independent of scheduling, delivery and 
 | What each milestone delivers, its risks and how to recover | [Milestones](milestones.csv) |
 | What to do next, who owns it and what proves completion | [Tasks](tasks.csv) |
 | Who decides to release, what they check and how to roll back | [Releases](releases.csv) |
+| Which files passed locally and how to recover | [1.0.0 local decision](stable.md) |
 
 The [architecture review](../engine-review.md) and [test results](../engine-evidence.md)
 describe the starting point. Version 0.1.1 is the released baseline. M01 and M02 have local
@@ -61,8 +62,8 @@ The project owner closed M25c, M26c and M27c on December 19, 2026 UTC.
 The [decision record](pilots.md#application-dependencies) clears the way
 for M28c. The [local package checks](candidate.md) cover installation,
 upgrade, rollback and recovery for M28c and M24c. See the
-[stable decision](candidate.md#m28d--stable-decision) for the remaining
-requirements. Production use and publication require separate decisions.
+[1.0 decision](stable.md) for the subsequent release-scope waiver, operating
+policy and independent checks. Production use and publication require separate decisions.
 
 ## Current decisions
 

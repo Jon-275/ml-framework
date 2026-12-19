@@ -73,6 +73,9 @@ on local files and databases. Plan for one modeling job at a time.
 
 ## Verify and distribute
 
+See the [local 1.0.0 package checks and support policy](docs/roadmap/stable.md)
+for verified files, upgrade guidance and recovery steps.
+
 ```sh
 uv run --locked python -m pytest -q -m 'not network'
 uv run --locked python scripts/export_schemas.py --check

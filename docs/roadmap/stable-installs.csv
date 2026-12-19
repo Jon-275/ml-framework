@@ -1,0 +1,17 @@
+build,profile,path,packages,restored,comparison_s,history_s,profile_s
+direct,contracts,clean,6,,,,
+direct,contracts,upgrade,6,6,,,
+direct,engine,clean,11,,0.278,0.257,
+direct,engine,upgrade,11,11,0.257,0.252,
+direct,tabular,clean,36,,0.292,0.248,4.706
+direct,tabular,upgrade,36,36,0.262,0.249,6.209
+direct,forecast,clean,63,,0.337,0.303,8.061
+direct,forecast,upgrade,63,63,0.251,0.242,4.353
+rebuilt,contracts,clean,6,,,,
+rebuilt,contracts,upgrade,6,6,,,
+rebuilt,engine,clean,11,,0.263,0.249,
+rebuilt,engine,upgrade,11,11,0.258,0.248,
+rebuilt,tabular,clean,36,,0.265,0.247,4.702
+rebuilt,tabular,upgrade,36,36,0.259,0.248,4.704
+rebuilt,forecast,clean,63,,0.296,0.253,4.539
+rebuilt,forecast,upgrade,63,63,0.267,0.254,4.650

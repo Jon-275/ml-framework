@@ -1230,6 +1230,44 @@
         "recovery-profile"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "stable-proposal",
+      "title": "Verify the proposed 1.0 packages, support scope and recovery",
+      "tier": 1,
+      "files": [
+        "packages/ml_adapters/pyproject.toml",
+        "packages/ml_adapters/src/ml_adapters/__init__.py",
+        "packages/ml_contracts/pyproject.toml",
+        "packages/ml_contracts/src/ml_contracts/__init__.py",
+        "packages/ml_delivery/pyproject.toml",
+        "packages/ml_delivery/src/ml_delivery/__init__.py",
+        "packages/ml_framework/pyproject.toml",
+        "packages/ml_framework/src/ml_framework/__init__.py",
+        "packages/ml_http/pyproject.toml",
+        "packages/ml_http/src/ml_http/__init__.py",
+        ".devloop/tasks.json",
+        "pyproject.toml",
+        "uv.lock",
+        "tests/test_stable_proposal.py",
+        "docs/roadmap/stable.md",
+        "docs/roadmap/README.md",
+        "docs/roadmap/tasks.csv",
+        "docs/roadmap/candidate.md",
+        "docs/roadmap/stable-sha256.txt",
+        "scripts/check_stable.py",
+        "docs/roadmap/releases.csv",
+        "scripts/qualify_candidate.py",
+        "docs/roadmap/stable-installs.csv",
+        "docs/roadmap/stable-trials.csv",
+        "tests/test_candidate_checks.py",
+        "README.md"
+      ],
+      "acceptance": "uv run --locked --offline python -m pytest -q -m \"not network\" tests/test_stable_proposal.py tests/test_standalone.py tests/test_candidate_checks.py tests/test_previous_release.py tests/test_consumer_interfaces.py tests/test_roadmap.py",
+      "depends_on": [
+        "candidate-qualification"
+      ],
+      "timeout": 3600
     }
   ]
 }

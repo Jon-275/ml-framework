@@ -114,9 +114,10 @@ def test_input_set(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 ROADMAP = ROOT / "docs/roadmap"
 
 
-def test_install_matrix() -> None:
+@pytest.mark.parametrize("record", ["candidate", "stable"])
+def test_install_matrix(record: str) -> None:
     """Check the two builds, restoration counts and every applicable walkthrough."""
-    with (ROADMAP / "candidate-installs.csv").open() as stream:
+    with (ROADMAP / f"{record}-installs.csv").open() as stream:
         records = list(csv.DictReader(stream))
     expected = [
         (b, p, s)
@@ -134,7 +135,7 @@ def test_install_matrix() -> None:
                 assert row[metric] == ""
             else:
                 assert 0 < float(row[metric]) < math.inf
-    report = (ROADMAP / "candidate.md").read_text()
+    report = (ROADMAP / f"{record}.md").read_text()
     for metric in ("comparison_s", "history_s", "profile_s"):
         times = [float(r[metric]) for r in records if r[metric]]
         assert f"| {len(times)} | {min(times):.3f} | {max(times):.3f} |" in report
@@ -144,9 +145,10 @@ def test_install_matrix() -> None:
         assert len({r["restored"] for r in group if r["restored"]}) == 1
 
 
-def test_paired_results() -> None:
+@pytest.mark.parametrize("record", ["candidate", "stable"])
+def test_paired_results(record: str) -> None:
     """Reconcile the workload order, effect counts and every published figure."""
-    with (ROADMAP / "candidate-trials.csv").open() as stream:
+    with (ROADMAP / f"{record}-trials.csv").open() as stream:
         rows = list(csv.reader(stream))
     assert rows.pop(0) == list(recovery_profile.COLUMNS)
     order = [
@@ -157,7 +159,7 @@ def test_paired_results() -> None:
     ]
     for row, key in zip(rows, order, strict=True):
         q.check_trial(",".join(row), key)
-    report = (ROADMAP / "candidate.md").read_text()
+    report = (ROADMAP / f"{record}.md").read_text()
     for size in (1311, 8800, 17379):
         for mode in ("0", "1"):
             group = [r for r in rows if r[0] == str(size) and r[2] == mode]
