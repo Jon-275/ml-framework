@@ -1071,6 +1071,22 @@
         "local-workloads"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "migrate-local-store",
+      "title": "Recover interrupted schema upgrades and verify the full restored inventory",
+      "tier": 2,
+      "files": [
+        "tests/test_store_migration.py",
+        "docs/roadmap/storage.md",
+        "docs/roadmap/tasks.csv",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q -m \"not network\" tests/test_store_migration.py tests/test_run_evidence.py tests/test_previous_release.py tests/test_roadmap.py",
+      "depends_on": [
+        "inspect-binary-run"
+      ],
+      "timeout": 3600
     }
   ]
 }
