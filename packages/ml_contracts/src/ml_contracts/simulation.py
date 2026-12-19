@@ -32,6 +32,9 @@ class SimulationInputs(Contract):
     The supplied realizations, generator metadata, assumptions and scale all
     contribute to the digest. Only path order is immaterial. Consumers verify
     provenance and actual generator execution independently.
+
+    Pass the original bytes to load_contract("simulation", payload). Direct
+    JSON decoding can discard conflicting duplicate fields before validation.
     """
 
     model_config = ConfigDict(hide_input_in_errors=True)

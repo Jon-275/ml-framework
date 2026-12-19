@@ -50,7 +50,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except (OSError, ValueError) as error:
         message = str(error)
-        if args.kind == "simulation" and isinstance(error, OSError):
+        if args.kind == "simulation" and args.command == "schema":
+            message = "cannot read packaged simulation schema, check the installation"
+        elif args.kind == "simulation" and isinstance(error, OSError):
             message = "cannot read simulation input"
         print(json.dumps({"valid": False, "error": message}), file=sys.stderr)
         return 1

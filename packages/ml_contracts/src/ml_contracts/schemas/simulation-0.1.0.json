@@ -65,7 +65,7 @@
   "$id": "urn:ml-platform:contracts:simulation:0.1.0",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "A single simulated series per path on a shared grid numbered from one.\n\nThe supplied realizations, generator metadata, assumptions and scale all\ncontribute to the digest. Only path order is immaterial. Consumers verify\nprovenance and actual generator execution independently.",
+  "description": "A single simulated series per path on a shared grid numbered from one.\n\nThe supplied realizations, generator metadata, assumptions and scale all\ncontribute to the digest. Only path order is immaterial. Consumers verify\nprovenance and actual generator execution independently.\n\nPass the original bytes to load_contract(\"simulation\", payload). Direct\nJSON decoding can discard conflicting duplicate fields before validation.",
   "properties": {
     "assumptions_digest": {
       "pattern": "^[0-9a-f]{64}$",

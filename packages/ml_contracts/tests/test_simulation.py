@@ -171,6 +171,8 @@ def test_no_bypass_from_copies_or_duplicate_keys() -> None:
     original = parse(json.loads(RAW))
     for payload in (
         RAW.replace('"seed": 17', '"seed": 17,"seed": 17'),
+        RAW.replace('"source": "simulated"', '"source": "observed","source": "simulated"'),
+        RAW.replace('"value": 3', '"value": 12,"value": 3'),
         RAW.replace('"value": 3', '"value": NaN'),
     ):
         with pytest.raises(ValueError):
@@ -179,14 +181,15 @@ def test_no_bypass_from_copies_or_duplicate_keys() -> None:
     corrupted = first.model_copy(update={"inputs": first.inputs[:-1]})
     with pytest.raises(ValueError):
         match(original, original.model_copy(update={"paths": (corrupted, other)}))
-    with pytest.raises(ValueError):
-        match_simulation_inputs(
-            original,
-            original,
-            reference_policy="fixed",
-            candidate_policy="fixed",
-            expected_digest=PIN,
-        )
+    for left, right in (("fixed", "fixed"), ("", "indexed"), ("fixed", "bad id")):
+        with pytest.raises(ValueError):
+            match_simulation_inputs(
+                original,
+                original,
+                reference_policy=left,
+                candidate_policy=right,
+                expected_digest=PIN,
+            )
 
 
 def test_integer_boundaries_and_uniform_gaps() -> None:
@@ -216,3 +219,16 @@ def test_revalidate_reference_and_candidate_before_pairing() -> None:
         with pytest.raises(ValueError):
             match(source, corrupted)
     assert match(source, source).digest() == PIN
+
+
+def test_unreadable_packaged_schema(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def unreadable(name: str) -> str:
+        raise PermissionError("private_marker")
+
+    monkeypatch.setattr("ml_contracts.cli.schema_document", unreadable)
+    assert main(["schema", "simulation"]) == 1
+    out, err = capsys.readouterr()
+    assert not out and "private_marker" not in err
+    assert "packaged simulation schema" in json.loads(err)["error"]
