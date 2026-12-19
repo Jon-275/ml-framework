@@ -255,6 +255,10 @@ drift and damaged bytes before deserialization. Restoring the original
 files reproduced the same results without fitting again. This checks
 same-version readback only. No release was activated.
 
+The follow-up at `b2ad61e` also rejected Boolean and floating-point JSON
+number types for the version even when the test supplied a matching
+digest. Both installed checks still passed.
+
 ## Check time and identity boundaries
 
 When calling [validation.splits](../packages/ml_framework/src/ml_framework/validation.py)
@@ -397,7 +401,3 @@ and immutable retry.
 Run `devloop tasks verify --task backfill-walkthrough` to repeat them.
 
 </details>
-
-The follow-up at `b2ad61e` also rejected Boolean and floating-point JSON
-number types for the version even when the test supplied a matching
-digest. Both installed checks still passed.
