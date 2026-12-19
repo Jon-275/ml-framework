@@ -261,10 +261,13 @@ class ReleaseRegistry:
     def active(self, model_id: str) -> ActiveModel | None:
         """The active reference of ``model_id``, or ``None`` before its first activation."""
         with self.journal._connect() as conn:
+            conn.execute("BEGIN")
             row = conn.execute(
                 "SELECT generation,release_id,predecessor_id FROM active_models WHERE model_id=?",
                 [model_id],
             ).fetchone()
+            if authority.enrolled(conn, model_id):
+                authority.check_generation(conn, model_id, row)
             return (
                 None
                 if row is None

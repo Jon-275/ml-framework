@@ -116,6 +116,13 @@ def test_bound_decision(tmp_path: Path) -> None:
         result = promote_run(tmp_path, model, policy, "first", reviewer=READER)
         assert result.activated and result.holdout and result.holdout.rows == 60
         check(tmp_path, key, 1, 60)
+        registry = ReleaseRegistry(tmp_path / "control.sqlite")
+        with registry.journal._connect() as db:
+            db.execute("DELETE FROM active_models")
+        with pytest.raises(ValueError, match="generation"):
+            registry.active(key)
+        with pytest.raises(ValueError, match="generation"):
+            proposed_change(tmp_path, model, "again", "next")
 
 
 def test_revocation_order_and_loss(tmp_path: Path) -> None:
@@ -261,6 +268,15 @@ def test_faults_and_restoration(tmp_path: Path) -> None:
                     and receipt.active.release_id == active
                 )
             assert saved(tmp_path) == after
+        with registry.journal._connect() as db:
+            assert previous is not None
+            db.execute("UPDATE active_models SET generation=1,predecessor_id=NULL")
+        with pytest.raises(ValueError, match="generation"):
+            registry.active(key)
+        with registry.journal._connect() as db:
+            db.execute(
+                "UPDATE active_models SET generation=3,predecessor_id=?", (previous.release_id,)
+            )
         with pytest.raises(ValueError, match="withheld"):
             promote_run(tmp_path, model, policy, "next", "stale", reviewer=READER)
         a.approve(tmp_path, proposed_change(tmp_path, model, "again"), READER, END)
@@ -360,13 +376,13 @@ def test_recheck_target_and_current_runtime(tmp_path: Path) -> None:
             pytest.raises(ValueError),
         ):
             rollback(tmp_path, key, "back", reviewer=READER)
+        current = registry.active(key)
+        assert current and current.predecessor_id
         with registry.journal._connect() as db:
             record = db.execute(
                 "SELECT * FROM release_approvals WHERE operation='first'"
             ).fetchone()
             db.execute("DELETE FROM release_approvals WHERE operation='first'")
-        current = registry.active(key)
-        assert current and current.predecessor_id
         with pytest.raises(ValueError):
             registry.authorized_release(key, current.predecessor_id)
         with pytest.raises(ValueError):

@@ -233,28 +233,47 @@ def spent(db: sqlite3.Connection, key: str, operation: str) -> Change:
     return pin
 
 
+def check_generation(
+    db: sqlite3.Connection, key: str, current: tuple[int, str, str | None] | None
+) -> None:
+    """Reconcile the complete approved activation sequence, including earlier restores."""
+    expected: tuple[int, str, str | None] | None = None
+    events = db.execute(
+        """SELECT operation_id,json_extract(payload,'$.action'),
+        json_extract(payload,'$.active.generation'),json_extract(payload,'$.active.release_id'),
+        json_extract(payload,'$.active.predecessor_id') FROM release_events
+        WHERE json_extract(payload,'$.activated')=1 AND json_extract(payload,'$.active.model_id')=?
+        ORDER BY 3""",
+        (key,),
+    )
+    for index, (op, action, generation, release, previous) in enumerate(events, 1):
+        pin = spent(db, key, op)
+        if (
+            generation != index
+            or pin.current != expected
+            or pin.action != action
+            or previous != (expected[1] if expected else None)
+            or (action == "rollback" and (not expected or release != expected[2]))
+        ):
+            raise ValueError("Inconsistent generation history")
+        expected = (generation, release, previous)
+    if (
+        expected != current
+        or db.execute(
+            """SELECT 1 FROM release_approvals a
+        LEFT JOIN release_events e ON a.operation=e.operation_id
+        WHERE a.model_id=? AND a.state='spent' AND e.operation_id IS NULL""",
+            (key,),
+        ).fetchone()
+    ):
+        raise ValueError("Restore the complete generation history")
+
+
 def verify_history(db: sqlite3.Connection, root: Path, change: Change) -> None:
     """Match every referenced snapshot to the approved run that produced it."""
+    check_generation(db, change.model_id, change.current)
     pins = [change]
     if change.current:
-        generation, release, previous = change.current
-        events = db.execute(
-            """SELECT operation_id,json_extract(payload,'$.action'),
-            json_extract(payload,'$.active.release_id'),json_extract(payload,'$.active.predecessor_id')
-            FROM release_events WHERE json_extract(payload,'$.activated')=1
-            AND json_extract(payload,'$.active.model_id')=?
-            AND json_extract(payload,'$.active.generation')=?""",
-            (change.model_id, generation),
-        ).fetchall()
-        if len(events) != 1 or events[0][2:] != (release, previous):
-            raise ValueError("Missing current generation")
-        current = spent(db, change.model_id, events[0][0])
-        if (
-            current.action != events[0][1]
-            or (current.current is None and generation != 1)
-            or (current.current and current.current[:2] != (generation - 1, previous))
-        ):
-            raise ValueError("Current generation disagrees with approval")
         targets = change.current[1:] if change.action == "rollback" else (change.current[1],)
         for target in targets:
             row = db.execute(
