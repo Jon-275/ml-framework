@@ -2,7 +2,7 @@
 
 [The local trial](#local-operator-trial) supports retaining SQLite for a single operator.
 Keep the evaluation engine independent of database drivers. The shared scheduler
-prototype remains an experiment. M19d awaits workload and recovery targets.
+prototype remains an experiment. See the [Mac reference](#mac-reference-for-one-local-job) for the M19d decision.
 
 | Workload | Current implementation | Requirement for a replacement |
 | --- | --- | --- |
@@ -218,13 +218,86 @@ example. Inspect the original digest and check zero repeats in the restored work
 Copy and checks took 6.76–7.88 ms. These small synthetic trials leave full migration,
 live worker loss and active model recovery for M19c and M24.
 
-## M19d decision criteria
+## Mac reference for one local job
+
+Choose a store by the work it must do. On December 19, 2026 UTC, the owner
+chose workload and machine comparisons in place of universal timing and
+cost limits. For one local operator, keep SQLite for journal transactions,
+DuckDB for scans under one writer, and verified files for artifacts.
+This requires no separate database service. The [control trials](#local-operator-trial)
+showed no local advantage from running a PostgreSQL server. Cross-host
+scheduling remains experimental because the host locks still matter.
+
+The [12 measurements](workloads.csv) cover one synthetic logistic regression
+job at four sizes. The reference machine was an Apple M5 Pro with 15 CPU
+cores and 24 GiB of memory, macOS 26.7.3 arm64, Python 3.12.16. Each line
+below shows the median of three fresh processes in milliseconds and
+the largest peak resident memory in MiB. The machine also ran other work.
+
+| Rows | Prepare | First run | Retry | Copy | Verify copy | Restored retry | Peak MiB |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,311 | 74.2 | 240.6 | 39.4 | 1.8 | 1.2 | 39.0 | 238.92 |
+| 1,500 | 81.5 | 246.3 | 41.7 | 1.9 | 1.3 | 41.3 | 239.03 |
+| 8,800 | 306.8 | 449.8 | 127.5 | 2.1 | 1.6 | 146.3 | 255.70 |
+| 17,379 | 553.6 | 667.3 | 226.1 | 2.1 | 2.3 | 242.8 | 269.36 |
+
+Only the row counts match [public inputs](public-inputs.md) and the demo.
+Every sample used two numeric predictors and one text predictor with three
+levels, seed 7 and one writer. Preparation generates the data and freezes
+CSV and DuckDB snapshots. The first run includes fitting, scoring and
+storage. Retry checks saved outputs. Copy uses an idle workspace on the
+same volume. Verification compares every copied file with a retained
+size and SHA-256. Every restored retry returned its original receipt.
+Each journal recorded one successful attempt and no model was activated.
+
+These timings exclude interpreter startup, imports, setup between stages,
+initial file inventory and cleanup. Peak memory covers the process through
+readback, including imports. Workspace bytes are logical file lengths.
+Copy time can reflect filesystem caching and cloning. Three runs cannot
+estimate tail latency reliably. No full backup, live outage or migration
+time can be inferred from this exercise.
+
+### Repeat the measurement
+
+Use the locked Python 3.12 checkout on macOS or Linux. This command creates
+and removes a private synthetic workspace and prints one aggregate CSV
+sample. The arguments are row count and repetition number.
+
+```sh
+env -i PATH=/usr/bin:/bin .venv/bin/python -BI examples/local_workloads.py 8800 1
+devloop tasks verify --task local-workloads
+```
+
+For the table, run repetitions 1 through 3, visiting the four sizes in
+ascending order within each repetition. The [client](../../examples/local_workloads.py)
+and [tests](../../tests/test_local_workloads.py) at `aac73cf` also support
+180 rows for fault checks. A failed trial emits no measurement. Check
+the locked environment and available disk, then run the fault checks
+before retrying. Preserve existing workspaces.
+
+### Apply the results to another workload
+
+- **GTM** measures time to rank all eligible accounts for one decision date.
+  Record history length, account count, category expansion, scoring and sort time.
+- **Finance** measures time to close and reproduce a vintage. Record series,
+  horizons, scenarios, revisions and time to reconcile the restored results.
+- **Statistics** measures time for a complete comparison. Record independent
+  units, repeated observations, resamples, peak memory and output checks.
+
+Record available memory, CPU, storage and competing work on the intended
+host. Compare the current serial path with an alternative on identical
+inputs. Revisit the decision when measured queueing, memory pressure or
+restore time interferes with that workflow, or when independent writers
+need to coordinate across hosts. Keep integrity checks mandatory at every
+size. The timing table provides planning guidance only.
+
+## Revisit shared scheduling
 
 The scheduler also holds host file locks. Changing the database alone cannot coordinate
 workers on different hosts. Compare complete operations before choosing a driver or schema.
 
-1. Agree on expected concurrent workers, peak jobs per minute, maximum p95 claim latency,
-   recovery time, operating cost and installation constraints with a named consumer.
+1. Identify the workflow and host. Measure concurrent workers, peak jobs per minute,
+   p95 claim latency, recovery time and operating cost for that consumer.
 2. Run the current local implementation and a PostgreSQL prototype at one, two and eight
    workers. Measure queue wait, lock wait, throughput, retries, memory and restore time.
    Include independent jobs, a contested job and a slow assessment. Separate database

@@ -49,7 +49,7 @@ to repeat the checks, including the updated release rules.
   rows and 4/2/2 split matched after replay. Interrupted reads produced no report.
 
 Reopen the affected task and its dependents if a check fails. Human exercises
-remain optional. Storage targets, consumer permissions and release receipts
+remain optional. Storage decisions, consumer permissions and release receipts
 still require their own evidence.
 
 ## Current decisions
@@ -62,7 +62,7 @@ still require their own evidence.
    dependency update. Check the [supported interfaces](interfaces.md) and
    [workspace access policy](trust.md) before using the development packages.
 3. **Keep local operation simple.** The [scheduler trial](storage.md) favors SQLite for
-   one local operator. Confirm service targets before closing M19d. Shared scheduling
+   one local operator. Compare [Mac measurements](storage.md#mac-reference-for-one-local-job) by data size. Shared scheduling
    needs its own assessment. [Source reconciliation](../source-reconciliation.md) supports in-memory checks
    and bounded snapshot publication. [Trace a snapshot to its source](../source-reconciliation.md#trace-a-snapshot-to-its-source)
    to check its revision and controls. The [expense adapter](../source-reconciliation.md#qualify-a-consumer-adapter)
