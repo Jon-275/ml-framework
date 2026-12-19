@@ -361,3 +361,50 @@ At `064eb35`, 11 cases passed. A newer attempt, closed detail or missing
 detail prevented both success and failure writes. A blank finish time or
 a success carrying an error prevented readback. The prior release
 receipt still matched without changing the archived files.
+
+## Rehearse an upgrade and restore
+
+Stop writers and keep the original environment with its complete backup.
+Reconcile any external actions first. Restrict access to backups and
+failed copies because old failures can contain private text. Restore
+into a fresh directory. Never lower a live database's version stamp.
+
+From the locked Python 3.12 checkout, run the
+[disposable drill](../../tests/test_store_migration.py). It creates a
+synthetic non-draft comparison, an active pointer and a sealed example
+inside a temporary directory.
+
+```sh
+devloop tasks verify --task migrate-local-store
+```
+
+On December 19, 2026 UTC, both tests at `3e1a9f7` passed. The fixture
+constructs the version 4 journal layout from the synthetic workspace.
+An interruption during version 6 error redaction left version 5 and
+the original test message. A second interruption after creating the
+notice table left version 6, with neither the table nor its index.
+The error text was withheld and the fixed interruption label survived.
+
+Two openings after recovery produced the same version 8 SQL dump as
+an uninterrupted upgrade. Both snapshot manifests, their files, all
+12 observation claims, the sealed result, release, event and active
+generation matched the starting inventory. Substituting one manifest,
+one claim or one generation changed the comparison. A fresh restore
+matched the original files and version 4 records before readback.
+
+### Verify the previous reader
+
+In a separate rehearsal, the Python sources from `v0.1.1` (`fee19d2`)
+created a 220-row synthetic regression example and sealed the 12-row
+assessment in the locked environment. That release already used schema
+8. The current journal opened a copy twice. We restored the untouched
+15-file backup separately and used the original source to read the
+manifest, claims, sealed result, active generation 1, release and events.
+All matched. This checks compatibility with the earlier source. The
+constructed version 4 fixture above checks actual schema changes.
+
+Keep the interrupted copy if any comparison fails. Restore the matching
+backup, verify with the prior reader and account for all operations since
+the backup before resuming. These checks cover a stopped local workspace.
+They do not qualify live backups, power loss, remote recovery or secure
+erasure of historical errors.
