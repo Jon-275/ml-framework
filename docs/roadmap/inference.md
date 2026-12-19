@@ -15,7 +15,7 @@ to check dependence, exclusions and the history available to each model.
 
 These are review rules. They add no runtime claim, change no receipt and grant
 no promotion or release approval. A predictive comparison cannot establish a
-treatment effect.
+treatment effect. [Check how the action was assigned](experiments.md).
 
 ## Review one endpoint
 

@@ -60,6 +60,7 @@ Use the [analyst walkthroughs](../onboarding.md) to check an installation with s
    [Check the weighting and baseline](../comparison.md#check-what-a-gain-means) before comparing gains.
    [Check calibration](../monitoring.md#check-calibration-on-later-outcomes) on separate final observations.
    [Audit fixed-capacity lists](../business-baseline.md#audit-several-decision-dates) across decision dates.
+   [Review the assignment protocol](experiments.md) before interpreting a change in outcomes.
    [Verify paired simulation inputs](simulation.md) before you
    [compare terminal outcomes](simulation.md#compare-two-policies-on-shared-paths).
    [Reconcile the simulated ledger](simulation.md#reconcile-a-synthetic-cash-flow-ledger) to check each balance.
