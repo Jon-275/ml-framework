@@ -7,16 +7,20 @@ import os
 import re
 import shutil
 import tempfile
+from collections.abc import Generator
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from itertools import batched
 from pathlib import Path
 from typing import Literal
 
+import duckdb
 import pandas as pd
+import pyarrow as pa
 from ml_contracts import Contract, DatasetSpec, DataSnapshotRef
 from ml_contracts.base import Digest
 from ml_contracts.cli_convention import make_envelope
-from ml_contracts.csv_format import parse_csv
+from ml_contracts.csv_format import iter_csv, parse_csv
 from ml_contracts.errors import ErrorEnvelope
 from ml_framework.data import DataSource, normalize, table_digest
 
@@ -85,6 +89,22 @@ class FileSource:
     path: Path
     encoding: str = "utf-8"
 
+    def batches(self, spec: DatasetSpec, *, batch_size: int) -> Generator[pd.DataFrame, None, None]:
+        """Stream provisional CSV records. Discard all batches on any failure."""
+        if type(batch_size) is not int or batch_size <= 0 or self.path.suffix != ".csv":
+            raise ValueError("expected a CSV source and positive batch size")
+        names = [c.name for c in spec.columns]
+        try:
+            with self.path.open("rb") as stream:
+                rows = iter_csv(stream, encoding=self.encoding, columns=names)
+                for batch in batched(rows, batch_size):
+                    cells = [[row[k] or None for k in names] for row in batch]
+                    yield pd.DataFrame(cells, columns=names, dtype=object)
+            return
+        except (OSError, LookupError, ValueError, OverflowError):
+            pass
+        raise ValueError("CSV batch read failed")
+
     def read(self, spec: DatasetSpec) -> pd.DataFrame:
         """The file's rows, checked and typed by ``spec``.
 
@@ -113,6 +133,27 @@ class FileSource:
 class DuckDBSource:
     database: Path
     table: str
+
+    def batches(self, spec: DatasetSpec, *, batch_size: int) -> Generator[pd.DataFrame, None, None]:
+        """Read provisional Arrow batches without rounding decimals through floats."""
+        if type(batch_size) is not int or batch_size <= 0:
+            raise ValueError("expected a positive batch size")
+        table = identifier(self.table)
+        settings = {"enable_external_access": False, "python_enable_replacements": False}
+        try:
+            with connect_duckdb(self.database, read_only=True, config=settings) as connection:
+                cursor = connection.execute(f"SELECT * FROM {table}")
+                # DuckDB 1.4 exposes the Arrow reader under its earlier name.
+                read = getattr(cursor, "to_arrow_reader", None) or cursor.fetch_record_batch
+                with read(batch_size) as reader:
+                    if sorted(reader.schema.names) != sorted(c.name for c in spec.columns):
+                        raise ValueError("unexpected columns")
+                    for batch in reader:
+                        yield pd.DataFrame(batch.to_pylist(), dtype=object)
+            return
+        except (duckdb.Error, pa.ArrowException, OSError, ValueError, OverflowError, LookupError):
+            pass
+        raise ValueError("DuckDB batch read failed")
 
     def read(self, spec: DatasetSpec) -> pd.DataFrame:
         table = identifier(self.table)
