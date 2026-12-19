@@ -648,6 +648,22 @@
         "interfaces"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "paired-policies",
+      "title": "Compare terminal policy outcomes on complete simulated paths",
+      "tier": 1,
+      "files": [
+        "packages/ml_framework/src/ml_framework/simulation.py",
+        "tests/test_simulation_comparison.py",
+        "docs/**",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q tests/test_simulation_comparison.py packages/ml_contracts/tests/test_simulation.py tests/test_consumer_interfaces.py tests/test_roadmap.py",
+      "depends_on": [
+        "simulation-inputs"
+      ],
+      "timeout": 3600
     }
   ]
 }
