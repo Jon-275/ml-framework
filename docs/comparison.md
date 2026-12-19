@@ -115,7 +115,9 @@ ml-delivery --workspace trial freeze-plan --input plan.json
 Save the plan digest before fitting. Produce predictions separately. Supply a JSON
 array with one key, actual outcome, candidate prediction and reference prediction
 per frozen observation. Use `mae` with the measurement unit for numeric targets or
-`brier` with `probability` for binary outcomes. Substitute the returned digests.
+`brier` with `probability` for binary outcomes. Run the next commands one at a time.
+Set `plan_digest` to the `plan` value from `freeze-plan`. After `evaluate`, set
+`result_digest` to its `candidate` value before running `inspect` and `report`.
 
 ```sh
 ml-delivery --workspace trial evaluate --plan "$plan_digest" --panel panel.json
@@ -136,8 +138,9 @@ Incomplete panels are refused. There are no silent exclusions.
 
 ### Recover a missing audit report
 
-Keep the plan digest outside the workspace. If evaluation stops or loses its
-reply, stop other writers and keep a copy of the entire workspace. Use the
+If the report export is missing, `inspect` exits with code 2 and reports
+`IO_ERROR`. Keep the plan digest outside the workspace. For a lost export
+or interrupted evaluation, stop other writers and copy the entire workspace. Use the
 same software and the original plan digest. In the enhancement checkout run
 
 ```sh
