@@ -53,4 +53,9 @@ freezes and corrected retries. The grouped fixture with nine supporting
 entities per class withheld the class summary. At ten it displayed it.
 Changing held-out labels and values left the profile unchanged.
 
+At `f79d901`, the follow-up tests also checked that a calculation overflow
+withholds the affected quartiles even when warnings are errors. The CSV
+exception now counts all 1,003 detected problems. Failed freezes retain the
+`SNAPSHOT_NOT_FOUND` and `MISSING_DEPENDENCY` codes without revealing paths.
+
 Continue with [the offline model and export](import-and-export.md). Keep final outcomes sealed until the release review.
