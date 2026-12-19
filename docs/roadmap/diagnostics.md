@@ -59,3 +59,8 @@ A `Withheld` result contains one reason and no partial explanation.
 Keep the original score and its provenance. Never substitute zeros for a
 withheld explanation. The terms describe one fitted prediction. They
 establish neither stability across fits nor causal effects.
+
+At `b113d61`, 12 cases passed. The two additional checks refuse malformed
+column names and a shifted category boundary even if the prediction
+and total width stay unchanged. This depends on the fitted encoder’s
+block widths in the locked version. Recheck after an upgrade.
