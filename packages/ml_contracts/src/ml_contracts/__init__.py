@@ -19,6 +19,7 @@ from .features import (
     normalise_category,
 )
 from .forecast_evidence import ForecastEvaluationRecord, ForecastFold, SeriesForecastMetric
+from .history import HistoryRecipe
 from .model import AlgorithmSpec, ForecastSpec, ModelContract
 from .prediction import PredictionReason, PredictionRecord
 from .promotion import (
@@ -47,6 +48,7 @@ __all__ = [
     "EvaluationRecord",
     "ForecastSpec",
     "GainEstimate",
+    "HistoryRecipe",
     "ForecastEvaluationRecord",
     "ForecastFold",
     "SeriesForecastMetric",

@@ -12,6 +12,7 @@ from .data import DatasetSpec, DataSnapshotRef
 from .errors import ErrorEnvelope
 from .features import FeatureSchema
 from .forecast_evidence import ForecastEvaluationRecord
+from .history import HistoryRecipe
 from .intake import DecisionSpec, FieldMapping, OperationsSpec, OutputSpec
 from .model import ForecastSpec, ModelContract
 from .prediction import PredictionRecord
@@ -31,6 +32,7 @@ CONTRACT_TYPES: dict[str, type[ContractBase]] = {
     "decision": PromotionDecision,
     "forecast-evaluation": ForecastEvaluationRecord,
     "feature-schema": FeatureSchema,
+    "history-recipe": HistoryRecipe,
     "prediction": PredictionRecord,
     "error": ErrorEnvelope,
 }
