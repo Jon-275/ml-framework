@@ -288,3 +288,31 @@ def test_historical_report_cannot_be_reconstructed(tmp_path: Path) -> None:
                 (key, EXAMPLE_RESULT)
             ]
             assert not db.execute("SELECT * FROM reports").fetchall()
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "BEFORE INSERT ON claims BEGIN SELECT RAISE(IGNORE); END",
+        "BEFORE INSERT ON reports BEGIN SELECT RAISE(IGNORE); END",
+        "AFTER INSERT ON reports BEGIN UPDATE reports SET body=x'21'; END",
+        "AFTER INSERT ON reports BEGIN UPDATE claims SET result='other'; END",
+    ],
+)
+def test_no_disclosure_after_silent_write_loss(tmp_path: Path, fault: str) -> None:
+    """A completed SQL statement alone cannot prove a durable matching seal."""
+    root = tmp_path / "assessments"
+    plan, rows = assessment.example()
+    key = assessment.freeze(tmp_path, plan)
+    with closing(connect_sqlite(root / "audit.sqlite")) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        assessment._upgrade(db)
+        db.execute(f"CREATE TRIGGER fault {fault}")
+    with pytest.raises(ValueError):
+        assessment.evaluate(tmp_path, key, rows)
+    assert not (root / "results").exists()
+    with closing(connect_sqlite(root / "audit.sqlite")) as db, db:
+        assert not db.execute("SELECT * FROM reports").fetchall()
+        assert not db.execute("SELECT * FROM claims").fetchall()
+        db.execute("DROP TRIGGER fault")
+    assert assessment.evaluate(tmp_path, key, rows).digest() == EXAMPLE_RESULT

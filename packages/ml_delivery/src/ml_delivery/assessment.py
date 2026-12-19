@@ -151,6 +151,8 @@ def evaluate(workspace: Path, digest: str, rows: tuple[Prediction, ...]) -> Asse
             "INSERT INTO reports VALUES(?,?,?,?)",
             (digest, result_id, raw, hashlib.sha256(raw).hexdigest()),
         )
+        if _read_seal(db, digest, plan) != (result_id, raw):
+            raise ValueError("assessment seal readback failed")
     # Finish the seal before disclosing the first byte of a report. If publication
     # fails, these observations remain consumed and cannot be used for tuning.
     _save(root / "results" / result_id, data)
@@ -176,43 +178,48 @@ def _checked(raw: bytes, result_id: str) -> Assessment:
 def _seal(root: Path, plan_id: str) -> tuple[str, bytes | None]:
     """Read a complete seal in one snapshot. Only historical reports lack bytes."""
     plan = _read(root / "plans", plan_id, Plan)
-    invalid = "assessment has no matching audit seal"
     with closing(connect_sqlite(root / "audit.sqlite", read_only=True)) as db:
         db.execute("BEGIN")
-        version = db.execute("PRAGMA user_version").fetchone()[0]
-        found = db.execute("SELECT DISTINCT result FROM claims WHERE plan=?", (plan_id,)).fetchall()
-        if len(found) != 1:
+        return _read_seal(db, plan_id, plan)
+
+
+def _read_seal(db: sqlite3.Connection, plan_id: str, plan: Plan) -> tuple[str, bytes | None]:
+    """Check the same identities before commit and during read-only recovery."""
+    invalid = "assessment has no matching audit seal"
+    version = db.execute("PRAGMA user_version").fetchone()[0]
+    found = db.execute("SELECT DISTINCT result FROM claims WHERE plan=?", (plan_id,)).fetchall()
+    if len(found) != 1:
+        raise ValueError(invalid)
+    result_id = TypeAdapter(Digest).validate_python(found[0][0])
+    claims = db.execute(
+        "SELECT member,plan,result FROM claims WHERE plan=? OR result=?", (plan_id, result_id)
+    ).fetchall()
+    expected = {(member, plan_id, result_id) for member in _members(plan)}
+    if len(claims) != len(expected) or set(claims) != expected:
+        raise ValueError(invalid)
+    if version == 0:
+        if db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name IN ('reports','historical_reports')"
+        ).fetchone():
             raise ValueError(invalid)
-        result_id = TypeAdapter(Digest).validate_python(found[0][0])
-        claims = db.execute(
-            "SELECT member,plan,result FROM claims WHERE plan=? OR result=?", (plan_id, result_id)
-        ).fetchall()
-        expected = {(member, plan_id, result_id) for member in _members(plan)}
-        if len(claims) != len(expected) or set(claims) != expected:
-            raise ValueError(invalid)
-        if version == 0:
-            if db.execute(
-                "SELECT 1 FROM sqlite_master WHERE name IN ('reports','historical_reports')"
-            ).fetchone():
-                raise ValueError(invalid)
-            return result_id, None
-        if version != 1:
-            raise ValueError("unsupported audit database version")
-        ids = (plan_id, result_id)
-        historical = db.execute(
-            "SELECT plan,result FROM historical_reports WHERE plan=? OR result=?", ids
-        ).fetchall()
-        stored = db.execute(
-            "SELECT plan,result,body,checksum FROM reports WHERE plan=? OR result=?", ids
-        ).fetchall()
-        if historical == [ids] and not stored:
-            return result_id, None
-        if historical or len(stored) != 1 or stored[0][:2] != ids:
-            raise ValueError(invalid)
-        raw, checksum = stored[0][2:]
-        if not isinstance(raw, bytes) or hashlib.sha256(raw).hexdigest() != checksum:
-            raise ValueError(invalid)
-        return result_id, raw
+        return result_id, None
+    if version != 1:
+        raise ValueError("unsupported audit database version")
+    ids = (plan_id, result_id)
+    historical = db.execute(
+        "SELECT plan,result FROM historical_reports WHERE plan=? OR result=?", ids
+    ).fetchall()
+    stored = db.execute(
+        "SELECT plan,result,body,checksum FROM reports WHERE plan=? OR result=?", ids
+    ).fetchall()
+    if historical == [ids] and not stored:
+        return result_id, None
+    if historical or len(stored) != 1 or stored[0][:2] != ids:
+        raise ValueError(invalid)
+    raw, checksum = stored[0][2:]
+    if not isinstance(raw, bytes) or hashlib.sha256(raw).hexdigest() != checksum:
+        raise ValueError(invalid)
+    return result_id, raw
 
 
 def inspect_result(workspace: Path, digest: str) -> Assessment:
