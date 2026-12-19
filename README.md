@@ -45,15 +45,16 @@ Start with the package that owns the behavior you want to change.
 | [ml-contracts](packages/ml_contracts/src/ml_contracts/) | Shared input and output types, validation and schema versions |
 | [ml-framework](packages/ml_framework/src/ml_framework/) | Data preparation, training, forecasting and evaluation |
 | [ml-adapters](packages/ml_adapters/src/ml_adapters/) | Storage, snapshots and model files |
-| [ml-http](packages/ml_http/src/ml_http/) | HTTP requests, retries and connection limits |
+| [ml-http](packages/ml_http/src/ml_http/) | HTTP requests, retries and timeouts |
 | [ml-delivery](packages/ml_delivery/src/ml_delivery/) | Commands, jobs, scoring and release management |
 
 Keep business rules in the application that uses the framework. The framework runs
 on local files and databases. Plan for one modeling job at a time.
 
 - Put runnable examples in [examples](examples/) and sample configurations in [models](models/).
-- Keep package tests next to their source package. Use [tests](tests/) for workflows across
-  packages, compatibility checks and [repository scripts](scripts/).
+- Put [contract tests](packages/ml_contracts/tests/) and [HTTP tests](packages/ml_http/tests/)
+  in their package directories. Use the root [tests](tests/) directory for all other tests,
+  including checks for [repository scripts](scripts/).
 - Use [the execution roadmap](docs/roadmap/README.md) to plan changes. The
   [architecture review](docs/engine-review.md) explains the design and its
   [measured limits](docs/engine-evidence.md). Use the [design and writing requirements](.agents/skills/repo-clarity/SKILL.md)

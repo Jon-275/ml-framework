@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -157,6 +158,10 @@ def test_guide_navigation() -> None:
     name = skill.parent.name
     assert f"name: {name}" in skill.read_text().split("---", 2)[1].splitlines()
     assert f"${name}" in (skill.parent / "agents/openai.yaml").read_text()
-    assert "docs/roadmap/README.md" in (ROOT / "README.md").read_text()
+    guide = (ROOT / "README.md").read_text()
+    assert "docs/roadmap/README.md" in guide
+    config = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    for folder in config["tool"]["pytest"]["ini_options"]["testpaths"]:
+        assert f"({folder}/)" in guide
     for package in (ROOT / "packages").glob("ml_*"):
-        assert f"packages/{package.name}/src/{package.name}/" in (ROOT / "README.md").read_text()
+        assert f"packages/{package.name}/src/{package.name}/" in guide
