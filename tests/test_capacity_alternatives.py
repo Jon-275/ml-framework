@@ -29,9 +29,13 @@ def test_chunked_parser_matches_every_cell(tmp_path: Path) -> None:
 
 
 def test_bounded_global_order_and_one_assessment(tmp_path: Path) -> None:
-    plan, features, labels = serial.inputs(100)
+    plan, features, _ = serial.inputs(100)
+    scores = serial.score(features)
+    labels = tuple(float(value > 50) for _, value in scores)
     for i, changes in enumerate(({}, {"min_rows": 101})):
         active = plan.model_copy(update=changes)
+        report = serial.aggregate(active, scores, labels)
+        assert report.blockers == (() if i == 0 else ("insufficient rows",))
         expected, _ = serial.signature(active, features[::-1], labels[::-1], "serial")
         with (
             patch("examples.capacity_alternatives.BATCH_ROWS", 17),
@@ -80,3 +84,29 @@ def test_missing_or_changed_serial_evidence_is_refused(key: str) -> None:
         reference_trials(records[:-1])
     with pytest.raises(ValueError):
         reference_trials([*records[:-1], {**records[-1], key: "0" * 64}])
+
+
+def test_paired_publication_and_thresholds() -> None:
+    from statistics import median
+
+    from examples.capacity_summary import summary
+
+    root = Path(__file__).resolve().parents[1] / "docs/roadmap/enhancements"
+    with (root / "alternatives.csv").open() as stream:
+        records = list(csv.DictReader(stream))
+    assert summary(records, "alternatives") == (root / "alternatives-summary.csv").read_text()
+    with pytest.raises(ValueError):
+        summary(records[:-1], "alternatives")
+    for field in ("source", "digest"):
+        changed = [{**row, field: "0" * 64} for row in records]
+        with pytest.raises(ValueError, match="different input or result"):
+            summary(changed, "alternatives")
+    for name in ("gtm", "repeated"):
+        rows = [row for row in records if row["name"] == name]
+        for measure in ("wall_ms", "peak_mib"):
+            original, alternative = [
+                [float(row[measure]) for row in rows if row["mode"] == mode]
+                for mode in ("serial", "bounded")
+            ]
+            assert len(original) == len(alternative) == 3
+            assert median(alternative) > 0.85 * median(original)
