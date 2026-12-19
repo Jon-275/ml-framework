@@ -121,8 +121,10 @@ claim.
 ## Inspect installed estimator providers
 
 Use the same Python 3.12 environment as above. This read-only check lists
-installed declarations without importing their target classes. It does
-not change the model catalog or delivery choices.
+declarations from unpacked installations on the Python search path.
+It leaves target classes unloaded and preserves the catalog and delivery
+choices. Use a directory-based environment without archive imports or
+custom finders. A repeated path can produce duplicate declarations.
 
 ```sh
 uv run --locked python - <<'PY'
@@ -136,7 +138,7 @@ PY
 ```
 
 An empty environment for this entry point group prints `0 declarations`.
-An incomplete read raises an error. Each invalid declaration has a reason.
+An unreadable entry point file stops discovery. Each invalid declaration has a reason.
 A duplicate ID and task blocks both entries, even if one target is invalid.
 Conflicting owners of an ID block all its tasks. Other IDs remain available.
 
@@ -171,7 +173,7 @@ register_provider(approved)
 
 Register once before starting workers. Registration rereads the entries,
 checks the normalized distribution name, version, target and task, and
-requires scikit-learn, joblib and threadpoolctl metadata. Construction still
+requires version metadata for scikit-learn, joblib and threadpoolctl. Construction still
 uses the [existing model registry](../../packages/ml_framework/src/ml_framework/model_registry.py).
 Use `unregister_algorithm("local-ridge")` from that registry to remove the
 example registration. Removal cannot undo code executed during import.
@@ -190,9 +192,11 @@ example registration. Removal cannot undo code executed during import.
 uv run --locked python -m pytest -q tests/test_estimator_providers.py tests/test_estimator_inventory.py tests/test_training_transforms.py tests/test_forecasting_catalog.py tests/test_consumer_interfaces.py tests/test_roadmap.py
 ```
 
-On December 19, 2026 UTC, the local engineering review passed all 100 tests
-at `553ab0e`. Synthetic conflicts in both orders failed before provider
+On December 19, 2026 UTC, the local engineering review passed all 104 tests
+at `b259db6`. Synthetic conflicts in both orders failed before provider
 import. The healthy peer registered and constructed a regression estimator.
-A failed import left no new registration. The locked checkout reported
+An unreadable competing declaration and missing dependency versions
+prevented registration. Failed imports and interrupted publication left
+no new registration. The locked checkout reported
 zero declarations. These checks cover discovery and registration. M13c
 covers independent wheel installation, prediction parity and model reuse.
