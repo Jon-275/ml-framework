@@ -87,8 +87,20 @@ def _prepare(plan: Plan, rows: pd.DataFrame) -> _Panel:
         or len({_alpha(m) for m in plan.candidates}) != len(plan.candidates)
     ):
         raise ValueError("require distinct temporal regression configurations")
-    if rows.attrs or rows.columns.name is not None:
+    if rows.attrs or type(rows.columns) is not pd.Index or rows.columns.name is not None:
         raise ValueError("remove unrelated table metadata before selection")
+    # A coercion to binary64 must not let different source labels share a pin.
+    if (
+        not rows.columns.is_unique
+        or spec.target not in rows
+        or any(
+            not isinstance(v, (int, float, np.integer, np.floating))
+            or isinstance(v, (bool, np.bool_))
+            or (isinstance(v, np.floating) and v.dtype.itemsize > 8)
+            for v in rows[spec.target]
+        )
+    ):
+        raise ValueError("supply native numeric targets")
     data = normalize(rows, spec)
     target = data[spec.target]
     if target.isna().any() or any(

@@ -367,3 +367,28 @@ def test_frame_metadata_must_not_reach_estimator(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="metadata"):
         search.run(tmp_path, PLAN, data, search.freeze(PLAN, ROWS))
     assert not (tmp_path / "search.json").exists()
+
+
+def test_float_conversion_cannot_alias_labels(tmp_path: Path) -> None:
+    from decimal import Decimal
+
+    data = ROWS.assign(y=[2**54] * 11)
+    pin = search.freeze(PLAN, data)
+    search.run(tmp_path, PLAN, data, pin)
+    saved = (tmp_path / "search.json").read_bytes()
+    for altered in (str(2**54 + 1), Decimal(2**54 + 1)):
+        changed = data.astype({"y": "object"})
+        changed["y"] = pd.Series([2**54] * 10 + [altered], dtype=object)
+        with pytest.raises(ValueError):
+            search.freeze(PLAN, changed)
+        with pytest.raises(ValueError):
+            search.run(tmp_path, PLAN, changed, pin, resume=True)
+        assert (tmp_path / "search.json").read_bytes() == saved
+
+
+def test_categorical_column_metadata_cannot_reach_fit(tmp_path: Path) -> None:
+    data = ROWS.copy()
+    data.columns = pd.CategoricalIndex(data.columns, categories=[*data.columns, "PRIVATE"])
+    with pytest.raises(ValueError, match="metadata"):
+        search.run(tmp_path, PLAN, data, search.freeze(PLAN, ROWS))
+    assert not (tmp_path / "search.json").exists()
