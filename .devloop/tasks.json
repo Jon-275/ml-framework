@@ -924,6 +924,26 @@
         "automated-acceptance"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "public-replay",
+      "title": "Rehearse five public opportunity cutoffs and reconcile three pinned sources",
+      "tier": 2,
+      "files": [
+        "examples/public_inputs.py",
+        "examples/replay_opportunities.py",
+        "tests/test_public_replay.py",
+        "docs/roadmap/pilots.md",
+        "docs/roadmap/tasks.csv",
+        "docs/roadmap/public-inputs.md",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q -m \"not network\" tests/test_public_replay.py tests/test_capacity.py tests/test_roadmap.py",
+      "depends_on": [
+        "capacity-audit",
+        "automated-acceptance"
+      ],
+      "timeout": 3600
     }
   ]
 }
