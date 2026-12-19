@@ -15,6 +15,34 @@ from pydantic import JsonValue
 from .assessment import Assessment, Plan, Prediction, inspect_report
 
 
+def frozen_panel(
+    plan: Plan,
+    rows: tuple[Prediction, ...],
+    *,
+    expected_plan: str,
+    expected_panel: str,
+    primary_endpoints: tuple[tuple[str, str], ...],
+) -> tuple[Prediction, ...]:
+    """Check one development replay before scoring and return rows in roster order.
+
+    Supply separately retained plan and panel digests and every proposed primary
+    (metric, weighting) pair. Only the plan's equal-entity endpoint is supported.
+    A changed design, changed prediction or incomplete roster raises ValueError.
+    This checks supplied inputs only. It cannot certify their origin or count prior looks.
+    """
+    plan = Plan.model_validate(plan)
+    if primary_endpoints != ((plan.metric, "entity"),):
+        raise ValueError("expected one primary assessment endpoint")
+    if plan.digest() != expected_plan:
+        raise ValueError("frozen plan mismatch")
+    values = {row.key: row for row in map(Prediction.model_validate, rows)}
+    if len(values) != len(rows) or values.keys() != {m.key for m in plan.population}:
+        raise ValueError("each frozen observation must occur exactly once")
+    if canonical_digest({key: row.digest() for key, row in values.items()}) != expected_panel:
+        raise ValueError("frozen panel mismatch")
+    return tuple(values[m.key] for m in plan.population)
+
+
 def describe_assessment(plan: Plan, result: Assessment) -> EvidenceDescriptor:
     """Describe a checked receipt. The caller must separately verify its origin or seal."""
     plan = Plan.model_validate(plan)

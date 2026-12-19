@@ -98,3 +98,23 @@ no guarantee of coverage. Keep the original bounds for historical comparisons.
 Freeze roster, input revision, feature times, sampling rule, model and reference
 before scoring. Reject changed inputs or an additional look. Record a new study
 for any change and preserve the first result. No comparison approves an action.
+
+### Check the original observations before scoring
+
+From the locked development checkout run
+`.venv/bin/python scripts/check_repeated_measures.py`. The
+[replay](../../scripts/check_repeated_measures.py) uses
+[`frozen_panel`](../../packages/ml_framework/src/ml_framework/evidence.py)
+to check the separately retained plan and prediction digests. Pass every
+proposed primary pair of metric and weighting. Only `(("mae", "entity"),)`
+matches this study. Each of the 110 predictions must match its original key,
+outcome, candidate and reference. Reordered submissions return to the frozen
+roster order before either calculation.
+
+Expect −19/11 USD per entity and +80/110 USD per row across 11 entities.
+The row figure is descriptive. Both lower bounds are −2 USD and population
+inference stays withheld. On a mismatch, compare the original roster, unit,
+source revision, training cutoff, feature availability and outcome times
+before retrying. Keep the [original pins](pilots.md#m27b--reproduce-the-unequal-history-study)
+unchanged. Use the matching source and wheels for a historical replay.
+This in-memory check cannot verify upstream availability or track prior looks.
