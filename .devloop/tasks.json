@@ -1014,6 +1014,25 @@
         "inference-readback"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "local-workloads",
+      "title": "Measure a local fit and verify a disposable restore at four data sizes",
+      "tier": 2,
+      "files": [
+        "examples/local_workloads.py",
+        "tests/test_local_workloads.py",
+        "docs/roadmap/storage.md",
+        "docs/roadmap/README.md",
+        "docs/roadmap/tasks.csv",
+        "docs/roadmap/workloads.csv",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q -m \"not network\" tests/test_local_workloads.py tests/test_artifact_ownership.py tests/test_roadmap.py",
+      "depends_on": [
+        "artifact-ownership"
+      ],
+      "timeout": 3600
     }
   ]
 }
