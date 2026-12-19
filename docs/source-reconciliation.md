@@ -142,6 +142,10 @@ the whole table in memory.
 - If publication is uncertain, retry with the same ID and unchanged inputs.
   The reader verifies saved bytes and compares every row before returning
   the original manifest. A new batch size or input order is fine.
+- Avoid Arrow’s virtual field names `__filename`, `__fragment_index`,
+  `__batch_index` and `__last_in_fragment`. The existing reader cannot
+  distinguish them from stored fields. Rename them in the source and
+  update the approved schema before retrying.
 - Preserve incomplete or damaged destinations for investigation. Choose a
   new ID when correcting data or changing controls, revision or cutoff.
 - A process termination can leave private `.snapshot-*` directories. They
@@ -160,6 +164,11 @@ process check, exit immediately before the rename left no visible ID.
 Exit just after it left one complete pair. Two retries preserved both digests.
 The 0.1.1 reader recovered the nullable integer 9,007,199,254,740,993 exactly
 from that fixture. Check your own historical inputs before upgrading.
+
+Review found that four virtual field names passed the first check and then
+failed in the existing reader. At `7699a77`, all four failed before publication.
+The batch test also verifies output groups of two rows and one row, then
+reads the saved data in three one-row batches on retry.
 
 ## Input and compatibility limits
 
