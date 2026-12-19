@@ -234,6 +234,39 @@ failed in the existing reader. At `7699a77`, all four failed before publication.
 The batch test also verifies output groups of two rows and one row, then
 reads the saved data in three one-row batches on retry.
 
+### Verify recovery after a writer stops
+
+Run `devloop tasks verify --task snapshot-recovery` in a synced checkout.
+The [recovery drill](../tests/test_snapshot_recovery.py) at `cb964c9`
+uses three disposable workspaces. A [child writer](../tests/fixtures/snapshot_writer.py)
+exits without cleanup. Each new process reads all 20 synthetic orders again.
+
+| Interruption | Visible snapshots before retry | After each of two retries |
+| --- | ---: | ---: |
+| First three rows staged | 0 | 1 |
+| Immediately before directory rename | 0 | 1 |
+| Immediately after rename, before acknowledgement | 1 | 1 |
+
+The first retry reversed the input in batches of seven. The next read
+used the original order in batches of four. Every published copy retained
+keys `001` through `020` in order with amounts 1 through 20 US cents.
+The check compared the logical digest to an independent encoding of those
+rows and verified the file hash. The manifest and Parquet bytes matched
+the first published pair in each workspace. Hidden stages remained private.
+
+Swapping the first two amounts preserved the 210-cent total. Without a
+pinned input digest, the writer still refused the change under the same
+ID. If this happens, preserve the workspace and reconcile the source
+with its owner. Use a new ID for corrected data.
+
+Freezing creates no training receipt. After the lost acknowledgement,
+the drill ran `ml-delivery tabular-run` on the surviving snapshot. It
+repeated the command after both retries and the rejected edit.
+The CLI result matched the journal, including the snapshot reference
+and manifest digest. `ml-delivery status` reported one successful attempt.
+The model stayed inactive. These local process exits do not establish
+power-loss durability or independent operator replay.
+
 ## Qualify a consumer adapter
 
 Use [the expense example](../examples/expense_source.py) to connect a new
