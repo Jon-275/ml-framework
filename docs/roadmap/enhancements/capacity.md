@@ -191,3 +191,59 @@ admission check stops the sequence and leaves its row in the CSV.
 Inspect the failure, keep the partial file and use a new destination after
 correcting the cause. The summary rejects missing or failed rows, host
 limit violations and inconsistent identities. It cannot authenticate files.
+
+## Bounded alternatives at 80,000 rows
+
+Retain serial execution for these two workloads. Neither alternative
+met the predeclared 15% reduction in median process time or peak RSS.
+All six paired comparisons preserved exact source and output digests
+from the earlier serial matrix. Each process successfully reread its
+receipt once. No attempts failed.
+
+| Workload | Median wall ms, serial → alternative | Faster pairs | Median peak MiB, serial → alternative | Lower memory pairs |
+| --- | ---: | ---: | ---: | ---: |
+| GTM, 32 features | 1,377.54 → 1,304.55 (−5.3%) | 2/3 | 325.50 → 296.13 (−9.0%) | 3/3 |
+| Repeated observations | 3,594.15 → 3,421.11 (−4.8%) | 3/3 | 540.41 → 545.70 (+1.0%) | 0/3 |
+
+The [12 process records](alternatives.csv) and [stage summary](alternatives-summary.csv)
+include the ranges, peak memory and storage observations. The slowest
+serial GTM receipt write took 13.11 ms. That observation remains in the
+sample. GTM parsing alone took a median 50.29 ms for the full file and
+51.73 ms for chunks. End-to-end differences include startup, file
+generation and other work on this host. Three pairs give limited evidence
+about future runs.
+
+The [experimental code](../../../examples/capacity_alternatives.py)
+parses at most 4,096 GTM rows at once into one contiguous array. The
+training array and fitted transformations still grow with the input.
+For repeated observations, it scores up to 4,096 rows at a time and
+indexes scores in a temporary SQLite file with a 1 MiB cache target.
+The scoring stage includes insertion and indexing. Aggregation restores
+input order, computes one full paired assessment and reads the index for
+one global ordering, including key tie breaks. The plan, score tuple,
+assessment data and receipt serialization still grow with the roster.
+The file is temporary scratch space. These tests make no change to the
+workspace journal, prediction stores or estimation rules.
+
+### Replay the paired trials
+
+Use the same host, lock and admission rules as above. The measured source
+was `e1ac624d6fec73c41a8ee7b958d6221adf94c598`. Between 23:31:08 and
+23:31:38 UTC on December 19, 2026, estimated available memory was
+6.49–6.66 GiB, one-minute load 4.04–4.88 and disk headroom above 200 GiB.
+Each launch saw normal pressure. From the checkout with both results
+files, run these commands with a fresh destination. The runner reads the
+retained serial records before starting and removes private trial files.
+
+```sh
+mkdir -p work/capacity
+env -i PATH=/usr/bin:/bin .venv/bin/python -B -m examples.capacity_stages work/capacity/alternatives-1.csv alternatives
+.venv/bin/python -B -m examples.capacity_summary work/capacity/alternatives-1.csv alternatives
+.venv/bin/python -m pytest -q tests/test_capacity_alternatives.py
+```
+
+Expect four summary rows. The [parity tests](../../../tests/test_capacity_alternatives.py)
+cover missing and duplicate keys, changed digests, incomplete serial
+evidence, corrupted output, rank ties and both passing and withheld
+assessments. On a mismatch stop, preserve the partial log and restore
+the original inputs and matching environment before trying a fresh pair.
