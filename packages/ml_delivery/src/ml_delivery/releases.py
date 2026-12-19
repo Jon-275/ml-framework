@@ -10,6 +10,7 @@ from typing import cast
 
 import numpy as np
 import pandas as pd
+from ml_adapters import authority
 from ml_adapters.artifacts import ArtifactStore
 from ml_adapters.control import LeaseFence, RunJournal, coordinator_lock, model_job_lock
 from ml_adapters.forecast_predictions import ForecastStore
@@ -54,6 +55,10 @@ Evidence = EvaluationRecord | ForecastEvaluationRecord
 
 class FrozenReferenceMismatch(ValueError):
     """The comparison requires different baseline bytes than the contract pins."""
+
+
+class TrainingEntityOverlap(ValueError):
+    """The active model trained on a candidate validation entity."""
 
 
 def completed_run(workspace: Path, run_id: str) -> Result:
@@ -198,7 +203,7 @@ def _tabular_evidence(
         probabilities (classification) or predictions (regression), row by row.
 
     Raises:
-        ValueError: the incumbent is incompatible or trained on the panel's period.
+        ValueError: incompatible incumbent, overlapping training data or invalid chronology.
     """
     if incumbent:
         if (
@@ -208,6 +213,13 @@ def _tabular_evidence(
             raise ValueError("incumbent dataset/task is incompatible")
         _, old_frame = SnapshotStore(workspace / "snapshots").load(incumbent.snapshot_id)
         old_split = split_dataset(old_frame, incumbent.model.dataset)
+        if model.dataset.split.strategy == "entity":
+            columns = model.dataset.entity_columns
+            trained = set(entity_keys(old_split.train, columns) or ())
+            if trained.intersection(entity_keys(split.validation, columns) or ()):
+                raise TrainingEntityOverlap(
+                    "incumbent training entities overlap candidate validation"
+                )
         if set(keys(old_split.train, model.dataset)) & set(keys(split.validation, model.dataset)):
             raise ValueError("incumbent training overlaps candidate validation")
         if model.dataset.split.strategy == "temporal":
@@ -400,6 +412,42 @@ def _reserved_review(
     ), claims
 
 
+def proposed_change(
+    workspace: Path, model: ModelContract, operation: str, run_id: str | None = None
+) -> authority.Change:
+    """Review one saved comparison or, without a run ID, the incumbent's predecessor."""
+    registry = ReleaseRegistry(workspace / "control.sqlite")
+    with registry.journal._connect() as db:
+        db.execute("BEGIN")
+        change = authority.proposal(db, model, operation, runtime_digest(), run_id)
+        authority.verify_history(db, workspace, change)
+        if run_id is None and change.current and change.current[2]:
+            prior = registry.authorized_release(model.model_id, change.current[2], conn=db)
+            if prior.model != model or prior.artifact_sha256 != change.artifact:
+                raise ValueError("Wrong predecessor")
+        return change
+
+
+def _permission(
+    registry: ReleaseRegistry,
+    model: ModelContract,
+    operation: str,
+    run_id: str | None,
+    reviewer: str | None,
+) -> authority.Change | None:
+    """Check enrollment and authority before touching the reserved outcomes or loading models."""
+    with registry.journal._connect() as db:
+        db.execute("BEGIN")
+        if not authority.enrolled(db, model.model_id):
+            if reviewer is not None:
+                raise ValueError("Model is not enrolled")
+            return None
+        change = authority.proposal(db, model, operation, runtime_digest(), run_id)
+        authority.check(db, change, reviewer)
+        authority.verify_history(db, registry.journal.database.parent, change)
+        return change
+
+
 def promote_run(
     workspace: Path,
     model: ModelContract,
@@ -408,6 +456,7 @@ def promote_run(
     operation_id: str | None = None,
     *,
     fence: LeaseFence | None = None,
+    reviewer: str | None = None,
 ) -> ReleaseReceipt:
     """Compare completed run ``run_id`` with the active release and activate it if better.
 
@@ -426,6 +475,7 @@ def promote_run(
         policy: The promotion policy to decide with.
         run_id: The completed run to promote.
         operation_id: Idempotency key; defaults to ``run_id``.
+        reviewer: Operator-verified reviewer alias for an enrolled model.
         fence: The scheduler lease this promotion runs under. The activation
             write commits only while that lease generation is current; a
             manual ``activate`` holds no lease and passes ``None``.
@@ -445,7 +495,7 @@ def promote_run(
             registry.check_fence(fence)  # fail fast; apply re-checks in its transaction
         if policy.mode == "automatic" and policy.schema_version == "0.2.0":
             model.activation_baseline()
-        result, frame = _verified_run(workspace, model, policy, run_id)
+        result = completed_run(workspace, run_id)
         # A factory plug-in run is rebuilt on every attempt, so its result (its
         # evaluation time, at least) differs between attempts. Its promotion is
         # bound to the run id instead: a retry under the same operation (after
@@ -468,6 +518,10 @@ def promote_run(
             }
         )
         previous = registry.receipt(operation_id, binding)
+        change = None if previous else _permission(registry, model, operation_id, run_id, reviewer)
+        verified, frame = _verified_run(workspace, model, policy, run_id)
+        if verified != result:
+            raise ValueError("Run changed during review")
         # A factory plug-in run's evidence counts only fresh from this process;
         # a committed operation on it is replayed from its receipt below.
         if (
@@ -618,12 +672,26 @@ def promote_run(
             holdout=holdout,
         )
         return registry._commit(
-            receipt, binding, active, fence=fence, policy=policy, recomputed=True, claims=claims
+            receipt,
+            binding,
+            active,
+            fence=fence,
+            policy=policy,
+            recomputed=True,
+            claims=claims,
+            runtime=runtime_digest,
+            change=change,
+            reviewer=reviewer,
         )
 
 
 def rollback(
-    workspace: Path, model_id: str, operation_id: str, *, fence: LeaseFence | None = None
+    workspace: Path,
+    model_id: str,
+    operation_id: str,
+    *,
+    fence: LeaseFence | None = None,
+    reviewer: str | None = None,
 ) -> ReleaseReceipt:
     """Restore the predecessor of ``model_id``'s active release, idempotently.
 
@@ -650,6 +718,7 @@ def rollback(
         if current is None or current.predecessor_id is None:
             raise ValueError("active model has no predecessor to restore")
         previous = registry.authorized_release(model_id, current.predecessor_id)
+        change = _permission(registry, previous.model, operation_id, None, reviewer)
         ArtifactStore(workspace / "artifacts").verify(previous.artifact_sha256)
         # Loadability is checked before changing the active reference.
         ArtifactStore(workspace / "artifacts").load_object_trusted(previous.artifact_sha256)
@@ -668,4 +737,12 @@ def rollback(
             candidate=None,
             reference_evaluation=None,
         )
-        return registry.apply(receipt, binding, current, fence=fence)
+        return registry._commit(
+            receipt,
+            binding,
+            current,
+            fence=fence,
+            runtime=runtime_digest,
+            change=change,
+            reviewer=reviewer,
+        )

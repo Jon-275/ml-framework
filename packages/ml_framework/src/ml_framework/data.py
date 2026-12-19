@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
@@ -114,7 +115,9 @@ def normalize(frame: pd.DataFrame, spec: DatasetSpec) -> pd.DataFrame:
         if column.dtype == "datetime":
             result[column.name] = pd.to_datetime(pd.Series(converted), utc=True)
         elif column.dtype == "integer":
-            result[column.name] = pd.Series(converted, dtype="Int64")
+            # A list containing np.nan can be inferred as float before Int64,
+            # rounding distinct integers above 2**53 to the same value.
+            result[column.name] = pd.Series(np.asarray(converted, dtype=object), dtype="Int64")
         elif column.dtype == "float":
             result[column.name] = pd.Series(converted, dtype="float64")
         elif column.dtype == "boolean":
@@ -131,10 +134,16 @@ def normalize(frame: pd.DataFrame, spec: DatasetSpec) -> pd.DataFrame:
 
 
 def table_digest(frame: pd.DataFrame, spec: DatasetSpec) -> str:
-    frame = normalize(frame, spec)
+    """Hash normalized rows in full primary key order."""
+    rows = normalize(frame, spec).itertuples(index=False, name=None)
+    return ordered_digest((row_key(row) for row in rows), spec)
+
+
+def ordered_digest(rows: Iterable[str], spec: DatasetSpec) -> str:
+    """Hash canonical row strings after the caller establishes key order and uniqueness."""
     digest = hashlib.sha256(b"ml-logical-rows-v1\n" + spec.digest().encode() + b"\n")
-    for row in frame.itertuples(index=False, name=None):
-        digest.update(row_key(row).encode("utf-8") + b"\n")
+    for row in rows:
+        digest.update(row.encode("utf-8") + b"\n")
     return digest.hexdigest()
 
 
@@ -169,7 +178,11 @@ def split_dataset(frame: pd.DataFrame, spec: DatasetSpec) -> DatasetSplit:
         ValueError: Fewer than two training units, or a purge that leaves fewer
             than two training periods or no validation period.
     """
-    frame = normalize(frame, spec)
+    return _partition(normalize(frame, spec), spec)
+
+
+def _partition(frame: pd.DataFrame, spec: DatasetSpec) -> DatasetSplit:
+    """Assign already normalized rows, applying the declared purge once."""
     rng = np.random.default_rng(spec.split.seed)
     if spec.split.strategy == "temporal":
         assert spec.time_column is not None
@@ -236,8 +249,14 @@ def normalize_scoring(frame: pd.DataFrame, spec: DatasetSpec) -> pd.DataFrame:
     """Validate feature/key data without requiring or consuming target values."""
     if spec.target is None:
         return normalize(frame, spec)
+    return normalize(frame.drop(columns=[spec.target], errors="ignore"), scoring_spec(spec))
+
+
+def scoring_spec(spec: DatasetSpec) -> DatasetSpec:
+    """Project the feature and identity schema for target-free inputs."""
+    if spec.target is None:
+        return spec
     payload = spec.model_dump(mode="json")
     payload["columns"] = [column for column in payload["columns"] if column["name"] != spec.target]
     payload["target"] = None
-    scoring_spec = DatasetSpec.model_validate_json(json.dumps(payload))
-    return normalize(frame.drop(columns=[spec.target], errors="ignore"), scoring_spec)
+    return DatasetSpec.model_validate_json(json.dumps(payload))

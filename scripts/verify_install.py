@@ -18,10 +18,46 @@ expected = json.loads(sys.argv[1])
 for package, version in expected.items():
     module = importlib.import_module(package)
     assert pathlib.Path(module.__file__).resolve().is_relative_to(sys.prefix), package
-    assert md.version(package) == version
+    assert md.version(package) == module.__version__ == version
 if len(expected) == 1:
     assert importlib.util.find_spec("sklearn") is None
     assert importlib.util.find_spec("numpy") is None
+if "ml_framework" in expected:
+    from ml_framework.assessment import compare, example, inspect_report
+    plan, rows = example()
+    digest = "eca989ae037fd44be17a0d73303b9ceb09d41d6003d2e1fe3ddbd644ec35e482"
+    result = compare(plan, rows)
+    assert result.digest() == digest
+    assert inspect_report(plan, rows[::-1], digest) == result
+    try:
+        inspect_report(plan, rows, "0" * 64)
+    except ValueError as exc:
+        assert "digest mismatch" in str(exc)
+    else:
+        raise AssertionError("Accepted a different assessment")
+if "ml_delivery" in expected:
+    import tempfile
+    from contextlib import closing
+    from ml_delivery import assessment as audit
+    from ml_contracts.sqlite import connect_sqlite
+    assert audit.compare is compare
+    with tempfile.TemporaryDirectory() as directory:
+        workspace = pathlib.Path(directory)
+        assert audit.evaluate(workspace, audit.freeze(workspace, plan), rows) == result
+        assert audit.inspect_result(workspace, digest) == result
+        with closing(connect_sqlite(workspace / "assessments/audit.sqlite")) as db, db:
+            db.execute("DELETE FROM claims WHERE member=(SELECT min(member) FROM claims)")
+        try:
+            audit.inspect_result(workspace, digest)
+        except ValueError as exc:
+            assert "no matching audit seal" in str(exc)
+        else:
+            raise AssertionError("Accepted an incomplete seal")
+if set(expected) == {"ml_contracts", "ml_framework"}:
+    assert "ml_contracts.sqlite" not in sys.modules
+    assert "pandas" not in sys.modules
+    for name in ("ml_delivery", "ml_adapters", "ml_http", "sklearn", "duckdb"):
+        assert importlib.util.find_spec(name) is None, name
 inventory = {d.name: d.version for d in md.distributions()}
 assert not any(k.lower().startswith(("gtm-", "gtm_")) for k in inventory)
 print(json.dumps(dict(inventory=inventory, seconds=time.perf_counter()-start,
@@ -69,13 +105,12 @@ def verify(folder: Path) -> None:
             for p in build.glob("*")
             if p.is_file() and not p.name.startswith(".")
         }
-        for profile in ("contracts", "tabular", "forecast"):
+        for profile in ("contracts", "engine", "tabular", "forecast"):
             venv = folder / f"{build.name}-{profile}"
             run("uv", "venv", "--python", sys.executable, venv, cwd=folder)
             binary = venv / "bin"
-            packages = (
-                {"ml_contracts": versions["ml_contracts"]} if profile == "contracts" else versions
-            )
+            profiles = {"contracts": ("ml_contracts",), "engine": ("ml_contracts", "ml_framework")}
+            packages = {name: versions[name] for name in profiles.get(profile, PACKAGES)}
             wheels = [
                 str(build / f"{name}-{version}-py3-none-any.whl")
                 + ("[forecast]" if name == "ml_delivery" and profile == "forecast" else "")
@@ -104,7 +139,7 @@ def verify(folder: Path) -> None:
             invalid = folder / "invalid.json"
             invalid.write_text("{}")
             run(binary / "ml-contracts", "validate", "model", invalid, cwd=folder, expected=1)
-            if profile != "contracts":
+            if "ml_delivery" in packages:
                 run(binary / "ml-delivery", "--help", cwd=folder)
             if profile == "forecast":
                 run(

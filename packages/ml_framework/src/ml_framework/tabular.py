@@ -12,7 +12,8 @@ from ml_contracts import AlgorithmSpec, Contract, DatasetSpec, ModelContract
 from numpy.typing import NDArray
 from pydantic import Field
 
-from .algorithm_catalog import build_pipeline, build_with_factory, has_factory, resolve
+from . import training_steps
+from .algorithm_catalog import build_with_factory, has_factory, resolve
 from .algorithms import (
     CatBoostParameters,
     EstimatorParameters,
@@ -22,8 +23,7 @@ from .algorithms import (
     check_implementation_version,
     contract_overrides,
 )
-from .data import DatasetSplit, keys, normalize_scoring, split_dataset
-from .preprocessing import make_preprocessor
+from .data import DatasetSplit, split_dataset
 from .threads import single_threaded
 
 
@@ -137,9 +137,7 @@ def make_regressor(algorithm: AlgorithmSpec, dataset: DatasetSpec) -> Regressor:
     overrides = contract_overrides(algorithm, algorithm_id, "regression", REGRESSION_PARAMETERS)
     return cast(
         Regressor,
-        build_pipeline(
-            algorithm_id, "regression", [("features", make_preprocessor(dataset))], overrides
-        ),
+        training_steps.feature_pipeline(algorithm_id, "regression", dataset, overrides),
     )
 
 
@@ -158,9 +156,7 @@ def make_clusterer(algorithm: AlgorithmSpec, dataset: DatasetSpec) -> ClusterPip
     overrides = contract_overrides(algorithm, algorithm_id, "clustering", CLUSTER_PARAMETERS)
     return cast(
         ClusterPipeline,
-        build_pipeline(
-            algorithm_id, "clustering", [("features", make_preprocessor(dataset))], overrides
-        ),
+        training_steps.feature_pipeline(algorithm_id, "clustering", dataset, overrides),
     )
 
 
@@ -190,6 +186,7 @@ class RegressionTraining:
 
 
 def fit_regression(frame: pd.DataFrame, contract: ModelContract) -> RegressionTraining:
+    """Fit the regressor and training median, then compare validation mean absolute error."""
     from sklearn.dummy import DummyRegressor
 
     if contract.algorithm.task != "regression" or contract.dataset.target is None:
@@ -201,12 +198,12 @@ def fit_regression(frame: pd.DataFrame, contract: ModelContract) -> RegressionTr
         raise ValueError("regression training requires complete targets")
     model = make_regressor(contract.algorithm, spec)
     baseline = cast(Regressor, DummyRegressor(strategy="median"))
-    X = split.train[list(spec.features)]
+    X = training_steps.features(split.train, spec)
     y = np.asarray(split.train[spec.target], dtype=np.float64)
-    with single_threaded():
-        model.fit(X, y)
-        baseline.fit(X, y)
-    validation = split.validation[list(spec.features)]
+    training_steps.fit_features(
+        X, lambda rows: model.fit(rows, y), lambda rows: baseline.fit(rows, y)
+    )
+    validation = training_steps.features(split.validation, spec)
     actual = np.asarray(split.validation[spec.target], dtype=np.float64)
     return RegressionTraining(
         model,
@@ -220,11 +217,12 @@ def fit_regression(frame: pd.DataFrame, contract: ModelContract) -> RegressionTr
 def score_regression(
     model: Regressor, frame: pd.DataFrame, contract: ModelContract
 ) -> pd.DataFrame:
-    frame = normalize_scoring(frame, contract.dataset)
+    """Return predictions in normalized key order without refitting."""
+    row_keys, columns = training_steps.scoring_inputs(frame, contract.dataset)
     return pd.DataFrame(
         {
-            "row_key": keys(frame, contract.dataset),
-            "prediction": regression_values(model, frame[list(contract.dataset.features)]),
+            "row_key": row_keys,
+            "prediction": regression_values(model, columns),
         }
     )
 
@@ -245,6 +243,7 @@ class ClusterTraining:
 
 
 def fit_clustering(frame: pd.DataFrame, contract: ModelContract) -> ClusterTraining:
+    """Fit a clusterer and compute diagnostics from training observations alone."""
     from sklearn.metrics import silhouette_score
 
     if contract.algorithm.task != "clustering" or contract.dataset.target is not None:
@@ -259,11 +258,11 @@ def fit_clustering(frame: pd.DataFrame, contract: ModelContract) -> ClusterTrain
     is_pipeline = isinstance(getattr(pipeline, "steps", None), list) and pipeline.steps
     estimator: Any = pipeline.steps[-1][1] if is_pipeline else model
     n_clusters = getattr(estimator, "n_clusters", None)
-    X = split.train[list(spec.features)]
+    X = training_steps.features(split.train, spec)
     if n_clusters is not None and len(X) <= int(n_clusters):
         raise ValueError("clustering needs more training rows than clusters")
+    training_steps.fit_features(X, model.fit)
     with single_threaded():
-        model.fit(X)
         assignments = cluster_values(model, X)
         # sklearn-specific internals remain inside this adapter/task boundary.
         if is_pipeline and len(pipeline.steps) > 1:
@@ -320,10 +319,11 @@ def fit_clustering(frame: pd.DataFrame, contract: ModelContract) -> ClusterTrain
 def score_clustering(
     model: Clusterer, frame: pd.DataFrame, contract: ModelContract
 ) -> pd.DataFrame:
-    frame = normalize_scoring(frame, contract.dataset)
+    """Return cluster assignments in normalized key order without refitting."""
+    row_keys, columns = training_steps.scoring_inputs(frame, contract.dataset)
     return pd.DataFrame(
         {
-            "row_key": keys(frame, contract.dataset),
-            "cluster_id": cluster_values(model, frame[list(contract.dataset.features)]),
+            "row_key": row_keys,
+            "cluster_id": cluster_values(model, columns),
         }
     )

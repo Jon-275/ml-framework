@@ -1,7 +1,7 @@
 """The reserved panel must independently support each active tabular release."""
 
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -9,11 +9,12 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from ml_adapters.registry import ReleaseRegistry
-from ml_contracts import ModelContract, PromotionPolicy
+from ml_contracts import ModelContract, PromotionPolicy, RetrainingNotice
 from ml_delivery.demo import demo_model, demo_policy, synthetic_dataset
 from ml_delivery.public_data import freeze_public
 from ml_delivery.releases import freeze_reference, promote_run
 from ml_delivery.runner import run_experiment
+from ml_delivery.scheduling import Scheduler, ScheduleSpec
 from ml_framework.data import split_dataset
 
 
@@ -155,3 +156,102 @@ def test_one_class_consumed_without_fabricating_auc(tmp_path: Path) -> None:
     assert promote_run(tmp_path, model, policy, "fit") == receipt
     with pytest.raises(ValueError, match="already consumed"):
         promote_run(tmp_path, model, policy, "fit", "second")
+
+
+@pytest.mark.parametrize(
+    ("strategy", "case"),
+    [
+        ("entity", "returning"),
+        ("entity", "same-key"),
+        ("entity", "new"),
+        ("entity", "other-segment"),
+        ("temporal", "returning"),
+        ("random", "returning"),
+    ],
+)
+def test_incumbent_training_scope(tmp_path: Path, strategy: str, case: str) -> None:
+    """Change observation keys while controlling the full account and segment identity."""
+    from ml_framework.data import keys
+    from ml_framework.promotion_evidence import entity_keys
+
+    spec, old = synthetic_dataset(300)
+    spec = spec.model_copy(
+        update={
+            "primary_key": ("account_id", "observed_at"),
+            "entity_columns": ("account_id", "segment"),
+            "split": spec.split.model_copy(update={"strategy": strategy}),
+        }
+    )
+    new = old.copy()
+    new["observed_at"] += timedelta(days=1)
+    new["account_id"] += 10000
+    if case != "new":
+        # With seed 42 the sixth row by primary key is in random validation.
+        if strategy == "random":
+            new.loc[:4, "account_id"] -= 20000
+        i = {"entity": 0, "temporal": 180, "random": 5}[strategy]
+        new.loc[i, "account_id"] = 101
+        new.loc[i, "segment"] = "other" if case == "other-segment" else str(old.loc[101, "segment"])
+
+    if case == "same-key":
+        new.loc[0, "observed_at"] = old.observed_at.iloc[101]
+    train = split_dataset(old, spec).train
+    validation = split_dataset(new, spec).validation
+    shared_rows = set(keys(train, spec)).intersection(keys(validation, spec))
+    assert len(shared_rows) == int(case == "same-key")
+    if case != "new":
+        assert 101 in train.account_id.values and 101 in validation.account_id.values
+    shared = set(entity_keys(train, spec.entity_columns) or ()).intersection(
+        entity_keys(validation, spec.entity_columns) or ()
+    )
+    assert len(shared) == int(case in ("returning", "same-key"))
+    at = datetime(2022, 1, 1, tzinfo=UTC)
+    first = freeze_public(tmp_path, spec, old, {"version": 1}, at)["csv_snapshot"]
+    second = freeze_public(tmp_path, spec, new, {"version": 2}, at)["csv_snapshot"]
+    draft = demo_model(spec)
+    policy = demo_policy(10).model_copy(update={"bootstrap_resamples": 200})
+    run_experiment(tmp_path, draft, policy, first, "draft")
+    model = freeze_reference(tmp_path, draft, policy, "draft").model_copy(
+        update={"lifecycle": "active"}
+    )
+    run_experiment(tmp_path, model, policy, first, "initial")
+    prior = promote_run(tmp_path, model, policy, "initial")
+    assert prior.active and prior.activated and prior.holdout and prior.holdout.rows == 60
+    run_experiment(tmp_path, model, policy, second, "next")
+    if strategy == "entity" and shared:
+        notices: list[RetrainingNotice] = []
+
+        class Recorder:
+            def notify(self, notice: RetrainingNotice) -> None:
+                notices.append(notice)
+
+        due = at + timedelta(hours=9)
+        worker = Scheduler(tmp_path, clock=lambda: due, notifier=Recorder())
+        worker.register(
+            ScheduleSpec(
+                schedule_id="check",
+                model=model,
+                policy=policy,
+                source_snapshot=second,
+                starts_at=due,
+                timezone="UTC",
+            )
+        )
+        [alert] = worker.tick()
+        assert alert["state"] == "alert" and alert["code"] == "job_failed"
+        [notice] = notices
+        assert notice.final and notice.next_attempt_at is None
+        assert "fresh split" in notice.message and notice.message == alert["error"]
+        assert Scheduler(tmp_path, clock=lambda: due + timedelta(hours=1)).tick() == []
+        db = tmp_path / "control.sqlite"
+        for _ in range(2):
+            with pytest.raises(ValueError, match="incumbent training entities"):
+                promote_run(tmp_path, model, policy, "next")
+            assert ReleaseRegistry(db).active(model.model_id) == prior.active
+            assert promote_run(tmp_path, model, policy, "initial") == prior
+            with sqlite3.connect(db) as conn:
+                assert conn.execute("SELECT count(*) FROM release_events").fetchone() == (1,)
+                assert conn.execute("SELECT count(*) FROM reserved_claims").fetchone() == (60,)
+    else:
+        decision = promote_run(tmp_path, model, policy, "next")
+        assert decision.reference_evaluation is not None

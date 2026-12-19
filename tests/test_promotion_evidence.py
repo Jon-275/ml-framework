@@ -202,3 +202,123 @@ def test_a_panel_whose_every_resample_has_one_class_gives_no_evidence() -> None:
     assert promotion_evidence._estimate("roc_auc", 1, 3, 0.4, float("nan"), 0.05, 200) is None
     estimate = tabular_gain(policy, y, values, values[::-1].copy(), {"case": "tiny"})
     assert estimate is None or np.isfinite(estimate.lower_bound)
+
+
+def test_describe_ranking_from_recorded_draws() -> None:
+    from ml_framework.evidence import describe_promotion
+
+    policy = demo_policy().model_copy(update={"alpha": 0.025})
+    draws: list[int] = []
+    y = np.array([0.0, 1.0])
+    gain = tabular_gain(policy, y, y, 1 - y, {}, entities=["a", "b"], record_usable=draws.append)
+    assert gain and 0 < draws[0] < gain.resamples
+    a, b = _record(policy, "a", 1.0, 2), _record(policy, "b", 0.0, 2)
+    decision = assess_candidate(policy, a, b, decided_at=T0 + timedelta(days=4), gain=gain)
+    forged = gain.model_copy(update={"gain": 2.0})
+    altered = assess_candidate(policy, a, b, decided_at=decision.decided_at, gain=forged)
+    with pytest.raises(ValueError):
+        describe_promotion(policy, a, b, altered)
+    old = describe_promotion(policy, a, b, decision)
+    assert old.excluded_draws is None and old.sampling == "unknown" and old.lead_us is None
+    detail = describe_promotion(policy, a, b, decision, sampling="entity", usable=draws[0])
+    assert detail.weight == "panel" and detail.sampling == "entity" and detail.alpha == 0.025
+    assert detail.excluded_draws == gain.resamples - draws[0] and detail.events == 1
+    assert detail.direction == "candidate minus reference" and detail.baseline == b.artifact_sha256
+    assert detail != describe_promotion(policy, a, b, decision, sampling="row", usable=draws[0])
+    with pytest.raises(ValueError):
+        detail.require_match(detail)
+    for support in ({"events": 2}, {"units": 1}):
+        malformed = decision.model_copy(update={"gain": gain.model_copy(update=support)})
+        with pytest.raises(ValueError):
+            describe_promotion(policy, a, b, malformed)
+    for amount in (-1, 0, gain.resamples + 1):
+        with pytest.raises(ValueError):
+            describe_promotion(policy, a, b, decision, usable=amount)
+    with pytest.raises(ValueError):
+        describe_promotion(policy, b, a, decision)
+    with pytest.raises(ValueError):
+        describe_promotion(policy, a, b, decision.model_copy(update={"reference_sha256": "a" * 64}))
+
+
+def test_describe_forecast_series_and_exclusions() -> None:
+    from ml_contracts.forecast_evidence import (
+        ForecastEvaluationRecord,
+        ForecastFold,
+        SeriesForecastMetric,
+    )
+    from ml_framework.evidence import describe_promotion
+
+    policy = forecast_policy()
+
+    def record(sha: str, value: float) -> ForecastEvaluationRecord:
+        return ForecastEvaluationRecord(
+            model_id=policy.model_id,
+            run_id="run",
+            artifact_sha256=sha * 64,
+            policy_digest=policy.digest(),
+            panel_digest="c" * 64,
+            score=value,
+            expected_rows=8,
+            predicted_rows=8,
+            data_checks="passed",
+            artifact_checks="passed",
+            evaluated_at=T0 + timedelta(days=6),
+            excluded_zero_scale_series=("private-meter",),
+            folds=tuple(
+                ForecastFold(
+                    cutoff=T0 + timedelta(days=i),
+                    evaluation_start=T0 + timedelta(days=i + 1),
+                    evaluation_end=T0 + timedelta(days=i + 3),
+                    panel_digest="d" * 64,
+                    training_rows=10,
+                    series=tuple(
+                        SeriesForecastMetric(series_id=str(n), rows=n, scale=1.0, mase=value)
+                        for n in (1, 3)
+                    ),
+                )
+                for i in (0, 2)
+            ),
+        )
+
+    a, b = record("a", 1.0), record("b", 2.0)
+    gain = forecast_gain(policy, np.ones(2), np.full(2, 2.0), 8, {})
+    decision = assess_candidate(policy, a, b, decided_at=T0 + timedelta(days=7), gain=gain)
+    detail = describe_promotion(policy, a, b, decision)
+    assert detail.weight == detail.sampling == "series" and detail.units == 2
+    assert detail.events == detail.rows == 8 and detail.zero_scale_series == 1
+    assert detail.lead_us is None and "private-meter" not in detail.model_dump_json()
+
+
+def test_describe_rows_with_mixed_label_histories() -> None:
+    from ml_framework.evidence import describe_promotion
+
+    policy = demo_policy().model_copy(
+        update={"metric": "brier", "calibrated": True, "direction": "minimize"}
+    )
+    y = np.array([0.0, 1.0, 0.0, 1.0])
+    gain = tabular_gain(policy, y, y, 1 - y, {}, entities=["a", "a", "b", "b"])
+    a, b = _record(policy, "a", 0.0, 4), _record(policy, "b", 1.0, 4)
+    decision = assess_candidate(policy, a, b, decided_at=T0 + timedelta(days=4), gain=gain)
+    detail = describe_promotion(policy, a, b, decision, sampling="entity", horizon_days=1)
+    assert detail.rows == 4 and detail.units == detail.events == 2
+    assert detail.weight == "row" and detail.sampling == "entity"
+    assert detail.lead_us == (86400000000, 86400000000)
+    with pytest.raises(ValueError):
+        describe_promotion(policy, a, b, decision, sampling="row")
+
+
+def test_promotion_legacy_mean_rounding() -> None:
+    from ml_framework.evidence import describe_promotion
+
+    policy = public_policy(_bike_model())
+    y = np.zeros(300)
+    x = np.full(300, 100_000.0)
+    r = x.copy()
+    r[::3] += 1.01
+    a, b = (
+        _record(policy, k, score("mae", y, v), 300).model_copy(update={"task": "regression"})
+        for k, v in (("a", x), ("b", r))
+    )
+    gain = tabular_gain(policy, y, x, r, {})
+    decision = assess_candidate(policy, a, b, decided_at=T0 + timedelta(days=4), gain=gain)
+    assert describe_promotion(policy, a, b, decision, unit="usd").score_unit == "usd"

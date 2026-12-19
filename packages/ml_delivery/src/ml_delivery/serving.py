@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Literal, cast
 
 import pandas as pd
+from ml_adapters import authority
 from ml_adapters.artifacts import ArtifactStore
 from ml_adapters.control import coordinator_lock, model_job_lock
 from ml_adapters.predictions import PredictionStore
@@ -72,25 +73,14 @@ def score_active(
             pin = conn.execute(
                 "SELECT input_binding,active_json FROM scoring_pins WHERE run_id=?", [run_id]
             ).fetchone()
-            if pin:
-                if pin[0] != input_binding:
-                    raise ValueError("batch ID already pins different scoring inputs")
-                active = ActiveModel.model_validate_json(pin[1])
-            else:
-                current = conn.execute(
-                    (
-                        "SELECT generation,release_id,predecessor_id FROM active_models WHERE model_id=?"  # noqa: E501
-                    ),
-                    [model_id],
-                ).fetchone()
-                if current is None:
-                    raise ValueError("model has no active release")
-                active = ActiveModel(
-                    model_id=model_id,
-                    generation=current[0],
-                    release_id=current[1],
-                    predecessor_id=current[2],
-                )
+            current = registry.active(model_id, connection=conn)
+            active = ActiveModel.model_validate_json(pin[1]) if pin else current
+            if active is None:
+                raise ValueError("model has no active release")
+            if authority.enrolled(conn, model_id):
+                input_binding = canonical_digest([input_binding, active.digest()])
+            if pin and pin[0] != input_binding:
+                raise ValueError("batch ID already pins different scoring inputs")
             release = registry.authorized_release(model_id, active.release_id, conn=conn)
             if not pin:
                 conn.execute(

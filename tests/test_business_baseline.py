@@ -116,3 +116,11 @@ def test_reject_submicrosecond_score_and_label_times(row: Ranking | Outcome) -> 
     )
     with pytest.raises(ValueError, match="six fractional digits"):
         type(row).model_validate_json(raw)
+
+
+def test_legacy_ranking_receipts(tmp_path: Path) -> None:
+    # Frozen at fbbc745 before sharing the ranking and metrics helpers.
+    key = freeze_selection(tmp_path, PLAN)
+    assert key == "81062cb7e2583ecbfa8d26e7c40cda8649c5a9a8bc0bc670dfacab34238046eb"
+    result = review(tmp_path, key, LABELS, observed_through=END)
+    assert result.digest() == "7358410f6c9561138cb8ab51c51da0fcfbddd58ea23a0dab5c794ffc6893372c"

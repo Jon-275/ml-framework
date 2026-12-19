@@ -7,6 +7,7 @@ from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
 from ml_contracts import DatasetSpec, FeatureSpec
+from pydantic import ValidationError
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -105,6 +106,21 @@ def _rules(specs: tuple[FeatureSpec, ...]) -> list[tuple[str, Any]]:
     ]
 
 
+def validated_training_dataset(dataset: DatasetSpec) -> DatasetSpec:
+    """Recheck copied contracts before building a transformer or tabular plug-in.
+
+    A model_copy update can bypass validation, including agreement between the
+    embedded feature schema and its projected availability declarations.
+    """
+    try:
+        return DatasetSpec.model_validate(dataset)
+    except ValidationError:
+        raise ValueError(
+            "Invalid training dataset. Check feature availability, target separation "
+            "and schema agreement."
+        ) from None
+
+
 def make_preprocessor(dataset: DatasetSpec) -> ColumnTransformer:
     """Scale numeric features and one-hot encode text features, for training.
 
@@ -120,13 +136,14 @@ def make_preprocessor(dataset: DatasetSpec) -> ColumnTransformer:
     unchanged.
 
     Raises:
-        ValueError: a feature is neither numeric nor text.
+        ValueError: the dataset is invalid or a feature is neither numeric nor text.
     """
     from sklearn.compose import ColumnTransformer
     from sklearn.impute import SimpleImputer
     from sklearn.pipeline import Pipeline
     from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
+    dataset = validated_training_dataset(dataset)
     specs = dataset.feature_specs()
     embedded = dataset.feature_schema is not None
     numeric = tuple(spec for spec in specs if spec.dtype in ("integer", "float"))

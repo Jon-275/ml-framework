@@ -1,0 +1,91 @@
+{
+  "$id": "urn:ml-platform:contracts:history-recipe:0.1.0",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Freeze the source, ordered keys and features, both clocks and missing rules.\n\nThe v1 method admits a version only when its effective time and known time\nare both at or before the UTC cutoff. The latest effective time wins, then\nthe latest known time. A selected null is distinct from no eligible fact.",
+  "properties": {
+    "absent": {
+      "enum": [
+        "keep",
+        "reject"
+      ],
+      "title": "Absent",
+      "type": "string"
+    },
+    "entity_key": {
+      "items": {
+        "enum": [
+          "integer",
+          "string"
+        ],
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Entity Key",
+      "type": "array"
+    },
+    "features": {
+      "items": {
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Features",
+      "type": "array"
+    },
+    "kind": {
+      "const": "history-recipe",
+      "default": "history-recipe",
+      "title": "Kind",
+      "type": "string"
+    },
+    "method": {
+      "const": "point-in-time-v1",
+      "default": "point-in-time-v1",
+      "title": "Method",
+      "type": "string"
+    },
+    "null": {
+      "enum": [
+        "keep",
+        "reject"
+      ],
+      "title": "Null",
+      "type": "string"
+    },
+    "observation_key": {
+      "items": {
+        "enum": [
+          "integer",
+          "string"
+        ],
+        "type": "string"
+      },
+      "minItems": 1,
+      "title": "Observation Key",
+      "type": "array"
+    },
+    "schema_version": {
+      "const": "0.1.0",
+      "default": "0.1.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "source_revision": {
+      "maxLength": 2048,
+      "pattern": "\\S",
+      "title": "Source Revision",
+      "type": "string"
+    }
+  },
+  "required": [
+    "source_revision",
+    "observation_key",
+    "entity_key",
+    "features",
+    "absent",
+    "null"
+  ],
+  "title": "HistoryRecipe",
+  "type": "object"
+}

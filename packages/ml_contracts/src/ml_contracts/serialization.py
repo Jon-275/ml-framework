@@ -12,10 +12,13 @@ from .data import DatasetSpec, DataSnapshotRef
 from .errors import ErrorEnvelope
 from .features import FeatureSchema
 from .forecast_evidence import ForecastEvaluationRecord
+from .history import HistoryRecipe
 from .intake import DecisionSpec, FieldMapping, OperationsSpec, OutputSpec
+from .manifest import SnapshotManifest
 from .model import ForecastSpec, ModelContract
 from .prediction import PredictionRecord
 from .promotion import EvaluationRecord, PromotionDecision, PromotionPolicy
+from .simulation import SimulationInputs
 
 CONTRACT_TYPES: dict[str, type[ContractBase]] = {
     "decision-spec": DecisionSpec,
@@ -25,12 +28,15 @@ CONTRACT_TYPES: dict[str, type[ContractBase]] = {
     "model": ModelContract,
     "dataset": DatasetSpec,
     "forecast": ForecastSpec,
+    "simulation": SimulationInputs,
     "snapshot": DataSnapshotRef,
+    "snapshot-manifest": SnapshotManifest,
     "policy": PromotionPolicy,
     "evaluation": EvaluationRecord,
     "decision": PromotionDecision,
     "forecast-evaluation": ForecastEvaluationRecord,
     "feature-schema": FeatureSchema,
+    "history-recipe": HistoryRecipe,
     "prediction": PredictionRecord,
     "error": ErrorEnvelope,
 }
@@ -57,8 +63,18 @@ def load_contract(kind: str, payload: str | bytes) -> ContractBase:
     """
     if kind not in CONTRACT_TYPES:
         raise ValueError("unknown contract kind")
-    value = json.loads(payload, object_pairs_hook=_unique_object, parse_constant=_reject_constant)
-    return CONTRACT_TYPES[kind].model_validate_json(json.dumps(value, allow_nan=False))
+    try:
+        value = json.loads(
+            payload, object_pairs_hook=_unique_object, parse_constant=_reject_constant
+        )
+        return CONTRACT_TYPES[kind].model_validate_json(json.dumps(value, allow_nan=False))
+    except (ValueError, RecursionError, OverflowError):
+        if kind not in {"snapshot-manifest", "simulation"}:
+            raise
+    # Extra field names and decoder errors can include private source values.
+    if kind == "simulation":
+        raise ValueError("invalid simulation inputs, check source, paths and periods")
+    raise ValueError("invalid snapshot manifest")
 
 
 def schema_document(name: str, version: str | None = None) -> str:

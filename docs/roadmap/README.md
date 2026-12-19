@@ -1,0 +1,181 @@
+# ML Framework execution roadmap
+
+The goal for 1.0 is a local Python engine that three independent teams can install, use and audit.
+GTM must reproduce weekly rankings, finance must reconcile forecasts and scenarios, and a research
+analyst must replicate a predeclared study. Source adapters, policy and business decisions belong
+in consumers. Keep the statistical core independent of scheduling, delivery and operational state.
+
+## Where to start
+
+| To understand | Use |
+| --- | --- |
+| What each milestone delivers, its risks and how to recover | [Milestones](milestones.csv) |
+| What to do next, who owns it and what proves completion | [Tasks](tasks.csv) |
+| Who decides to release, what they check and how to roll back | [Releases](releases.csv) |
+| Which files passed locally and how to recover | [1.0.0 local decision](stable.md) |
+
+The [architecture review](../engine-review.md) and [test results](../engine-evidence.md)
+describe the starting point. Version 0.1.1 is the released baseline. M01 and M02 have local
+evidence. The assessment includes the engine changes, so the work sequence differs from commit order.
+
+From the repository root after `uv sync --locked`, use the project’s Python 3.12 environment.
+
+```sh
+uv run --locked python scripts/roadmap.py
+uv run --locked python scripts/roadmap.py --ready
+uv run --locked python scripts/roadmap.py --task M03b
+```
+
+The summary shows each version’s status, completed task count, remaining person-days and holds.
+Use `--ready` to choose work, then `--task` for the acceptance test, scope and dependencies.
+To see a milestone's full scope, filter the task register by its three-character ID prefix.
+
+Use the [analyst walkthroughs](../onboarding.md) to check an installation with synthetic data.
+
+See [release authority](authority.md) before enrolling a new local model.
+Use the [recovery runbook](reliability.md) to measure a workload on its host.
+
+## Automated acceptance for 0.3.0
+
+On December 19, 2026 UTC, the project owner removed the two manual exercises
+from the release requirements. We skipped analyst timing, usability observations
+and second-operator readback. Earlier records describe the original plan.
+
+The automated run at `f14efd4` passed 35 checks across the two exercises and
+the roadmap. In a synced checkout, run `devloop tasks verify --task automated-acceptance`
+to repeat the checks, including the updated release rules.
+
+- **M06c** checked both [extract assignments](../profile.md#facilitate-a-first-run).
+  The blocked freeze left no snapshot. The other extract produced 1,600 matching
+  keys, matching partitions and file hashes, and no operating authority.
+- **M08c** checked [two clean replays](../history.md#reproduce-a-backfill-independently).
+  Five of eight rows changed, including two timing-only corrections. The original
+  rows and 4/2/2 split matched after replay. Interrupted reads produced no report.
+
+Reopen the affected task and its dependents if a check fails. Human exercises
+remain optional. Storage decisions, consumer permissions and release receipts
+still require their own evidence.
+
+## Application decisions for 0.8.0
+
+The project owner closed M25c, M26c and M27c on December 19, 2026 UTC.
+The [decision record](pilots.md#application-dependencies) clears the way
+for M28c. The [local package checks](candidate.md) cover installation,
+upgrade, rollback and recovery for M28c and M24c. See the
+[1.0 decision](stable.md) for the subsequent release-scope waiver, operating
+policy and independent checks. Production use and publication require separate decisions.
+
+## Current decisions
+
+1. **Qualify 0.1.2.** The [local candidate](0.1.2.md) addresses scheduler conflicts,
+   validation across snapshots and comparison performance. Check the package and consumer
+   rehearsals before publication. Keep the current consumer version until its own review.
+2. **Check the 0.2 API.** The [independent budget replay](pilots.md) and
+   [consumer upgrade rehearsal](upgrade.md) passed locally. GTM needs a separate
+   dependency update. Check the [supported interfaces](interfaces.md) and
+   [workspace access policy](trust.md) before using the development packages.
+3. **Keep local operation simple.** The [scheduler trial](storage.md) favors SQLite for
+   one local operator. Compare [Mac measurements](storage.md#mac-reference-for-one-local-job) by data size. Shared scheduling
+   needs its own assessment. [Source reconciliation](../source-reconciliation.md) supports in-memory checks
+   and bounded snapshot publication. [Trace a snapshot to its source](../source-reconciliation.md#trace-a-snapshot-to-its-source)
+   to check its revision and controls. The [expense adapter](../source-reconciliation.md#qualify-a-consumer-adapter)
+   passed the same synthetic checks as CSV. See how to [correct invalid input](../import-and-export.md#correct-a-failed-inspection)
+   before you [check training coverage](../profile.md#check-training-coverage)
+   and [review withheld summaries](../profile.md#understand-withheld-summaries).
+   For historical inputs, [freeze a recipe and check a replay](../history.md#freeze-a-history-recipe).
+   Check [what each training fold learns](../history.md#check-training-transforms)
+   and [how to preserve times and IDs](../history.md#check-time-and-identity-boundaries).
+   A second operator can [reproduce a backfill](../history.md#reproduce-a-backfill-independently).
+4. **Declare the sampling unit.** The [sampling plan](sampling.md) covers the two
+   weighting rules and the [cluster interval](sampling.md#check-a-paired-cluster-interval).
+   [Reproduce the weighting reversal](pilots.md#reproduce-the-synthetic-comparison) with unequal histories.
+   Review the [coverage limits](sampling.md#m09b-coverage-results) and
+   [choose one primary comparison](inference.md) before seeing final outcomes.
+   [Check the weighting and baseline](../comparison.md#check-what-a-gain-means) before comparing gains.
+   [Freeze the search folds and budget](search.md) before fitting candidates.
+   [Trace one Ridge prediction](diagnostics.md) to its source fields.
+   [Compare scoring strategies](scaling.md) by workload size and hardware.
+   [Choose fiscal periods and signed closes](forecasting.md) for each forecast origin.
+   [Check calibration](../monitoring.md#check-calibration-on-later-outcomes) on separate final observations.
+   [Audit fixed-capacity lists](../business-baseline.md#audit-several-decision-dates) across decision dates.
+   [Review the assignment protocol](experiments.md) before interpreting a change in outcomes.
+   [Verify paired simulation inputs](simulation.md) before you
+   [compare terminal outcomes](simulation.md#compare-two-policies-on-shared-paths).
+   [Reconcile the simulated ledger](simulation.md#reconcile-a-synthetic-cash-flow-ledger) to check each balance.
+5. **Resolve saved models.** Check the [estimator inventory](estimators.md) before loading a provider.
+6. **Protect retries.** The [execution rules](execution.md) describe job leases,
+   notice delivery and crash recovery. Preserve these rules when separating planning
+   from execution. [Trace a saved experiment](storage.md#trace-a-saved-experiment)
+   before relying on a stored score.
+
+## Delivery sequence
+
+| Target | Main work | Decision before proceeding to release |
+| --- | --- | --- |
+| 0.1.2 | Comparison and correctness · M01–M03, M20a, M28a | Can we trust identity, replay and cost on the existing contract? |
+| 0.2.0 | APIs, storage and pilot designs · M04, M19d, M23a, M25a, M26a–b, M27a | Can a second consumer work with the minimal engine? |
+| 0.3.0 | Intake, features and lineage · M05–M08, M28b | Can we replay a historical decision after a correction? |
+| 0.4.0 | Inference and simulation · M09–M12, M27b | Do independent estimates agree, and when must we withhold inference? |
+| 0.5.0 | Training, forecasting and diagnostics · M13–M17, M25b | Can we train and select without consuming final evidence? |
+| 0.6.0 | Runtime, storage and monitoring · M18, M19a–c, M20b–c, M21 | Does scale justify added complexity with the same answers and recovery? |
+| 0.7.0 | Governance and recovery · M22, M23b–c, M24a–b | Who may operate and recover the local installation, at what scale? |
+| 0.8.0 | Application decisions · M25c, M26c, M27c | Has the owner cleared all three dependencies for qualification? |
+| 0.9.0 | Release candidate · M28c, M24c | Do supported installations survive upgrade and incident trials? |
+| 1.0.0 | Stable local engine · M28d | Are stable interfaces, support, restore and final artifacts signed off? |
+
+The [original milestones](../implementation-plan.md) and [evidence plan](../evidence-roadmap.md)
+retain their IDs. M25 covers the E5 field study. M06, M10, M17 and M21 cover E6 analyst adoption.
+M20, M23 and M24 assess E7 readiness. Enabling a managed service requires a separate decision.
+
+## What every change must include
+
+Use the [organization and clarity skill](../../.agents/skills/repo-clarity/SKILL.md) during
+design and review. Start with the [package map](../../README.md#repository-guide).
+
+- Before coding, identify the owner, affected callers and behavior to preserve.
+- Capture existing behavior before a refactor. For a fix, reproduce the failure first.
+- Update the guide with the code. Have a reviewer find the implementation and its tests,
+  run the example where applicable and explain the result. Resolve unclear names or missing
+  steps before marking the work Done.
+
+## Maintain the registers
+
+- Edit UTF-8 CSV in Git. Keep IDs stable and ordered. Append the next letter within a milestone
+  and increment its count when splitting a task. Redistribute estimates, update dependencies and
+  review scope changes together.
+- Every planning cycle, review holds and the next release first. P0 is critical, P1 core work and
+  P2 a lower-priority investigation or capability. Every row assigned to a release needs closure.
+  A documented no-go closes only a decision that explicitly allows it. A failed test stays open.
+- Choose one ready item per available owner. Record an agreed assignee and optional ISO target
+  (YYYY-MM-DD). Roles are proposed responsibilities. No staffing or calendar commitments are assumed.
+  Low and high are rough person-days including local tests and review. Totals include held work
+  and the full estimate for each unfinished item once. External waits and publication time are extra.
+  Re-estimate weekly using completed work, missed targets, dependency changes and remaining scope.
+- Edit status from Planned to Active to Review to Done. Ready and Waiting are calculated for Planned
+  rows from space-separated prerequisites. Active and Review require an assignee. Set Held with a
+  concrete unblock action in hold, then clear it when returning to Planned. Obtain permission before any field trial.
+- To close a task, verify its acceptance and record evidence in the same edit. Use local@commit
+  for a tested revision, review@record for a decision, drill@record for a recovery log or
+  pilot@record for independent readback. Use durable, non-sensitive identifiers. Keep date, reviewer,
+  exact inputs, commands, expected and actual results, exceptions and disposition in the cited record.
+  Reference controlled records without copying private data. The checker verifies format and
+  consistency only. A person must inspect each reference. Before publication, reopen invalid work
+  and reset affected descendants together. After publication preserve receipts and plan a correction.
+- Run `uv run --locked python scripts/roadmap.py --check` and `uv run --locked python -m pytest -q tests/test_roadmap.py`.
+  Review the diff for changed scope, sign-offs and estimates. Commit the updated registers.
+
+## Review and release
+
+Treat each item as one reviewable concern. Follow [AGENTS.md](../../AGENTS.md) for worktrees,
+Devloop tier planning, council design before risky changes, failing tests, local verification and
+independent review on the final revision. Split large changes before opening PRs. Keep handoffs local.
+Run focused checks while iterating, then full Devloop verification. Push only after local review and
+authorization, once per review round. Keep required checks. Record cumulative remote job seconds in
+ci_seconds and published review rounds in rounds per version. Blank means unknown. Include retries.
+
+Work can overlap across releases. A release enters Review only after all its work is Done and all
+earlier publications have receipts. Held flags a direct hold. Waiting covers other unfinished gates.
+The release owner checks the gate and rollback against the exact revision, then records
+`v0.1.2@abcdef1` (substitute the actual version and published Git revision) only after verifying
+the remote tag, release and downloaded files against their checksums. Recorded reflects the owner’s
+confirmation. This plan grants no authority to publish, write to live systems or upgrade consumers.

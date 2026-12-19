@@ -83,6 +83,8 @@ def test_interrupted_export(trained: tuple[Path, Path, RunResult], failures: lis
         gain = run.decision.gain
         assert gain and f"{gain.units} units" in brief and f"{gain.events} events" in brief
         assert f"lower bound {gain.lower_bound:.6g}" in brief
+        assert "linear" in brief and "capped" in brief and "candidate minus reference" in brief
+        assert run.baseline_sha256 in brief and "Horizon" in brief
         assert "attempted" in brief and "omitted" in brief and "usable" in brief
 
 
@@ -102,5 +104,44 @@ def test_stale_split(
     ).model_dump_json()
     monkeypatch.setattr(RunJournal, "completed", lambda *_: raw)
     with pytest.raises(ValueError, match="split"):
+        export_scores(w, d, "fit", tmp_path / "bad")
+    assert not (tmp_path / "bad").exists()
+
+
+@pytest.mark.parametrize(
+    "field", ["baseline_sha256", "panel_digest", "run_id", "lost_gain", "downgrade"]
+)
+def test_stale_evaluation(
+    trained: tuple[Path, Path, RunResult],
+    field: str,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from ml_contracts import assess_candidate
+
+    w, d, run = trained
+    if field == "baseline_sha256":
+        run = run.model_copy(update={field: "0" * 64})
+    elif field in ("lost_gain", "downgrade"):
+        version = "0.1.0" if field == "downgrade" else "0.2.0"
+        decision = run.decision.model_copy(
+            update=dict(
+                schema_version=version, gain=None, status="eligible", reason="better_candidate"
+            )
+        )
+        run = run.model_copy(update={"decision": decision})
+    else:
+        change = {field: "unrelated" if field == "run_id" else "0" * 64}
+        a, b = (record.model_copy(update=change) for record in (run.candidate, run.baseline))
+        decision = assess_candidate(
+            load_decision(d).policies[0],
+            a,
+            b,
+            decided_at=run.decision.decided_at,
+            gain=run.decision.gain,
+        )
+        run = run.model_copy(update={"candidate": a, "baseline": b, "decision": decision})
+    monkeypatch.setattr(RunJournal, "completed", lambda *_: run.model_dump_json())
+    with pytest.raises(ValueError):
         export_scores(w, d, "fit", tmp_path / "bad")
     assert not (tmp_path / "bad").exists()

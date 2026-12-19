@@ -83,6 +83,22 @@ class ControlTotal(Contract):
     expected: Annotated[str, Field(pattern=r"^-?[0-9]+(\.[0-9]+)?$")]
 
 
+class UnitMismatch(SafeValueError):
+    """Positions of invalid unit declarations in a structurally valid mapping."""
+
+    def __init__(self, positions: tuple[int, ...]) -> None:
+        """Give the operator bounded field references without echoing declared values."""
+        self.positions = positions
+        noun = "declaration" if len(positions) == 1 else "declarations"
+        fields = ", ".join(f"fields[{i}].unit" for i in positions[:10])
+        extra = f" and {len(positions) - 10} more" if len(positions) > 10 else ""
+        super().__init__(
+            f"Check {len(positions)} unit {noun} at {fields}{extra}. "
+            "Confirm source units with the owner. Match declared feature units "
+            "and use UTC for timestamps. No conversion occurs."
+        )
+
+
 class FieldMapping(Contract):
     """Column lineage, observation cutoff and expected input totals."""
 
@@ -121,13 +137,18 @@ class FieldMapping(Contract):
         if {f.column for f in self.fields} != set(columns):
             raise SafeValueError("map every dataset column exactly once")
         units = {f.name: f.unit for f in spec.feature_specs()}
-        for f in self.fields:
+        invalid_units = []
+        for index, f in enumerate(self.fields):
             if bool(f.available_at) != (f.column in spec.features):
                 raise SafeValueError("declare availability for every feature only")
-            if units.get(f.column) and f.unit != units[f.column]:
-                raise SafeValueError("mapped feature unit differs from the feature schema")
-            if not f.unit.strip() or (columns[f.column].dtype == "datetime" and f.unit != "UTC"):
-                raise SafeValueError("declare units and use UTC for timestamps")
+            if (
+                not f.unit.strip()
+                or (columns[f.column].dtype == "datetime" and f.unit != "UTC")
+                or (units.get(f.column) and f.unit != units[f.column])
+            ):
+                invalid_units.append(index)
+        if invalid_units:
+            raise UnitMismatch(tuple(invalid_units))
         evidence = {f.available_at for f in self.fields if f.available_at}
         if (evidence | {self.mature_at}) & {
             f.source for f in self.fields

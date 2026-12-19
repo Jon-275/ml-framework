@@ -4,16 +4,16 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ml-delivery"
-version = "0.1.1"
+version = "1.0.0"
 requires-python = ">=3.12,<3.13"
 license = "Apache-2.0"
-dependencies = ["ml-contracts>=0.1.1,<0.2", "ml-framework[tabular]>=0.1.1,<0.2", "ml-adapters[tabular]>=0.1.1,<0.2", "ml-http>=0.1.1,<0.2", "defusedxml>=0.7.1,<0.8"]
+dependencies = ["ml-contracts==1.0.0", "ml-framework[tabular]==1.0.0", "ml-adapters[tabular]==1.0.0", "ml-http==1.0.0", "defusedxml>=0.7.1,<0.8"]
 
 [project.scripts]
 ml-delivery = "ml_delivery.cli:main"
 
 [project.optional-dependencies]
-forecast = ["ml-framework[forecast]>=0.1.1,<0.2"]
+forecast = ["ml-framework[forecast]==1.0.0"]
 
 [tool.uv.sources]
 ml-contracts = { workspace = true }

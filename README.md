@@ -4,12 +4,18 @@ Train a model, compare it with a baseline and save the evidence behind the resul
 The framework runs locally with Python 3.12. It supports classification, regression,
 clustering and time series forecasting. GTM Toolkit is one consumer.
 
+[Try a comparison, training profile or historical replay](docs/onboarding.md) with synthetic data.
+
 ## Start with data quality
 
 For a new tabular dataset, [inspect the input and explore training rows](docs/profile.md).
 Resolve structural errors and reconcile counts before freezing. Run `profile-data`
 before fitting. Review missing features, entity coverage and class support while
 keeping later outcomes sealed. The demonstration below uses synthetic data.
+
+Already have predictions? [Compare two methods on matched observations](docs/comparison.md)
+using the engine alone. The [expense example](examples/compare_predictions.py) shows
+why a lower error can still leave too little evidence.
 
 ## Run a first model
 
@@ -32,20 +38,43 @@ review before anyone uses it to change a decision.
 - [Explore the model and policy examples](models/)
 - [Call the framework from Python](examples/binary_demo.py)
 
-## Package ownership
+## Repository guide
 
-| Package | Responsibility |
+Start with the package that owns the behavior you want to change.
+
+| Package and source | What belongs here |
 | --- | --- |
-| ml-contracts | Versioned inputs, outputs and validation |
-| ml-framework | Algorithms, preprocessing, fitting and evaluation |
-| ml-adapters | Storage and model artifacts |
-| ml-http | HTTP transport |
-| ml-delivery | Commands, jobs, scoring and release management |
+| [ml-contracts](packages/ml_contracts/src/ml_contracts/) | Shared input and output types, validation and schema versions |
+| [ml-framework](packages/ml_framework/src/ml_framework/) | Data preparation, training, forecasting and evaluation |
+| [ml-adapters](packages/ml_adapters/src/ml_adapters/) | Storage, snapshots and model files |
+| [ml-http](packages/ml_http/src/ml_http/) | HTTP requests, retries and timeouts |
+| [ml-delivery](packages/ml_delivery/src/ml_delivery/) | Commands, jobs, scoring and release management |
 
-Keep application-specific decisions in the consuming repository. The framework
-operates on local files and databases. Budget for one modeling job at a time.
+Keep business rules in the application that uses the framework. The framework runs
+on local files and databases. Plan for one modeling job at a time.
+
+- Put runnable examples in [examples](examples/) and sample configurations in [models](models/).
+- Put [contract tests](packages/ml_contracts/tests/) and [HTTP tests](packages/ml_http/tests/)
+  in their package directories. Use the root [tests](tests/) directory for all other tests,
+  including checks for [repository scripts](scripts/).
+- Use [the execution roadmap](docs/roadmap/README.md) to plan changes. The
+  [architecture review](docs/engine-review.md) explains the design and its
+  [measured limits](docs/engine-evidence.md). Use the [design and writing requirements](.agents/skills/repo-clarity/SKILL.md)
+  and follow [AGENTS.md](AGENTS.md) for local checks.
+
+## Evaluate a result
+
+- [Inspect a CSV file and export scores](docs/import-and-export.md)
+- [Reconstruct historical features](docs/history.md)
+- [Interpret repeated accounts and uncertainty](docs/entity-evidence.md)
+- [Compare a business rule at fixed capacity](docs/business-baseline.md)
+- [Backtest electricity demand](docs/demand-pilot.md)
+- [Review the evidence behind a decision](docs/review-workflow.md)
 
 ## Verify and distribute
+
+See the [local 1.0.0 package checks and support policy](docs/roadmap/stable.md)
+for verified files, upgrade guidance and recovery steps.
 
 ```sh
 uv run --locked python -m pytest -q -m 'not network'
@@ -83,18 +112,9 @@ Run `uv sync --locked` and `.venv/bin/python scripts/verify_install.py` to verif
 direct and source-archive builds. The report under `work/` records wheel hashes,
 package inventories, import time and peak memory on the current machine.
 
-## Review a decision
+## Operate a model
 
-- [Follow the rollout plan](docs/evidence-roadmap.md)
-- [Reconstruct historical features](docs/history.md)
-- [Interpret repeated accounts and uncertainty](docs/entity-evidence.md)
-- [Compare a business rule at fixed capacity](docs/business-baseline.md)
-- [Require a reserved tabular comparison for active contracts](docs/holdout.md)
+- [Check reserved outcomes before activation](docs/holdout.md)
 - [Check score drift and mature outcomes](docs/monitoring.md)
-- [Read the 0.1.1 upgrade notes](docs/release-0.1.1.md)
-
-- [Inspect CSV data and export classification scores](docs/import-and-export.md)
-- [Evaluate a frozen panel](docs/comparison.md)
-- [Read the evidence and compare results](docs/review-workflow.md)
-- [Backtest electricity demand](docs/demand-pilot.md)
 - [Simulate delivery and recovery](docs/staging-rehearsal.md)
+- [Read the 0.1.1 upgrade notes](docs/release-0.1.1.md)

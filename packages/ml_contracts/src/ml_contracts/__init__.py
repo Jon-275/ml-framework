@@ -19,6 +19,8 @@ from .features import (
     normalise_category,
 )
 from .forecast_evidence import ForecastEvaluationRecord, ForecastFold, SeriesForecastMetric
+from .history import HistoryRecipe
+from .manifest import Expectations, SnapshotManifest, SourceDeclaration
 from .model import AlgorithmSpec, ForecastSpec, ModelContract
 from .prediction import PredictionReason, PredictionRecord
 from .promotion import (
@@ -30,8 +32,9 @@ from .promotion import (
 )
 from .retraining import LogNotifier, RetrainingConfig, RetrainingNotice, RetrainingNotifier
 from .serialization import load_contract, schema_document
+from .simulation import SimulationInputs, match_simulation_inputs
 
-__version__ = "0.1.1"
+__version__ = "1.0.0"
 __all__ = [
     "AlgorithmSpec",
     "ColumnSpec",
@@ -39,6 +42,7 @@ __all__ = [
     "DataSnapshotRef",
     "DatasetSpec",
     "ErrorEnvelope",
+    "Expectations",
     "FeatureIssue",
     "FeatureSchema",
     "FeatureSpec",
@@ -47,6 +51,7 @@ __all__ = [
     "EvaluationRecord",
     "ForecastSpec",
     "GainEstimate",
+    "HistoryRecipe",
     "ForecastEvaluationRecord",
     "ForecastFold",
     "SeriesForecastMetric",
@@ -59,6 +64,9 @@ __all__ = [
     "RetrainingNotice",
     "RetrainingNotifier",
     "SafeValueError",
+    "SimulationInputs",
+    "SnapshotManifest",
+    "SourceDeclaration",
     "SplitSpec",
     "ValidatedFrame",
     "assess_candidate",
@@ -67,5 +75,6 @@ __all__ = [
     "feature_spec_for",
     "load_contract",
     "normalise_category",
+    "match_simulation_inputs",
     "schema_document",
 ]

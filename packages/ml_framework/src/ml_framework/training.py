@@ -8,10 +8,11 @@ from typing import cast
 import numpy as np
 import pandas as pd
 from ml_contracts import ModelContract
+from numpy.typing import NDArray
 
+from . import training_steps
 from .algorithms import Classifier, make_classifier, probabilities
-from .data import DatasetSplit, keys, normalize_scoring, split_dataset
-from .threads import single_threaded
+from .data import DatasetSplit, split_dataset
 
 
 @dataclass(frozen=True)
@@ -23,7 +24,15 @@ class BinaryTraining:
     baseline_score: float
 
 
+def _fit_classifier(contract: ModelContract, X: pd.DataFrame, y: NDArray[np.int64]) -> Classifier:
+    """Fit the feature pipeline and classifier on the supplied training rows only."""
+    model = make_classifier(contract.algorithm, contract.dataset)
+    training_steps.fit_features(X, lambda rows: model.fit(rows, y))
+    return model
+
+
 def fit_binary(frame: pd.DataFrame, contract: ModelContract) -> BinaryTraining:
+    """Fit the classifier and training prior, then compare validation average precision."""
     from sklearn.dummy import DummyClassifier
     from sklearn.metrics import average_precision_score
 
@@ -41,14 +50,12 @@ def fit_binary(frame: pd.DataFrame, contract: ModelContract) -> BinaryTraining:
         raise ValueError("training split requires both classes")
     if set(split.validation[spec.target].unique()) != {0, 1}:
         raise ValueError("validation split requires both classes for meaningful average precision")
-    model = make_classifier(contract.algorithm, spec)
-    X = split.train[list(spec.features)]
+    X = training_steps.features(split.train, spec)
     y = np.asarray(split.train[spec.target], dtype=np.int64)
-    with single_threaded():
-        model.fit(X, y)
+    model = _fit_classifier(contract, X, y)
     baseline = cast(Classifier, DummyClassifier(strategy="prior"))
     baseline.fit(X, y)
-    validation = split.validation[list(spec.features)]
+    validation = training_steps.features(split.validation, spec)
     observed = np.asarray(split.validation[spec.target], dtype=np.int64)
     score = float(average_precision_score(observed, probabilities(model, validation)))
     baseline_score = float(average_precision_score(observed, probabilities(baseline, validation)))
@@ -56,11 +63,12 @@ def fit_binary(frame: pd.DataFrame, contract: ModelContract) -> BinaryTraining:
 
 
 def score_binary(model: Classifier, frame: pd.DataFrame, contract: ModelContract) -> pd.DataFrame:
-    frame = normalize_scoring(frame, contract.dataset)
-    scores = probabilities(model, frame[list(contract.dataset.features)])
+    """Return positive probabilities and labels in normalized key order."""
+    row_keys, columns = training_steps.scoring_inputs(frame, contract.dataset)
+    scores = probabilities(model, columns)
     return pd.DataFrame(
         {
-            "row_key": keys(frame, contract.dataset),
+            "row_key": row_keys,
             "predicted_label": (scores >= 0.5).astype(np.int64),
             "probability": scores,
         }

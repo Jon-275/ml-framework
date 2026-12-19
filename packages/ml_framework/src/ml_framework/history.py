@@ -1,36 +1,23 @@
 """Reconstruct feature values known at historical decision times."""
 
-import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Annotated
 
+from ml_contracts import HistoryRecipe
 from ml_contracts.base import ColumnName, Contract, canonical_digest, distinct
-from pydantic import AfterValidator, AwareDatetime, BeforeValidator, ConfigDict, Field, TypeAdapter
+from pydantic import AfterValidator, ConfigDict, Field, TypeAdapter
+
+from .timestamps import EvidenceTime
 
 
 def _utc(value: datetime) -> datetime:
-    """Compare instants in UTC, including the repeated hour at a clock change."""
-    if getattr(value, "nanosecond", 0):
-        raise ValueError("history requires microsecond precision or coarser")
+    """Normalize historical times for ordering and joins."""
     return value.astimezone(UTC)
 
 
-def _precision(value: object) -> object:
-    """Reject fractional seconds the JSON datetime parser would truncate."""
-    if isinstance(value, str):
-        if not re.fullmatch(
-            r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?"
-            r"(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)",
-            value,
-        ):
-            raise ValueError("use ISO timestamps with timezone and at most six fractional digits")
-        return datetime.fromisoformat(value)
-    return value
-
-
-Time = Annotated[AwareDatetime, BeforeValidator(_precision), AfterValidator(_utc)]
+Time = Annotated[EvidenceTime, AfterValidator(_utc)]
 Text = Annotated[str, Field(pattern=r"\S")]
 Key = Annotated[tuple[Text | int, ...], Field(min_length=1)]
 
@@ -91,6 +78,16 @@ def build_history(
     """
     observations = tuple(Query.model_validate(q) for q in queries)
     records = tuple(Fact.model_validate(f) for f in facts)
+    return _select(observations, records, features, source_revision)
+
+
+def _select(
+    observations: tuple[Query, ...],
+    records: tuple[Fact, ...],
+    features: tuple[str, ...],
+    source_revision: str,
+) -> History:
+    """Join validated inputs and preserve the original full-input digest."""
     if not observations or not features:
         raise ValueError("supply observations and requested features")
     TypeAdapter(tuple[ColumnName, ...]).validate_python(features, strict=True)
@@ -134,3 +131,81 @@ def build_history(
         }
     )
     return History(tuple(rows[q.key] for q in observations), features, source_revision, digest)
+
+
+@dataclass(frozen=True)
+class RecipeHistory:
+    """Keep the original input evidence, selected facts and preparation identity."""
+
+    recipe: HistoryRecipe
+    history: History
+    selection_digest: str
+    digest: str
+
+
+def _check_key(key: Key, types: tuple[str, ...]) -> None:
+    """Compare each position without converting between numeric and text IDs."""
+    if len(key) != len(types) or any(
+        type(value) is not (int if kind == "integer" else str)
+        for value, kind in zip(key, types, strict=True)
+    ):
+        raise ValueError("key width or type differs from the history recipe")
+
+
+def _selection_digest(history: History, recipe: HistoryRecipe) -> str:
+    """Check missing rules on winners only and bind each slot to its observation."""
+    absent = null = 0
+    rows = []
+    for row in history.rows:
+        matches: list[str | None] = []
+        for fact in row.matches:
+            if fact is None:
+                absent += 1
+                matches.append(None)
+            else:
+                if fact.value is None:
+                    null += 1
+                matches.append(fact.digest())
+        rows.append(canonical_digest({"query": row.query.digest(), "matches": [*matches]}))
+    errors = []
+    if absent and recipe.absent == "reject":
+        errors.append(f"absent={absent}")
+    if null and recipe.null == "reject":
+        errors.append(f"null={null}")
+    if errors:
+        raise ValueError("history recipe rejected cells: " + ", ".join(errors))
+    return canonical_digest({"features": list(history.features), "rows": [*sorted(rows)]})
+
+
+def build_recipe_history(
+    queries: Iterable[Query],
+    facts: Iterable[Fact],
+    *,
+    recipe: HistoryRecipe,
+    source_revision: str,
+    expected_digest: str | None = None,
+) -> RecipeHistory:
+    """Reconstruct historical features under a frozen recipe.
+
+    Supply the revision observed by the reader. On replay, pass the previously
+    retained preparation digest. Invalid inputs, rejected cells and evidence
+    mismatches raise ValueError. Read errors propagate without a partial result.
+    """
+    recipe = HistoryRecipe.model_validate(recipe)
+    if not isinstance(source_revision, str) or source_revision != recipe.source_revision:
+        raise ValueError("source revision differs from the history recipe")
+    observations = tuple(Query.model_validate(q) for q in queries)
+    records = tuple(Fact.model_validate(f) for f in facts)
+    for query in observations:
+        _check_key(query.key, recipe.observation_key)
+        _check_key(query.entity, recipe.entity_key)
+    for record in records:
+        _check_key(record.entity, recipe.entity_key)
+    history = _select(observations, records, recipe.features, source_revision)
+    selection = _selection_digest(history, recipe)
+    digest = canonical_digest(
+        {"recipe": recipe.digest(), "input": history.digest, "selection": selection}
+    )
+    if expected_digest is not None and expected_digest != digest:
+        raise ValueError("history digest differs from retained evidence")
+    return RecipeHistory(recipe, history, selection, digest)

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Callable
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
@@ -20,6 +22,7 @@ from ml_contracts import (
 from ml_contracts.base import Digest, Identifier
 from pydantic import Field, model_validator
 
+from . import authority
 from .artifacts import ArtifactStore
 from .control import LeaseFence, RunJournal
 
@@ -256,13 +259,21 @@ class ReleaseRegistry:
             conn.execute("BEGIN")  # a read: the authoritative check is in apply
             fence.check(conn)
 
-    def active(self, model_id: str) -> ActiveModel | None:
+    def active(
+        self, model_id: str, *, connection: sqlite3.Connection | None = None
+    ) -> ActiveModel | None:
         """The active reference of ``model_id``, or ``None`` before its first activation."""
-        with self.journal._connect() as conn:
+        with self.journal._connect() if connection is None else nullcontext(connection) as conn:
+            if connection is None:
+                conn.execute("BEGIN")
+            elif not conn.in_transaction:
+                raise ValueError("Expected a registry transaction")
             row = conn.execute(
                 "SELECT generation,release_id,predecessor_id FROM active_models WHERE model_id=?",
                 [model_id],
             ).fetchone()
+            if authority.enrolled(conn, model_id):
+                authority.check_generation(conn, model_id, row)
             return (
                 None
                 if row is None
@@ -313,6 +324,17 @@ class ReleaseRegistry:
             raise ValueError("Release lacks an activation record. Restore a verified version.")
         release = Release.model_validate_json(row[0])
         receipt = _read_reserved(conn, ReleaseReceipt.model_validate_json(row[1]))
+        if authority.enrolled(conn, model_id):
+            pin = authority.spent(conn, model_id, receipt.operation_id)
+            if (
+                pin.action != "comparison"
+                or pin.model != release.model.digest()
+                or pin.artifact != release.artifact_sha256
+                or pin.run_id != release.evaluation.run_id
+                or pin.snapshot_id != release.snapshot_id
+                or pin.policy != release.evaluation.policy_digest
+            ):
+                raise ValueError("Release does not match original approval")
         baseline = release.model.activation_baseline()
         root = conn.execute(
             """SELECT payload FROM release_events
@@ -496,6 +518,9 @@ class ReleaseRegistry:
         binding: str,
         expected: ActiveModel | None,
         *,
+        runtime: Callable[[], str] | None = None,
+        change: authority.Change | None = None,
+        reviewer: str | None = None,
         recomputed: bool = False,
         claims: tuple[str, ...] = (),
         fence: LeaseFence | None = None,
@@ -546,21 +571,36 @@ class ReleaseRegistry:
             )
             if model_id is None:
                 raise ValueError("release receipt has no model identity")
-            row = conn.execute(
-                "SELECT generation,release_id,predecessor_id FROM active_models WHERE model_id=?",
-                [model_id],
-            ).fetchone()
-            observed = (
-                None
-                if row is None
-                else ActiveModel(
-                    model_id=model_id, generation=row[0], release_id=row[1], predecessor_id=row[2]
-                )
-            )
+            observed = self.active(model_id, connection=conn)
             if observed != expected:
                 raise ValueError("active generation changed during comparison")
             if receipt.action != "rollback" and not recomputed:
                 raise ValueError("New decisions must come from the comparison service")
+            if authority.enrolled(conn, model_id):
+                if change is None or runtime is None:
+                    raise ValueError("This operation requires approval")
+                target = receipt.candidate
+                if receipt.action == "rollback" and receipt.active:
+                    target = self.authorized_release(model_id, receipt.active.release_id, conn=conn)
+                if target is None or target.model.model_id != model_id:
+                    raise ValueError("Missing reviewed target")
+                fresh = authority.proposal(
+                    conn,
+                    target.model,
+                    receipt.operation_id,
+                    runtime(),
+                    target.evaluation.run_id if receipt.action == "comparison" else None,
+                )
+                if (
+                    fresh != change
+                    or target.artifact_sha256 != fresh.artifact
+                    or target.evaluation.policy_digest != fresh.policy
+                ):
+                    raise ValueError("The reviewed release changed")
+                authority.verify_history(conn, self.journal.database.parent, fresh)
+                authority.check(conn, fresh, reviewer, spend=True)
+            elif change is not None:
+                raise ValueError("Missing enrollment")
             guarded = _guarded_models(conn)
             if receipt.activated and model_id in guarded:
                 target = receipt.candidate

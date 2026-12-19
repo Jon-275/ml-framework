@@ -1,0 +1,11 @@
+97168f8fc6708348d6b92625389ab654f93e7685e36ff9c6b73825892d4e3270  constraints.txt
+f6d644eb494048cb7056ff5df84d23614e082ae4474e5d495494e7f71192ecdb  direct/ml_adapters-1.0.0-py3-none-any.whl
+a27dc2ca8d2f106fd3c894b747bdb9789f3b45e863092ac6a4598a2fa269bcea  direct/ml_contracts-1.0.0-py3-none-any.whl
+cb30769169f56109712067719095bc04b3ad911c587530a81ffaa9525bd45bd6  direct/ml_delivery-1.0.0-py3-none-any.whl
+b074676d9f87f82edd0d933822855d52f07a131281184f5412feb2f3a7e7aaf4  direct/ml_framework-1.0.0-py3-none-any.whl
+b66b15e232e4e4335837f6499fb68f6e79ef3bfce6d48a40885768b129e0062a  direct/ml_http-1.0.0-py3-none-any.whl
+2bfb19399ad49475d43bf53082ed28081fc27a1c7d77ef4a1153934b5709189e  direct/ml_adapters-1.0.0.tar.gz
+e6e500ff52562b3d4b4f31a18c76369928f6047c81b18b92a8b66350a02fc959  direct/ml_contracts-1.0.0.tar.gz
+58128065e1ff898ec24e6db82cb907e0a847de6823a229bdf198f3d3fdf10f2a  direct/ml_delivery-1.0.0.tar.gz
+8a4c48ee76a5e408994152bf3e9b01dfebfe7243eb7fd1cb4f63f6aa59b9369b  direct/ml_framework-1.0.0.tar.gz
+866914af504fb602003392fa14d57783ac3e73bd4e48965cfcf5495423d57277  direct/ml_http-1.0.0.tar.gz

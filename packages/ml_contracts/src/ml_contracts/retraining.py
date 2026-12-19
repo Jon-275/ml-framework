@@ -287,13 +287,20 @@ def deliver(
             return _undelivered(notice, error)
         return None
     errors: list[Exception] = []
+    completed = False
 
     def send() -> None:
         """Call the notifier, keeping any error for the waiting caller."""
+        nonlocal completed
         try:
             notifier.notify(notice)
         except Exception as error:  # handed to the caller below
             errors.append(error)
+        except BaseException:
+            # Only the child thread translates abnormal exits. Caller interrupts propagate.
+            errors.append(RuntimeError("notifier thread exited without completing"))
+        else:
+            completed = True
 
     worker = threading.Thread(target=send, name=f"notify-{notice.job_id}", daemon=True)
     worker.start()
@@ -302,7 +309,10 @@ def deliver(
         return _undelivered(
             notice, TimeoutError(f"the notifier did not return within {timeout:g} s")
         )
-    return _undelivered(notice, errors[0]) if errors else None
+    if completed:
+        return None
+    failure = errors[0] if errors else RuntimeError("notifier thread exited without completing")
+    return _undelivered(notice, failure)
 
 
 def _undelivered(notice: RetrainingNotice, error: BaseException) -> str:

@@ -1,0 +1,162 @@
+# Try the engine on synthetic data
+
+Use a reviewed development checkout with Python 3.12 and uv. On macOS,
+install the OpenMP runtime with `brew install libomp`. Use a private local
+directory without credentials. From the repository root, run
+`uv sync --locked`. Stop if setup fails. Run the blocks for your chosen
+task in the same shell. The first and third tasks work in memory. The
+second writes a temporary workspace that you retain for inspection.
+
+These examples use the 0.2.0.dev0 packages together. Keep any 0.1.1
+environment with its original workspace. Follow the [upgrade rehearsal](roadmap/upgrade.md)
+before changing a consumer. None of these checks authorizes a release.
+
+## Compare two sets of predictions
+
+Use the engine for a development comparison. When migrating from
+`ml_delivery.assessment`, import `compare` from `ml_framework.assessment`.
+Keep sealed evaluations and reserved outcomes in the delivery workflow.
+
+```sh
+.venv/bin/python -BI - <<'PY'
+from ml_framework.assessment import compare, example, inspect_report
+
+plan, rows = example()
+try:
+    inspect_report(plan, rows, "0" * 64)
+except ValueError as error:
+    print(error)
+else:
+    raise RuntimeError("Unexpected digest accepted")
+
+retained = "eca989ae037fd44be17a0d73303b9ceb09d41d6003d2e1fe3ddbd644ec35e482"
+result = inspect_report(plan, rows[::-1], retained)
+print(result.rows, result.units, result.gain, result.blockers)
+print(compare(plan, rows) == result)
+PY
+```
+
+Expect `assessment digest mismatch`, then `12 6 0.2275 ()` and `True`.
+The example pairs 12 predictions across six equally weighted entities.
+Mean Brier loss falls from 0.25 to 0.0225 with no blockers. The second
+read uses the [retained example digest](comparison.md) and reversed rows.
+For a real mismatch, restore the original plan, predictions, versions and
+recorded digest. Never derive the expected digest from the suspect report.
+
+## Profile the training rows
+
+Create a private workspace for ten synthetic renewals. Run each command
+only after the preceding one succeeds.
+
+```sh
+w=$(mktemp -d)
+tool=.venv/bin/ml-delivery
+"$tool" --workspace "$w" init --example renewal-review --rows 10
+d="$w/decisions/renewal-review"
+"$tool" --workspace "$w" inspect-data --mapping "$d/fields.json" --input "$d/example.csv"
+```
+
+Check for ten valid rows and no issues. Inspection can report problems
+even when the command exits successfully. Stop and correct those first.
+
+```sh
+"$tool" --workspace "$w" freeze-data --mapping "$d/fields.json" --input "$d/example.csv" --snapshot train
+"$tool" --workspace "$w" profile-data --snapshot train --task classification --group-by usage
+```
+
+The second command exits with code 2 and reports `INVALID_INPUT` for
+`group_by`. Usage is numeric. A breakdown needs a suitable string or
+boolean field. Omit grouping to inspect the same snapshot.
+
+```sh
+"$tool" --workspace "$w" profile-data --snapshot train --task classification
+```
+
+Expect six training rows, two validation rows, two audit rows and zero
+purged rows. `issue_counts` shows two warnings, zero blockers and two
+withheld summaries. `coverage.withheld` counts one withheld table
+separately. `authorized` is false. When migrating a report from whole-file
+summaries, use these training counts and the recorded split digest.
+Show missing statistics as unavailable. Do not replace them with zero.
+Keep the workspace private. See [coverage and suppression](profile.md).
+
+## Replay a correction
+
+When moving from `build_history` to `build_recipe_history`, keep the
+old history digest. Record the new preparation digest separately. It
+also covers the selection rules and the matched facts.
+
+```sh
+.venv/bin/python -BI - <<'PY'
+from datetime import UTC, datetime
+from ml_contracts import HistoryRecipe
+from ml_framework.history import Fact, Query, build_history, build_recipe_history
+
+key = ("west", "0042")
+start = datetime(2025, 1, 1, tzinfo=UTC)
+queries = [Query(key=(d,), entity=key, cutoff=start.replace(day=d)) for d in (3, 5)]
+facts = [
+    Fact(entity=key, feature="sessions", effective_at=start,
+         known_at=start.replace(day=d), value=v)
+    for d, v in [(2, 10), (5, 18)]
+]
+recipe = HistoryRecipe(
+    source_revision="usage-v3", observation_key=("integer",),
+    entity_key=("string", "string"), features=("sessions",),
+    absent="reject", null="keep",
+)
+retained = "36d7e58cff952973df1fcddeea8661e3dc0251083ae191d822b8ce75c33a075c"
+
+def replay(version):
+    return build_recipe_history(
+        queries, facts, recipe=recipe, source_revision=version, expected_digest=retained
+    )
+
+try:
+    replay("usage-v4")
+except ValueError as error:
+    print(error)
+else:
+    raise RuntimeError("Unexpected revision accepted")
+
+original = build_history(queries, facts, features=recipe.features, source_revision="usage-v3")
+restored = replay("usage-v3")
+print(restored.history == original)
+print([row.matches[0].value for row in restored.history.rows])
+PY
+```
+
+Expect `source revision differs from the history recipe`, then `True`
+and `[10, 18]`. The January 5 correction was unknown on January 3.
+The example retains the original inputs in memory. In an application,
+reopen the matching source and queries. Pass the revision the reader
+reports. Never relabel a different extract to make it pass.
+See [historical evidence and replay](history.md#check-a-replay).
+
+## Check fresh installations
+
+For release rehearsals, reuse the `inspection.json` printed by
+`.venv/bin/python scripts/verify_install.py` for the same revision.
+Use its absolute parent directory as `build` below. Each test runs
+with the installed interpreter. Use the reviewed test file from this checkout.
+
+```sh
+(
+set -eu
+for mode in direct rebuilt; do
+    "$build/$mode-engine/bin/python" -BI tests/test_onboarding.py EngineExamples
+    "$build/$mode-tabular/bin/python" -BI tests/test_onboarding.py ProfileExample
+done
+)
+```
+
+Require four successful test runs. Each engine run checks two cases.
+Each tabular run checks one. A failed command or missing result leaves
+the rehearsal incomplete.
+
+On December 19, 2026 UTC, the [local walkthrough checks](../tests/test_onboarding.py)
+at `f33cbfb` passed twice, once per build type. They used clean installs
+from `64c1cdc`, with no changes to the five package trees, lock or
+installer between revisions. All three expected refusals and remedies
+matched, and profiling left both snapshot files unchanged. This automated
+check leaves the timed analyst trial and independent backfill review open.

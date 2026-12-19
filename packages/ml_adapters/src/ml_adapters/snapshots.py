@@ -5,18 +5,21 @@ from __future__ import annotations
 import hashlib
 import os
 import re
-import shutil
+import stat
 import tempfile
+from collections.abc import Generator
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from itertools import batched
 from pathlib import Path
-from typing import Literal
 
+import duckdb
 import pandas as pd
-from ml_contracts import Contract, DatasetSpec, DataSnapshotRef
-from ml_contracts.base import Digest
+import pyarrow as pa
+from ml_contracts import DatasetSpec, DataSnapshotRef, Expectations, load_contract
+from ml_contracts import SnapshotManifest as SnapshotManifest
 from ml_contracts.cli_convention import make_envelope
-from ml_contracts.csv_format import parse_csv
+from ml_contracts.csv_format import iter_csv, parse_csv
 from ml_contracts.errors import ErrorEnvelope
 from ml_framework.data import DataSource, normalize, table_digest
 
@@ -24,6 +27,7 @@ from .duckdb_store import connect_duckdb
 
 #: How many saved ids a not-found message lists.
 _LISTED = 10
+_SNAPSHOT_ID = re.compile(r"[a-z][a-z0-9_.-]{0,127}")
 
 
 class SnapshotNotFoundError(FileNotFoundError):
@@ -85,6 +89,30 @@ class FileSource:
     path: Path
     encoding: str = "utf-8"
 
+    def batches(self, spec: DatasetSpec, *, batch_size: int) -> Generator[pd.DataFrame, None, None]:
+        """Stream provisional CSV records. Discard all batches on any failure."""
+        if type(batch_size) is not int or batch_size <= 0 or self.path.suffix != ".csv":
+            raise ValueError("expected a CSV source and positive batch size")
+        names = [c.name for c in spec.columns]
+        try:
+            with self.path.open("rb") as stream:
+                before = os.fstat(stream.fileno())
+                rows = iter_csv(stream, encoding=self.encoding, columns=names)
+                for batch in batched(rows, batch_size):
+                    cells = [[row[k] or None for k in names] for row in batch]
+                    yield pd.DataFrame(cells, columns=names, dtype=object)
+                after = os.fstat(stream.fileno())
+                if (
+                    before.st_size != after.st_size
+                    or before.st_mtime_ns != after.st_mtime_ns
+                    or before.st_ctime_ns != after.st_ctime_ns
+                ):
+                    raise ValueError("source changed during read")
+            return
+        except (OSError, LookupError, ValueError, OverflowError):
+            pass
+        raise ValueError("CSV batch read failed")
+
     def read(self, spec: DatasetSpec) -> pd.DataFrame:
         """The file's rows, checked and typed by ``spec``.
 
@@ -114,6 +142,27 @@ class DuckDBSource:
     database: Path
     table: str
 
+    def batches(self, spec: DatasetSpec, *, batch_size: int) -> Generator[pd.DataFrame, None, None]:
+        """Read provisional Arrow batches without rounding decimals through floats."""
+        if type(batch_size) is not int or batch_size <= 0:
+            raise ValueError("expected a positive batch size")
+        table = identifier(self.table)
+        settings = {"enable_external_access": False, "python_enable_replacements": False}
+        try:
+            with connect_duckdb(self.database, read_only=True, config=settings) as connection:
+                cursor = connection.execute(f"SELECT * FROM {table}")
+                # DuckDB 1.4 exposes the Arrow reader under its earlier name.
+                read = getattr(cursor, "to_arrow_reader", None) or cursor.fetch_record_batch
+                with read(batch_size) as reader:
+                    if sorted(reader.schema.names) != sorted(c.name for c in spec.columns):
+                        raise ValueError("unexpected columns")
+                    for batch in reader:
+                        yield pd.DataFrame(batch.to_pylist(), dtype=object)
+            return
+        except (duckdb.Error, pa.ArrowException, OSError, ValueError, OverflowError, LookupError):
+            pass
+        raise ValueError("DuckDB batch read failed")
+
     def read(self, spec: DatasetSpec) -> pd.DataFrame:
         table = identifier(self.table)
         with connect_duckdb(self.database, read_only=True) as connection:
@@ -130,30 +179,32 @@ def replace_source(database: Path, table: str, frame: pd.DataFrame, spec: Datase
         connection.execute(f"CREATE OR REPLACE TABLE {table_sql} AS SELECT * FROM _source_frame")  # nosec B608 - validated by identifier()
 
 
-class SnapshotManifest(Contract):
-    kind: Literal["snapshot-manifest"] = "snapshot-manifest"
-    spec: DatasetSpec
-    reference: DataSnapshotRef
-    logical_digest: Digest
-
-
 class SnapshotStore:
     def __init__(self, root: Path):
         self.root = root.resolve()
         self.root.mkdir(parents=True, exist_ok=True)
 
     def _directory(self, snapshot_id: str) -> Path:
-        if re.fullmatch(r"[a-z][a-z0-9_.-]{0,127}", snapshot_id) is None:
+        if _SNAPSHOT_ID.fullmatch(snapshot_id) is None:
             raise ValueError("invalid snapshot ID")
         return self.root / snapshot_id
 
     def snapshot_ids(self) -> tuple[str, ...]:
         """The ids of the snapshots saved in this store, sorted."""
-        if not self.root.is_dir():
+        try:
+            directories = list(self.root.iterdir())
+        except FileNotFoundError:
             return ()
-        return tuple(
-            sorted(path.parent.name for path in self.root.glob("*/manifest.json") if path.is_file())
-        )
+        names = []
+        for directory in directories:
+            if _SNAPSHOT_ID.fullmatch(directory.name):
+                try:
+                    mode = (directory / "manifest.json").stat().st_mode
+                except (FileNotFoundError, NotADirectoryError):
+                    continue
+                if stat.S_ISREG(mode):
+                    names.append(directory.name)
+        return tuple(sorted(names))
 
     def load(self, snapshot_id: str) -> tuple[SnapshotManifest, pd.DataFrame]:
         """The manifest and verified rows of snapshot ``snapshot_id``.
@@ -163,20 +214,9 @@ class SnapshotStore:
             ValueError: the id is invalid, or the saved bytes or rows do not
                 match the manifest.
         """
-        directory = self._directory(snapshot_id)
-        try:
-            raw = (directory / "manifest.json").read_bytes()
-        except FileNotFoundError:
-            raise SnapshotNotFoundError(snapshot_id, self.root, self.snapshot_ids()) from None
-        manifest = SnapshotManifest.model_validate_json(raw)
+        manifest = self._manifest(snapshot_id)
         reference = manifest.reference
-        if reference.snapshot_id != snapshot_id or reference.artifact_ref != "data.parquet":
-            raise ValueError("snapshot manifest identity mismatch")
-        if reference.dataset_digest != manifest.spec.digest():
-            raise ValueError("snapshot schema digest mismatch")
-        path = directory / "data.parquet"
-        if sha256_file(path) != reference.content_sha256:
-            raise ValueError("snapshot bytes do not match manifest")
+        path = self._directory(snapshot_id) / reference.artifact_ref
         frame = FileSource(path).read(manifest.spec)
         if (
             len(frame) != reference.row_count
@@ -184,6 +224,24 @@ class SnapshotStore:
         ):
             raise ValueError("snapshot logical rows do not match manifest")
         return manifest, frame
+
+    def _manifest(self, snapshot_id: str) -> SnapshotManifest:
+        """Verify identity, schema and file bytes before either form of row verification."""
+        directory = self._directory(snapshot_id)
+        try:
+            raw = (directory / "manifest.json").read_bytes()
+        except FileNotFoundError:
+            raise SnapshotNotFoundError(snapshot_id, self.root, self.snapshot_ids()) from None
+        manifest = load_contract("snapshot-manifest", raw)
+        if not isinstance(manifest, SnapshotManifest):
+            raise ValueError("unexpected manifest type")
+        reference = manifest.reference
+        if reference.snapshot_id != snapshot_id:
+            raise ValueError("snapshot manifest identity mismatch")
+        path = directory / "data.parquet"
+        if sha256_file(path) != reference.content_sha256:
+            raise ValueError("snapshot bytes do not match manifest")
+        return manifest
 
     def freeze(
         self,
@@ -205,37 +263,70 @@ class SnapshotStore:
         if destination.exists():
             previous, _ = self.load(snapshot_id)
             if (
+                previous.expectations,
                 previous.logical_digest,
                 previous.spec.digest(),
                 previous.reference.source_version,
                 previous.reference.preparation_revision,
                 previous.reference.as_of,
-            ) != (logical, spec.digest(), source_version, preparation_revision, as_of):
+            ) != (None, logical, spec.digest(), source_version, preparation_revision, as_of):
                 raise ValueError("snapshot ID already binds different data or lineage")
             return previous
-        stage = Path(tempfile.mkdtemp(prefix=".snapshot-", dir=self.root))
-        try:
-            parquet = stage / "data.parquet"
-            frame.to_parquet(parquet, engine="pyarrow", index=False)
-            reference = DataSnapshotRef(
-                snapshot_id=snapshot_id,
-                dataset_digest=spec.digest(),
-                content_sha256=sha256_file(parquet),
-                artifact_ref="data.parquet",
-                source_version=source_version,
-                preparation_revision=preparation_revision,
-                as_of=as_of,
-                extracted_at=datetime.now(UTC),
-                row_count=len(frame),
+        with tempfile.TemporaryDirectory(prefix=".snapshot-", dir=self.root) as scratch:
+            stage = Path(scratch) / "ready"
+            stage.mkdir(mode=0o700)
+            frame.to_parquet(stage / "data.parquet", engine="pyarrow", index=False)
+            return self._publish(
+                stage,
+                spec,
+                snapshot_id,
+                logical,
+                len(frame),
+                source_version,
+                preparation_revision,
+                as_of,
             )
+
+    def _publish(
+        self,
+        stage: Path,
+        spec: DatasetSpec,
+        snapshot_id: str,
+        logical: str,
+        count: int,
+        source_version: str,
+        preparation_revision: str,
+        as_of: datetime,
+        expectations: Expectations | None = None,
+    ) -> SnapshotManifest:
+        """Publish only the finished pair. Even older catalogs cannot see nested stages."""
+        destination = self._directory(snapshot_id)
+        parquet = stage / "data.parquet"
+        reference = DataSnapshotRef(
+            snapshot_id=snapshot_id,
+            dataset_digest=spec.digest(),
+            content_sha256=sha256_file(parquet),
+            artifact_ref="data.parquet",
+            source_version=source_version,
+            preparation_revision=preparation_revision,
+            as_of=as_of,
+            extracted_at=datetime.now(UTC),
+            row_count=count,
+        )
+        if expectations is None:
             manifest = SnapshotManifest(spec=spec, reference=reference, logical_digest=logical)
-            (stage / "manifest.json").write_text(manifest.model_dump_json(indent=2) + "\n")
-            # Flush both files before publishing the directory in the same filesystem.
-            for path in (parquet, stage / "manifest.json"):
-                with path.open("rb") as stream:
-                    os.fsync(stream.fileno())
-            os.rename(stage, destination)
-        finally:
-            if stage.exists():
-                shutil.rmtree(stage)
+        else:
+            manifest = SnapshotManifest(
+                schema_version="0.2.0",
+                spec=spec,
+                reference=reference,
+                logical_digest=logical,
+                expectations=expectations,
+            )
+        (stage / "manifest.json").write_text(manifest.model_dump_json(indent=2) + "\n")
+        # Flush both files before publishing the directory in the same filesystem.
+        for path in (parquet, stage / "manifest.json"):
+            with path.open("rb") as stream:
+                os.fsync(stream.fileno())
+        os.rename(stage, destination)
         return manifest

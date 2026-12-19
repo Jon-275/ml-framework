@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal, localcontext
@@ -12,6 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
+from ml_adapters.batch_snapshots import stage_snapshot
 from ml_adapters.control import RunJournal, coordinator_lock
 from ml_adapters.predictions import PredictionStore
 from ml_adapters.snapshots import SnapshotManifest, SnapshotStore
@@ -28,6 +30,7 @@ from ml_contracts.features import FeatureSpec
 from ml_contracts.intake import DecisionSpec, FieldMapping, OperationsSpec, OutputSpec
 from ml_framework.data import keys, normalize, row_key, scalar, split_dataset
 from ml_framework.outputs import prediction_digest
+from ml_framework.reconciliation import BatchSource, Expectations, SourceDeclaration
 
 from .intake_example import init_decision
 
@@ -38,6 +41,7 @@ __all__ = [
     "init_decision",
     "load_decision",
     "plan_decision",
+    "freeze_batches",
     "freeze_data",
     "inspect_data",
     "export_scores",
@@ -158,6 +162,11 @@ class _Inspected:
         return normalize(self.frame, spec)
 
 
+def _issue_counts(issues: list[dict[str, object]]) -> dict[str, int]:
+    """Count listed findings once each. The truncation marker is metadata."""
+    return dict(Counter(str(i["code"]) for i in issues if i["code"] != "CSV_TOO_MANY_ISSUES"))
+
+
 def _inspect(source: Path, m: FieldMapping) -> _Inspected:
     """Accumulate row-level issues without returning cell contents."""
     spec = m.dataset
@@ -180,7 +189,7 @@ def _inspect(source: Path, m: FieldMapping) -> _Inspected:
         for problem in err.issues:
             issue(
                 problem.row,
-                str(problem.column),
+                str(problem.column) if problem.column is not None else "file",
                 problem.code,
                 "Correct the CSV layout or encoding.",
             )
@@ -191,11 +200,13 @@ def _inspect(source: Path, m: FieldMapping) -> _Inspected:
                 "rejected_rows": None,
                 "unique_keys": None,
                 "issues": issues,
+                "issue_counts": _issue_counts(issues),
+                "omitted_issues": err.omitted,
             },
             pd.DataFrame(),
             "",
         )
-    seen = set()
+    seen: dict[str, int] = {}
     rows = []
     timing = []
     maturities: dict[str, tuple[int, datetime]] = {}
@@ -239,15 +250,21 @@ def _inspect(source: Path, m: FieldMapping) -> _Inspected:
                 issue(n, f.column, "invalid_value", f"Supply a valid {columns[f.column].dtype}.")
         if all(key in record for key in spec.primary_key):
             key = row_key(tuple(record[k] for k in spec.primary_key))
-            if key in seen:
-                issue(n, ",".join(spec.primary_key), "duplicate_key", "Supply one row per key.")
-            seen.add(key)
+            first = seen.setdefault(key, n)
+            if first != n:
+                issue(
+                    n,
+                    ",".join(spec.primary_key),
+                    "duplicate_key",
+                    f"Compare with row {first}. Reconcile the full key with the owner.",
+                )
+                issues[-1]["first_row"] = first
         mature: datetime | None = None
         observed = record.get(spec.time_column or "")
         if isinstance(observed, datetime):
             if observed > m.cutoff:
                 issue(n, spec.time_column or "", "future_row", "Check the observation cutoff.")
-            for f in m.fields:
+            for index, f in enumerate(m.fields):
                 if f.available_at:
                     try:
                         if _instant(raw[f.available_at]) > observed:
@@ -258,13 +275,30 @@ def _inspect(source: Path, m: FieldMapping) -> _Inspected:
                                 "Use a value known at observation time.",
                             )
                     except (ValueError, OverflowError):
-                        issue(n, f.available_at, "invalid_time", "Supply a UTC timestamp.")
+                        issue(
+                            n,
+                            f"fields[{index}].available_at",
+                            "invalid_time",
+                            "Supply a UTC timestamp.",
+                        )
             try:
                 mature = _instant(raw[m.mature_at])
-                if not observed + timedelta(days=m.horizon_days) <= mature <= m.cutoff:
-                    issue(n, m.mature_at, "immature_label", "Check the horizon and label cutoff.")
+                if mature < observed + timedelta(days=m.horizon_days):
+                    issue(
+                        n,
+                        "mature_at",
+                        "immature_label",
+                        "Wait for the full outcome horizon and verify the recorded maturity.",
+                    )
+                elif mature > m.cutoff:
+                    issue(
+                        n,
+                        "mature_at",
+                        "immature_label",
+                        "Use a later approved cutoff once the outcome is final.",
+                    )
             except (ValueError, OverflowError):
-                issue(n, m.mature_at, "invalid_time", "Supply a UTC timestamp.")
+                issue(n, "mature_at", "invalid_time", "Supply a UTC timestamp.")
         if len(issues) == prior:
             if mature is None:
                 raise ValueError("missing label maturity")
@@ -296,7 +330,7 @@ def _inspect(source: Path, m: FieldMapping) -> _Inspected:
                         eligible -= 1
                         issue(
                             source_row,
-                            m.mature_at,
+                            "mature_at",
                             f"{phase}_label_too_late",
                             "Increase the label purge or move the next split after maturity.",
                         )
@@ -305,6 +339,8 @@ def _inspect(source: Path, m: FieldMapping) -> _Inspected:
         "valid_rows": eligible,
         "rejected_rows": len(table) - eligible,
         "unique_keys": len(seen),
+        "issue_counts": _issue_counts(issues),
+        "omitted_issues": 0,
         "issues": issues,
     }
     return _Inspected(
@@ -317,6 +353,33 @@ def _inspect(source: Path, m: FieldMapping) -> _Inspected:
 def inspect_data(source: Path, mapping: Path) -> dict[str, Any]:
     """Return counts and corrective actions without writing a workspace."""
     return _inspect(source, _read(mapping, "field-mapping", FieldMapping)).report
+
+
+def freeze_batches(
+    workspace: Path,
+    source: BatchSource,
+    declared: SourceDeclaration,
+    expected: Expectations,
+    snapshot_id: str,
+    *,
+    as_of: datetime,
+    batch_size: int = 4096,
+) -> SnapshotManifest:
+    """Freeze a complete local source using private disk space and bounded row batches.
+
+    Retry with the original ID and unchanged inputs. A ValueError requires checking
+    the source or saved snapshot. This path does not verify mapped decision timing.
+    """
+    with coordinator_lock(workspace):
+        return stage_snapshot(
+            SnapshotStore(workspace / "snapshots"),
+            source,
+            declared,
+            expected,
+            snapshot_id,
+            as_of=as_of,
+            batch_size=batch_size,
+        )
 
 
 def freeze_data(workspace: Path, source: Path, mapping: Path, snapshot_id: str) -> SnapshotManifest:
@@ -346,7 +409,10 @@ def _partitions(
     result: RunResult, frame: pd.DataFrame, spec: DatasetSpec
 ) -> tuple[dict[str, str], dict[str, int]]:
     """Replay the original split by full key, including excluded boundary rows."""
+    from .runner import validation_panel
+
     split = split_dataset(frame, spec)
+    panel = validation_panel(split, spec)
     if (
         split.digest != result.split_digest
         or len(split.train) != result.training_rows
@@ -354,6 +420,8 @@ def _partitions(
         or len(split.test) != result.audit_rows_reserved
         or any(
             record.expected_rows != len(split.validation)
+            or record.panel_digest != panel
+            or record.run_id != result.run_id
             for record in (result.candidate, result.baseline)
         )
     ):
@@ -374,23 +442,54 @@ def _partitions(
     return membership, counts
 
 
-def _comparison(result: RunResult, policy: PromotionPolicy, counts: dict[str, int]) -> bytes:
+def _comparison(
+    result: RunResult, policy: PromotionPolicy, counts: dict[str, int], horizon_days: int
+) -> bytes:
     """Report the recorded comparison without interpreting historical units as accounts."""
+    from ml_contracts import assess_candidate
+    from ml_framework.evidence import describe_promotion
+
     decision = result.decision
+    if (
+        result.artifact_sha256 != decision.candidate_sha256
+        or result.baseline_sha256 != decision.reference_sha256
+        or result.validation_rows != result.candidate.expected_rows
+    ):
+        raise ValueError("recorded evaluation identities or counts differ")
     direction = "higher" if policy.direction == "maximize" else "lower"
     gain = decision.gain
     evidence = "The run has no recorded gain estimate or confidence bound."
+    records = (policy, decision, result.candidate, result.baseline)
+    if gain is None and any(r.schema_version != "0.1.0" for r in records):
+        replay = assess_candidate(
+            policy, result.candidate, result.baseline, decided_at=decision.decided_at
+        )
+        if replay != decision or result.usable_resamples not in (None, 0):
+            raise ValueError("decision differs from the recorded evidence")
+        if result.usable_resamples == 0:
+            evidence += " No usable draws were recorded."
     if gain:
         usable = result.usable_resamples
-        if usable is not None and usable > gain.resamples:
-            raise ValueError("invalid recorded bootstrap count")
+        description = describe_promotion(
+            policy,
+            result.candidate,
+            result.baseline,
+            decision,
+            usable=usable,
+            horizon_days=horizon_days,
+        )
         detail = (
             "Usable and omitted counts unavailable."
             if usable is None
             else f"{usable} usable, {gain.resamples - usable} omitted."
         )
         evidence = (
+            f"Weighting by {description.weight}. Gain is {description.direction}. "
+            f"Score scale is {description.score_unit}. "
+            f"Paired bootstrap, {description.interval}. "
             f"Recorded support was {gain.units} units and {gain.events} events. "
+            "Events count the smaller class support across units. "
+            "Omissions count undefined draws. The sampling unit was not recorded here. "
             "Check the original resampling method before treating units as distinct accounts. "
             f"Gain {gain.gain:.6g}, one-sided {100 * (1 - gain.alpha):.6g}% lower bound "
             f"{gain.lower_bound:.6g}. {gain.resamples} attempted resamples. {detail}"
@@ -413,6 +512,7 @@ def _comparison(result: RunResult, policy: PromotionPolicy, counts: dict[str, in
         f"({direction} is better). Candidate {result.candidate.score:.6g}, "
         f"baseline {result.baseline.score:.6g}. "
         "The baseline assigns the training class frequency to every row. "
+        f"Reference `{result.baseline_sha256}`. Horizon {horizon_days} days. "
         f"Minimum gain {policy.minimum_improvement:.6g}. {evidence}\n\n"
         f"The export contains {counts['train']} training, {counts['validation']} validation, "
         f"{counts['audit']} reserved audit and {counts['purged']} purged rows. "
@@ -488,7 +588,7 @@ def export_scores(
         for key, at in zip(expected, frame[time], strict=True)
     ]
     content = format_csv(tuple(records[0]), records, spreadsheet_safe=True).encode("utf-8")
-    comparison = _comparison(result, policy, counts)
+    comparison = _comparison(result, policy, counts, p.decision.horizon_days)
     summary = {
         "partitions": counts,
         "split_digest": result.split_digest,

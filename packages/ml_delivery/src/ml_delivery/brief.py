@@ -6,82 +6,114 @@ from decimal import Decimal
 from pathlib import Path
 
 from ml_contracts.base import canonical_digest
+from ml_contracts.evidence_descriptor import EvidenceDescriptor
 from ml_contracts.staging import Evidence, Score, batch_digest
+from ml_framework.evidence import describe_assessment
 
 from .assessment import Assessment, Member, Plan, Prediction, _read, compare, inspect_result
 from .demand_pilot import DemandPilot, verify_pilot
 from .runner import runtime_digest
 
 
-def _numbers(item: Assessment) -> str:
-    """Surface every blocker without printing private group labels."""
+def _horizon(detail: EvidenceDescriptor) -> str:
+    """Use exact units so different short windows do not print the same duration."""
+    if detail.lead_us is None:
+        return "not recorded"
+    lo, hi = detail.lead_us
+    for size, unit in [(86400000000, "days"), (3600000000, "hours"), (1000000, "seconds")]:
+        if lo % size == hi % size == 0:
+            return f"{lo // size} to {hi // size} {unit}"
+    return f"{lo} to {hi} microseconds"
+
+
+def _numbers(item: Assessment, detail: EvidenceDescriptor) -> str:
+    """Show the frozen denominator and separate score units from sampling units."""
+    draws = (
+        "Usable and excluded draw counts unverified. Withhold inference."
+        if detail.usable is None
+        else f"{detail.usable:,} usable, {detail.excluded_draws} excluded draws."
+    )
     return (
-        f"{item.rows:,} observations from {item.units:,} independent units.\n\n"
+        f"{item.rows:,} of {item.rows:,} frozen observations. No frozen rows excluded. "
+        f"{item.units:,} independent entities assumed. Each entity has equal weight. "
+        f"Horizons {_horizon(detail)}.\n\n"
         f"Candidate loss {item.candidate_loss:.6g}. Reference loss {item.reference_loss:.6g}. "
-        f"Gain {item.gain:.6g}. One-sided 95% lower bound {item.lower_95:.6g}."
+        f"Gain {item.gain:.6g} ({detail.direction}, {detail.score_unit}). "
+        f"One-sided 95% lower bound {item.lower_95:.6g}. "
+        f"Paired entity bootstrap, {detail.interval}. "
+        f"{detail.attempted:,} attempted, {draws}\n\n"
+        f"Reference `{detail.baseline}`"
     )
 
 
-def audit_brief(workspace: Path, digest: str, previous: str | None = None) -> str:
-    """Render a deterministic review with the recorded denominator and lineage."""
+def _section(workspace: Path, digest: str) -> tuple[EvidenceDescriptor, str]:
+    """Inspect a single seal, then number groups without disclosing their names."""
     item = inspect_result(workspace, digest)
     plan = _read(workspace / "assessments" / "plans", item.plan_digest, Plan)
+    detail = describe_assessment(plan, item)
     lines = [
-        "# Comparison for review",
+        "Hold." if item.blockers or detail.usable is None else "Ready for independent review.",
         "",
-        "Historical evidence only. Operational use is not approved.",
+        _numbers(item, detail),
         "",
-        "Hold." if item.blockers else "Ready for independent review.",
-        "",
-        _numbers(item),
+        f"Metric {item.metric}. Input unit {item.unit}. Split {plan.split}. "
+        f"Review time {plan.evaluation_time.isoformat()}. Required gain {plan.gain_required:g}.",
+        f"Required rows {plan.min_rows:,}. Required independent units {plan.min_units:,}. "
+        f"Minimum per required group {plan.min_group_units:,}.",
     ]
-    if previous:
-        prior = inspect_result(workspace, previous)
-        p = _read(workspace / "assessments" / "plans", prior.plan_digest, Plan)
-        if (prior.metric, prior.unit, p.reference_digest) != (
-            item.metric,
-            item.unit,
-            plan.reference_digest,
-        ):
-            raise ValueError("previous comparison uses a different metric, unit or reference")
-        lines += [
-            "",
-            f"Previous result `{previous}` had gain {prior.gain:.6g}.",
-            f"Blockers changed from {len(prior.blockers)} to {len(item.blockers)}.",
-        ]
-    for blocker in item.blockers:
-        lines.append(
-            "- " + ("Group below minimum" if blocker.startswith("insufficient group ") else blocker)
-        )
-    lines += [
-        "",
-        "## Evidence",
-        "",
-        f"Metric {item.metric}. Unit {item.unit}.",
-        f"Paired resamples {plan.draws:,}. Required gain {plan.gain_required:g}.",
-        f"Required rows {plan.min_rows:,}. Required independent units {plan.min_units:,}.",
-        "The entire declared panel was evaluated. No rows were dropped.",
-    ]
+    reasons = {
+        "insufficient rows",
+        "insufficient independent units",
+        "only one class",
+        "gain not established",
+    }
+    for reason in item.blockers:
+        if reason.startswith("insufficient group "):
+            reason = "Group below minimum"
+        elif reason not in reasons:
+            reason = "Unrecognized blocker. Review the restricted record."
+        lines.append("- " + reason)
     for index, (group, units) in enumerate(item.groups, 1):
         state = (
             "below minimum"
             if group in plan.required_groups and units < plan.min_group_units
             else "reported"
         )
-        lines.append(f"- Group {index} has {units} independent units ({state}).")
+        lines.append(f"- Group {index} has {units} entities ({state}).")
     lines += [
         "",
         f"Result `{digest}`",
         f"Plan `{item.plan_digest}`",
         f"Input `{plan.snapshot_digest}`",
         f"Panel `{item.panel_digest}`",
-        f"Reference `{plan.reference_digest}`",
+        f"Candidate `{detail.candidate}`",
     ]
-    return "\n".join(lines) + "\n"
+    return detail, "\n".join(lines)
 
 
-def demand_assessment(pilot: DemandPilot) -> Assessment:
-    """Apply the common paired comparison to the historical demand panel."""
+def audit_brief(workspace: Path, digest: str, previous: str | None = None) -> str:
+    """Read sealed reports separately. Refuse incompatible histories before output."""
+    detail, current = _section(workspace, digest)
+    sections = [
+        "# Comparison for review",
+        "Historical evidence only. Operational use is not approved.",
+        current,
+    ]
+    if previous is not None:
+        if previous == digest:
+            raise ValueError("a result cannot be its own previous comparison")
+        prior, history = _section(workspace, previous)
+        detail.check_history(prior)
+        sections += [
+            "## Other sealed report",
+            "Separate historical panels. Differences in gain do not establish improvement.",
+            history,
+        ]
+    return "\n\n".join(sections) + "\n"
+
+
+def _demand_panel(pilot: DemandPilot) -> tuple[Plan, tuple[Prediction, ...]]:
+    """Rebuild the original meter plan and observations for readback."""
     pilot = DemandPilot.model_validate(pilot)
     keys = {m.entity: f"meter{i}" for i, m in enumerate(pilot.meters)}
     members = tuple(
@@ -118,7 +150,12 @@ def demand_assessment(pilot: DemandPilot) -> Assessment:
         Prediction(key=m.key, actual=r.actual, candidate=r.candidate, reference=r.reference)
         for m, r in zip(members, pilot.rows, strict=True)
     )
-    return compare(plan, panel)
+    return plan, panel
+
+
+def demand_assessment(pilot: DemandPilot) -> Assessment:
+    """Apply the common paired comparison to the historical demand panel."""
+    return compare(*_demand_panel(pilot))
 
 
 def demand_evidence(
@@ -168,15 +205,16 @@ def portfolio(pilots: Sequence[DemandPilot]) -> str:
         "Historical comparisons only. No deployment approved.",
     ]
     for pilot in pilots:
-        result = demand_assessment(pilot)
+        plan, panel = _demand_panel(pilot)
+        result = compare(plan, panel)
         lines += [
             "",
             f"## {pilot.source}",
             "",
-            "Compare the same hour last week with the same hour yesterday. "
+            "Reference is the same hour yesterday. Candidate is the same hour last week. "
             "Loss is mean absolute error in kW, weighted equally across meters.",
             "",
-            _numbers(result),
+            _numbers(result, describe_assessment(plan, result)),
             f"Excluded {len(pilot.excluded)} meters with zero scale. "
             f"Reserved {pilot.audit_rows_reserved} audit rows.",
         ]

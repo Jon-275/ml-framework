@@ -77,6 +77,7 @@ from typing import Any, Literal
 
 from .estimator_factory import build_estimator as build_estimator
 from .estimator_factory import build_pipeline as build_pipeline
+from .provider_identity import ProviderIdentity
 from .search_space import ChoiceParam as ChoiceParam
 from .search_space import ChoiceValue as ChoiceValue
 from .search_space import FloatParam as FloatParam
@@ -600,53 +601,104 @@ def register(algorithm: Algorithm) -> None:
             of another entry, a default is not a JSON value, or a factory has
             no stable identity (:func:`factory_fingerprint`).
     """
-    try:
-        json.dumps({task: dict(values) for task, values in algorithm.defaults.items()})
-    except (TypeError, ValueError) as error:
-        raise ValueError(f"{algorithm.id}: estimator defaults must be JSON values") from error
-    fingerprints: dict[str, str] = {}
-    for task in algorithm.estimators:
-        if task in algorithm.factories:
-            continue
-        # The run identity describes the estimator class as registered; refuse
-        # one it cannot describe now, rather than fail every later run.
-        try:
-            fingerprints[task] = _estimator_class_fingerprint(algorithm, task)
-        except ValueError as error:
-            raise ValueError(f"{algorithm.id} {task}: {error}") from error
-    for task, factory in algorithm.factories.items():
-        try:
-            fingerprints[task] = factory_fingerprint(factory)
-        except ValueError as error:
-            raise ValueError(
-                f"{algorithm.id} {task}: {error}; a run built with it could not be told"
-                " apart from one built otherwise"
-            ) from error
+    _register(algorithm, None)
+
+
+_PENDING: set[str] = set()
+
+
+def _combine(algorithm: Algorithm) -> Algorithm:
+    """Validate all identities under the registry lock before import and again at commit."""
+    existing = _REGISTERED.get(algorithm.id)
+    if existing is None and algorithm.id in _BY_NAME:
+        raise ValueError(f"algorithm {algorithm.id!r} is already in the catalog")
+    if existing is not None:
+        both = sorted(set(existing.tasks) & set(algorithm.tasks))
+        if both:
+            raise ValueError(f"algorithm {algorithm.id!r} is already in the catalog for {both[0]}")
+        if existing.distributions != algorithm.distributions:
+            raise ValueError(f"algorithm {algorithm.id!r} needs one library across all tasks")
+    entry = algorithm if existing is None else _merged(existing, algorithm)
+    for name, task in algorithm.aliases.items():
+        taken = _BY_NAME.get(name)
+        if name == entry.id or (taken and (taken[0].id != entry.id or taken[1] != task)):
+            raise ValueError(f"alias {name!r} is already in the catalog")
+        if task is not None and task not in entry.tasks:
+            raise ValueError("alias references an unknown task")
+    return entry
+
+
+def check_registration(algorithm: Algorithm) -> None:
+    """Check name availability without reserving it or importing the provider."""
     with _REGISTRY_LOCK:
-        existing = _REGISTERED.get(algorithm.id)
-        if existing is None and algorithm.id in _BY_NAME:
-            raise ValueError(f"algorithm {algorithm.id!r} is already in the catalog")
-        if existing is not None:
-            both = sorted(set(existing.tasks) & set(algorithm.tasks))
-            if both:
-                raise ValueError(
-                    f"algorithm {algorithm.id!r} is already in the catalog for {both[0]}"
-                )
-            if existing.distributions != algorithm.distributions:
-                # A contract records one library version per id (library_version).
-                raise ValueError(
-                    f"algorithm {algorithm.id!r} is provided by {existing.distributions[0]};"
-                    f" a task from another library ({algorithm.distributions[0]}) needs its"
-                    " own id"
-                )
-        for alias in algorithm.aliases:
-            taken = _BY_NAME.get(alias)
-            if alias == algorithm.id or (taken is not None and taken[0].id != algorithm.id):
-                raise ValueError(f"algorithm {alias!r} is already in the catalog")
-        entry = algorithm if existing is None else _merged(existing, algorithm)
-        _install(entry)
-        for factory_task, digest in fingerprints.items():
-            _FINGERPRINTS[(entry.id, factory_task)] = digest
+        _combine(algorithm)
+        if _PENDING.intersection((algorithm.id, *algorithm.aliases)):
+            raise ValueError("another registration is pending for this name")
+
+
+def _register(
+    algorithm: Algorithm,
+    publish: Callable[[frozenset[type]], None] | None,
+    identity: ProviderIdentity | None = None,
+) -> None:
+    """Reserve names, stage class identities outside the lock, then publish together."""
+    names = {algorithm.id, *algorithm.aliases}
+    with _REGISTRY_LOCK:
+        check_registration(algorithm)
+        _PENDING.update(names)
+    try:
+        try:
+            json.dumps(
+                {t: dict(values) for t, values in algorithm.defaults.items()}, allow_nan=False
+            )
+        except (TypeError, ValueError) as error:
+            raise ValueError(f"{algorithm.id}: estimator defaults must be JSON values") from error
+        _installed_version(algorithm.distributions)
+        payload = identity.measure() if identity else {}
+        classes: set[type] = set()
+        fingerprints: dict[str, str] = {}
+        for task in algorithm.estimators:
+            if task in algorithm.factories:
+                target = algorithm.factories[task]
+            else:
+                target = _load_class(algorithm.estimators[task])
+                classes.add(target)
+            try:
+                fingerprint = factory_fingerprint(target)
+                if identity is not None:
+                    if not isinstance(target, type):
+                        raise ValueError("Expected an installed class")
+                    fingerprint = identity.bind(payload, target, fingerprint)
+                fingerprints[task] = fingerprint
+            except ValueError as error:
+                raise ValueError(f"{algorithm.id} {task}: {error}") from error
+        with _REGISTRY_LOCK:
+            entry = _combine(algorithm)
+            previous = _REGISTERED.get(entry.id)
+            try:
+                _install(entry)
+                for key, digest in fingerprints.items():
+                    _FINGERPRINTS[(entry.id, key)] = digest
+                if publish is not None:
+                    publish(frozenset(classes))
+            except BaseException:
+                for key in fingerprints:
+                    _FINGERPRINTS.pop((entry.id, key), None)
+                for alias in entry.aliases:
+                    _BY_NAME.pop(alias, None)
+                if previous is None:
+                    _REGISTERED.pop(entry.id, None)
+                    _BY_ID.pop(entry.id, None)
+                    _BY_NAME.pop(entry.id, None)
+                else:
+                    _REGISTERED[entry.id] = _BY_ID[entry.id] = previous
+                    _BY_NAME[entry.id] = (previous, None)
+                    for alias, implied in previous.aliases.items():
+                        _BY_NAME[alias] = (previous, implied)
+                raise
+    finally:
+        with _REGISTRY_LOCK:
+            _PENDING.difference_update(names)
 
 
 def _install(entry: Algorithm) -> None:
@@ -1435,7 +1487,8 @@ def registered_fingerprint(algorithm_id: str, task: str) -> str:
     """The fingerprint of what a runtime entry builds for ``algorithm_id`` and ``task``.
 
     Its registered factory (:func:`factory_fingerprint`) or its estimator
-    class (:func:`estimator_fingerprint`), taken once, when it was
+    class (:func:`estimator_fingerprint`) plus the measured payload for
+    a reviewed wheel, taken once, when it was
     registered: the run identity is the plug-in as registered, so state it
     changes while building, or modules it imports later, do not move it.
 
@@ -1463,13 +1516,19 @@ def build_with_factory(algorithm_id: str, task: str, spec: Any, dataset: Any) ->
     binary training does) needs ``predict_proba`` too.
 
     Raises:
-        ValueError: No factory is registered for that id and task.
+        ValueError: No factory is registered for that id and task, or the
+            supplied tabular dataset fails contract validation.
         TypeError: The factory returned something the task cannot use.
     """
     algorithm, resolved = resolve(algorithm_id, task)
     factory = algorithm.factories.get(resolved)
     if factory is None:
         raise ValueError(f"{algorithm.id} {resolved} has no registered factory")
+    if resolved in TABULAR_TASKS and dataset is not None:
+        # A custom factory can bypass the built-in preprocessor entirely.
+        from .preprocessing import validated_training_dataset
+
+        dataset = validated_training_dataset(dataset)
     model = factory(spec, dataset)
     needed = list(_TASK_METHODS[resolved])
     for capability in getattr(spec, "capabilities", ()):
@@ -1566,8 +1625,16 @@ def estimator_class(algorithm_id: str, task: str) -> type:
     algorithm, resolved = resolve(algorithm_id, task)
     if resolved in algorithm.factories:
         raise ValueError(_FACTORY_BUILT.format(algorithm.id, resolved))
-    module_name, _, class_name = algorithm.estimators[resolved].partition(":")
-    cls: type = getattr(importlib.import_module(module_name), class_name)
+    library_version(algorithm.id)
+    return _load_class(algorithm.estimators[resolved])
+
+
+def _load_class(path: str) -> type:
+    """Resolve a class only after dependency and identity checks."""
+    module_name, _, class_name = path.partition(":")
+    cls = getattr(importlib.import_module(module_name), class_name)
+    if not isinstance(cls, type):
+        raise TypeError("estimator target must be a class")
     return cls
 
 
@@ -1701,12 +1768,23 @@ def tuned_pairs() -> list[tuple[str, Task]]:
 def library_version(algorithm_id: str) -> str:
     """The installed version of the library behind ``algorithm_id``."""
     algorithm = resolve(algorithm_id)[0]
-    for distribution in algorithm.distributions:
+    if algorithm.id == "mlforecast-random-forest":
+        _installed_version(("scikit-learn",))
+    return _installed_version(algorithm.distributions)
+
+
+def _installed_version(distributions: tuple[str, ...]) -> str:
+    """Require at least one installed distribution before executing a provider."""
+    if not distributions:
+        raise ValueError("missing distribution name")
+    for distribution in distributions:
         try:
-            return importlib.metadata.version(distribution)
+            installed = importlib.metadata.version(distribution)
         except importlib.metadata.PackageNotFoundError:
             continue
-    raise importlib.metadata.PackageNotFoundError(algorithm.distributions[0])
+        if installed and installed.strip():
+            return installed
+    raise importlib.metadata.PackageNotFoundError(distributions[0])
 
 
 def markdown_table() -> str:

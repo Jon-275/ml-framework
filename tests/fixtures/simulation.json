@@ -1,0 +1,33 @@
+{
+  "kind": "simulation",
+  "schema_version": "0.1.0",
+  "source": "simulated",
+  "generator_id": "toy",
+  "generator_version": "1",
+  "seed": 17,
+  "assumptions_revision": "r1",
+  "assumptions_digest": "88f881b2806ca964787b6e3520c74bd128d6829040138bb09805e3386c13569d",
+  "unit": "rate",
+  "ticks_per_unit": 10000,
+  "sampling_unit": "path",
+  "period_unit": "year",
+  "grid": [1, 2, 3],
+  "paths": [
+    {
+      "path_id": "a",
+      "inputs": [
+        {"period": 1, "value": 10},
+        {"period": 2, "value": 0},
+        {"period": 3, "value": -5}
+      ]
+    },
+    {
+      "path_id": "b",
+      "inputs": [
+        {"period": 1, "value": -1},
+        {"period": 2, "value": 3},
+        {"period": 3, "value": 4}
+      ]
+    }
+  ]
+}
