@@ -92,9 +92,10 @@ and west unchanged at 12,000. A separate review using `jan-v2` and
 `feb-v1` now sums to 50,100. Budget and forecast mean absolute errors
 become 575 and 275. The original review still sums to 50,000.
 
-On December 19, 2026 UTC, the local engineering review at `c21c9f5`
-passed all 141 focused checks. Both totals and the errors matched.
+On December 19, 2026 UTC, the local engineering review at `c1a4903`
+passed all 146 focused checks. Both totals and the errors matched.
 A one-microsecond early request failed. Reversed inputs preserved
 identity. Incomplete revisions, ambiguous times and unit changes were
-refused. The existing balanced-grid runner is unchanged. This exercise
+refused. Unknown field names stayed out of validation messages and
+structured error paths. The existing balanced-grid runner is unchanged. This exercise
 confers no financial approval and tests no fiscal forecasting method.
