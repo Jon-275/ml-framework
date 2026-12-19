@@ -153,3 +153,19 @@ def test_preview_is_separate_from_incumbent() -> None:
         s.transition(db, "confirmed", "cancel")
         s.transition(db, "confirmed", "restore")
         assert db.execute("SELECT * FROM simulation").fetchall() == [(s.INCUMBENT, s.INCUMBENT)]
+
+
+def test_repeated_cutoff_and_lost_alert() -> None:
+    with closing(connect_sqlite(":memory:")) as db:
+        s.initialize(db)
+        for case, shift in (("missed", 0.09), ("false", 0.10), ("confirmed", 0.12)):
+            assert s.record(db, case, 30).variation == shift
+        assert s.record(db, "confirmed", 31).variation == 0.12
+        assert db.execute(
+            "SELECT count(DISTINCT revision) FROM reports WHERE scenario='confirmed'"
+        ).fetchone() == (1,)
+        s.record(db, "delayed", 30)
+        with db:
+            db.execute("DELETE FROM alerts WHERE kind='gap'")
+        with pytest.raises(ValueError, match="alert"):
+            s.record(db, "delayed", 30)

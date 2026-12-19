@@ -208,7 +208,8 @@ history so the reviewer could identify both kinds of error.
 
 - Moving nine scores missed an incident. Moving ten raised a false
   alarm that the simulated reviewer dismissed.
-- Moving twelve twice confirmed a persistent shift. Repeating approval
+- Moving twelve raised one alert. Reviewing the same scores a day later
+  added no alert. A scripted reviewer confirmed the incident. Repeating approval
   left one request. Cancellation emptied the queue. Restoration recorded
   the simulated incumbent and kept the canceled request for review.
 - One label was missing at day 30. The next four days brought a late

@@ -99,12 +99,21 @@ def record(db: sqlite3.Connection, scenario: str, day: int) -> Review:
         saved = db.execute(
             "SELECT revision,data FROM reports WHERE scenario=? AND day=?", (scenario, day)
         ).fetchone()
+        checks = (("drift", review.drift == "review"), ("gap", review.gap_review))
         if saved is not None:
             if saved != (pin, data):
                 raise ValueError("conflicting review")
+            for kind, raised in checks:
+                if (
+                    raised
+                    and not db.execute(
+                        "SELECT 1 FROM alerts WHERE scenario=? AND kind=?", (scenario, kind)
+                    ).fetchone()
+                ):
+                    raise ValueError("missing alert")
             return review
         db.execute("INSERT INTO reports VALUES(?,?,?,?)", (scenario, day, pin, data))
-        for kind, raised in (("drift", review.drift == "review"), ("gap", review.gap_review)):
+        for kind, raised in checks:
             if raised:
                 db.execute("INSERT OR IGNORE INTO alerts VALUES(?,?)", (scenario, kind))
     return review
