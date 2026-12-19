@@ -110,12 +110,19 @@ def read() -> tuple[list[list[str]], dict[str, int], dict[str, int]]:
         65055,
         "3cf53c53fb5a9107145dc1a7107f4f911a286aae46634d96775744698e2ba373",
     )
-    hourly = pinned(
+    payload = hourly()
+    columns = (
+        "opportunity_id,sales_agent,product,account,deal_stage,engage_date,close_date,close_value"
+    )
+    return _table(pipeline(archive), columns, 8800), counties(county), bikes(payload)
+
+
+def hourly() -> bytes:
+    """Read only the pinned bike file for a separate calendar study."""
+    if ROOT.is_symlink():
+        raise ValueError("expected a private directory")
+    return pinned(
         ROOT / "hour.csv",
         1156736,
         "e03de4ee4ef4dc376ac6e04bf829673c6269e8eba5c60fa121640fa2f829504f",
     )
-    columns = (
-        "opportunity_id,sales_agent,product,account,deal_stage,engage_date,close_date,close_value"
-    )
-    return _table(pipeline(archive), columns, 8800), counties(county), bikes(hourly)

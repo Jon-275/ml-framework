@@ -1033,6 +1033,25 @@
         "artifact-ownership"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "explanation-stability",
+      "title": "Compare explanations on held-out calendar hours with correlated and permuted controls",
+      "tier": 2,
+      "files": [
+        "examples/explanation_stability.py",
+        "examples/public_inputs.py",
+        "tests/test_explanation_stability.py",
+        "docs/roadmap/diagnostics.md",
+        "docs/roadmap/tasks.csv",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q -m \"not network\" tests/test_explanation_stability.py tests/test_diagnostics.py tests/test_public_replay.py tests/test_roadmap.py",
+      "depends_on": [
+        "ridge-diagnostics",
+        "public-replay"
+      ],
+      "timeout": 3600
     }
   ]
 }
