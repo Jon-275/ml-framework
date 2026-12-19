@@ -100,7 +100,8 @@ def read(root: Path, pin: str) -> pd.DataFrame:
     if hashlib.sha256(payload).hexdigest() != pin:
         raise ValueError("metadata differs from training")
     record = json.loads(payload)
-    if record.get("version") != 1 or record.get("role") != "candidate":
+    version = record.get("version")
+    if type(version) is not int or version != 1 or record.get("role") != "candidate":
         raise ValueError("unsupported metadata")
     if record["runtime"] != runtime_digest():
         raise ValueError("runtime differs from training")

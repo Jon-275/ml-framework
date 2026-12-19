@@ -98,7 +98,7 @@ def test_comparison_detects_stale_outputs() -> None:
 def test_unknown_bundle_version_even_with_matching_pin(tmp_path: Path) -> None:
     drill.train(tmp_path, "ridge")
     path = tmp_path / "bundle.json"
-    for version in (None, 2):
+    for version in (None, 2, True, 1.0):
         saved = json.loads(path.read_bytes())
         if version is None:
             del saved["version"]
