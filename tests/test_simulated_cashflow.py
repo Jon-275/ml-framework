@@ -122,7 +122,9 @@ def test_field_and_scenario_substitutions() -> None:
             reconcile(changed, LEDGER)
 
 
-def test_read_failure_issues_no_figures(capsys: pytest.CaptureFixture[str]) -> None:
+def test_read_failure_issues_no_figures(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     assert main() == 0
     original = capsys.readouterr()
     assert original.out.splitlines() == [
@@ -136,6 +138,19 @@ def test_read_failure_issues_no_figures(capsys: pytest.CaptureFixture[str]) -> N
         assert main() == 1
     out, err = capsys.readouterr()
     assert not out and "withheld" in err and "PRIVATE_MARKER" not in err
+    assert main() == 0
+    assert capsys.readouterr() == original
+
+    monkeypatch.setattr("examples.simulated_cashflow.FIXTURES", tmp_path)
+    (tmp_path / "simulation.json").write_bytes(SCENARIO)
+    ledger = tmp_path / "simulated-cashflow.csv"
+    invalid = LEDGER.replace(b",usd,", b",PRIVATE_MARKER,")
+    ledger.write_bytes(invalid)
+    assert main() == 1
+    out, err = capsys.readouterr()
+    assert not out and "withheld" in err and "PRIVATE_MARKER" not in err
+    assert ledger.read_bytes() == invalid
+    ledger.write_bytes(LEDGER)
     assert main() == 0
     assert capsys.readouterr() == original
 
