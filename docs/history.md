@@ -218,6 +218,43 @@ feature order and split. Framework source contributes to run identity.
 Use a fresh run ID after upgrading. Restore the original trusted
 environment and workspace together for historical replay.
 
+## Verify inference after a restart
+
+Use the [readback drill](../examples/check_inference.py) in a synced checkout
+or point a clean tabular installation at the same script. Each run creates
+its own private temporary files and removes them when it finishes. Keep
+joblib files in their original trusted workspace. Loading a model can
+execute code. A digest alone cannot establish trust.
+
+```sh
+.venv/bin/python -BI examples/check_inference.py
+devloop tasks verify --task inference-readback
+```
+
+Expect four matches each for logistic regression, ridge and k-means.
+The parent retains the digest of the exact version 1 metadata, including
+the candidate role, model contract, source, split, runtime and artifact.
+A separate interpreter checks that digest and the current runtime before
+the artifact store verifies and loads the bytes. On failure, stop and
+check the installation and original training record. Never replace the
+expected digest with one calculated from a suspect file.
+
+M14b used 60 synthetic rows per model and four new keys without outcomes.
+The reader reverses rows and columns, checks both missing feature cases
+and verifies that two unseen strings have all-zero category indicators.
+This behavior applies to this plain string feature. An explicit category
+policy can reject or remap unfamiliar values. Compare keys and labels
+exactly and allow an absolute difference of 1e−12 for finite scores.
+
+On December 19, 2026 UTC, the automated drill at `c981024` matched all
+12 results in each of two clean tabular installations. One used direct
+wheels and the other used wheels rebuilt from source archives at `8c12feb`.
+The package sources were unchanged. The [fault tests](../tests/test_inference_readback.py)
+refused altered metadata, a different valid artifact reference, runtime
+drift and damaged bytes before deserialization. Restoring the original
+files reproduced the same results without fitting again. This checks
+same-version readback only. No release was activated.
+
 ## Check time and identity boundaries
 
 When calling [validation.splits](../packages/ml_framework/src/ml_framework/validation.py)
