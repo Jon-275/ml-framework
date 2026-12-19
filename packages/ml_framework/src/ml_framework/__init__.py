@@ -2,7 +2,7 @@
 
 from typing import TYPE_CHECKING
 
-__version__ = "1.0.0"
+__version__ = "1.1.0rc1"
 __all__ = ["DataSource", "DatasetSplit", "keys", "normalize", "split_dataset", "table_digest"]
 
 if TYPE_CHECKING:
