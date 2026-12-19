@@ -687,8 +687,10 @@ class RunJournal:
                 raise ValueError("run attempt is not current and running")
             detail = connection.execute(
                 """UPDATE attempts SET state=?, finished_at=?, error=?
-                WHERE run_id=? AND attempt=? AND state='running'""",
-                [state, datetime.now(UTC).isoformat(), error, run_id, attempt],
+                WHERE run_id=? AND attempt=? AND state='running'
+                AND finished_at IS NULL AND error IS NULL
+                AND attempt=(SELECT max(attempt) FROM attempts WHERE run_id=?)""",
+                [state, datetime.now(UTC).isoformat(), error, run_id, attempt, run_id],
             )
             if detail.rowcount != 1:
                 raise ValueError("missing or inconsistent running attempt")
@@ -747,7 +749,8 @@ SAVED_RUN = """
 SELECT r.run_id, r.binding, r.attempts, r.result_json
 FROM runs AS r JOIN attempts AS a ON a.run_id=r.run_id AND a.attempt=r.attempts
 WHERE r.run_id=? AND r.state='succeeded' AND a.state='succeeded'
-AND a.finished_at IS NOT NULL AND length(a.finished_at)>0
+AND r.error IS NULL AND a.error IS NULL AND typeof(a.finished_at)='text'
+AND length(trim(a.finished_at, char(9,10,11,12,13,32)))>0
 AND r.attempts>0 AND typeof(r.attempts)='integer'
 AND r.attempts=(SELECT max(attempt) FROM attempts WHERE run_id=r.run_id)
 """

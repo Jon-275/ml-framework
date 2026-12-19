@@ -64,14 +64,23 @@ def test_racing_completions_and_rollback(tmp_path: Path) -> None:
     assert control.saved_run(path, "job") == control.SavedRun("job", "key", 2, winners[0])
 
 
-def test_incomplete_detail_cannot_commit(tmp_path: Path) -> None:
+@pytest.mark.parametrize("action", ["finish", "fail"])
+@pytest.mark.parametrize("damage", ["missing", "terminal", "newer", "ended"])
+def test_incomplete_detail_cannot_commit(tmp_path: Path, action: str, damage: str) -> None:
     path = tmp_path / "control.sqlite"
     journal = control.RunJournal(path)
     journal.begin("job", "key")
     with closing(sqlite3.connect(path)) as db, db:
-        db.execute("DELETE FROM attempts")
+        if damage == "missing":
+            db.execute("DELETE FROM attempts")
+        elif damage == "terminal":
+            db.execute("UPDATE attempts SET state='failed'")
+        elif damage == "ended":
+            db.execute("UPDATE attempts SET finished_at='end'")
+        else:
+            db.execute("INSERT INTO attempts VALUES('job',2,'running','start',NULL,NULL)")
     with pytest.raises(ValueError):
-        journal.finish("job", 1, "bad")
+        getattr(journal, action)("job", 1, "bad")
     assert journal.status("job")["state"] == "running"
 
 
@@ -91,6 +100,11 @@ CREATE TABLE attempts(run_id TEXT,attempt INTEGER,state TEXT,started_at TEXT,
             "no detail",
             "no end",
             "late",
+            "newer",
+            "blank",
+            "empty",
+            "detail error",
+            "run error",
             "' OR 1=1 --",
         ):
             state = key if key in ("failed", "running") else "succeeded"
@@ -104,19 +118,41 @@ CREATE TABLE attempts(run_id TEXT,attempt INTEGER,state TEXT,started_at TEXT,
                     "INSERT INTO attempts VALUES(?,2,?,'start',?,NULL)",
                     (key, state if key != "late" else "failed", None if key == "no end" else "end"),
                 )
+        db.execute("INSERT INTO attempts VALUES('newer',3,'running','start',NULL,NULL)")
+        db.execute("UPDATE attempts SET finished_at='' WHERE run_id='empty'")
+        db.execute("UPDATE attempts SET finished_at=' ' WHERE run_id='blank'")
+        db.execute("UPDATE attempts SET error='failed' WHERE run_id='detail error'")
+        db.execute("UPDATE runs SET error='failed' WHERE run_id='run error'")
         db.execute("PRAGMA automatic_index=OFF")
         sql = """SELECT r.run_id,r.binding,a.attempt,r.result_json FROM runs r NOT INDEXED
             JOIN attempts a NOT INDEXED ON a.run_id=r.run_id WHERE a.attempt=r.attempts
-            AND r.state='succeeded' AND a.state='succeeded' AND a.finished_at IS NOT NULL"""
+            AND r.state='succeeded' AND a.state='succeeded' AND typeof(a.finished_at)='text'
+            AND trim(a.finished_at,char(9,10,11,12,13,32))<>''
+            AND typeof(r.attempts)='integer' AND r.attempts>0
+            AND r.error IS NULL AND a.error IS NULL
+            AND NOT EXISTS(SELECT 1 FROM attempts x NOT INDEXED
+            WHERE x.run_id=r.run_id AND x.attempt>a.attempt)"""
         full = [control.SavedRun(*row) for row in db.execute(sql)]
-        assert sum("SCAN" in r[3] for r in db.execute("EXPLAIN QUERY PLAN " + sql)) == 2
+        assert sum("SCAN" in r[3] for r in db.execute("EXPLAIN QUERY PLAN " + sql)) == 3
         plans = [r[3] for r in db.execute("EXPLAIN QUERY PLAN " + control.SAVED_RUN, ("ok",))]
         assert all(any(f"SEARCH {alias} USING" in plan for plan in plans) for alias in ("r", "a"))
         assert not any("SCAN" in plan for plan in plans)
     before = inventory(tmp_path)
     assert [control.saved_run(path, item.run_id) for item in full] == full
     assert len(full) == 3
-    for name in ("absent", "failed", "running", "no detail", "no end", "late"):
+    for name in (
+        "absent",
+        "failed",
+        "running",
+        "no detail",
+        "no end",
+        "late",
+        "newer",
+        "blank",
+        "empty",
+        "detail error",
+        "run error",
+    ):
         with pytest.raises(ValueError):
             control.saved_run(path, name)
     assert inventory(tmp_path) == before
