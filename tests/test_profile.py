@@ -106,3 +106,4 @@ def test_random_profile_warns_on_shared_entities(first: str, second: str) -> Non
     report = training_profile(frame, spec, "classification")
     assert report["entities"] == report["rows"]
     assert warning in report["warnings"]
+    assert warning in report["guidance"]

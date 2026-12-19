@@ -215,7 +215,7 @@ def test_maturity_at_actual_split(tmp_path: Path, source_index: int, late: str, 
     assert report["rejected_rows"] == 1
     assert report["valid_rows"] == 9
     (issue,) = report["issues"]
-    assert issue["field"] == "Mature"
+    assert issue["field"] == "mature_at"
     assert issue["row"] == 11 - source_index
     assert issue["code"] == f"{phase}_label_too_late"
     with pytest.raises(ValueError):

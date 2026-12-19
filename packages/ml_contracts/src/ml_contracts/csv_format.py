@@ -145,12 +145,13 @@ class CSVIssue:
 
 
 class CSVValidationError(ValueError):
-    """A CSV file that cannot be used; ``issues`` lists every problem found."""
+    """An invalid file. The omitted count tracks problems beyond the detail limit."""
 
-    def __init__(self, source: str, issues: Sequence[CSVIssue]) -> None:
+    def __init__(self, source: str, issues: Sequence[CSVIssue], *, omitted: int = 0) -> None:
         """Keep ``issues`` and build a message showing the first ten."""
         self.source = source
         self.issues = tuple(issues)
+        self.omitted = omitted
         shown = "; ".join(str(issue) for issue in self.issues[:10])
         more = f" (and {len(self.issues) - 10} more)" if len(self.issues) > 10 else ""
         super().__init__(f"{source}: {len(self.issues)} problem(s): {shown}{more}")
@@ -241,7 +242,7 @@ class _Collector:
                     f"{self.dropped} more problem(s) not listed",
                 )
             )
-        raise CSVValidationError(source, issues)
+        raise CSVValidationError(source, issues, omitted=self.dropped)
 
 
 #: Bytes decoded at a time; a decode error is still located exactly (see _lines).

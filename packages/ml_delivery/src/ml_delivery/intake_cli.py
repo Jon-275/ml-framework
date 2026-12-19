@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from ml_contracts.cli_convention import CLIError, EnvelopeArgumentParser
+from ml_contracts.intake import UnitMismatch
 from pydantic import ValidationError
 
 from .intake import export_scores, freeze_data, init_decision, inspect_data, plan_decision
@@ -82,6 +83,28 @@ def execute_intake(args: argparse.Namespace) -> None:
     except FileExistsError:
         raise CLIError("IO_ERROR", "Choose a new directory. Nothing may be overwritten.") from None
     except ValidationError as error:
+        if args.command in {"inspect-data", "freeze-data"}:
+            problems = error.errors(include_input=False)
+            for item in problems:
+                detail = (item.get("ctx") or {}).get("error")
+                if isinstance(detail, UnitMismatch):
+                    raise CLIError(
+                        "INVALID_CONTRACT", str(detail), field=f"fields[{detail.positions[0]}].unit"
+                    ) from None
+            indices = tuple(
+                loc[1]
+                for item in problems
+                if len(loc := item["loc"]) == 3
+                and loc[0] == "fields"
+                and isinstance(loc[1], int)
+                and loc[2] == "unit"
+            )
+            if indices:
+                raise CLIError(
+                    "INVALID_CONTRACT",
+                    str(UnitMismatch(indices)),
+                    field=f"fields[{indices[0]}].unit",
+                ) from None
         # Unknown names and nested dictionary keys can themselves contain source values.
         problem = error.errors(include_input=False)[0]
         loc = problem["loc"]
@@ -93,4 +116,25 @@ def execute_intake(args: argparse.Namespace) -> None:
         ) from None
     except json.JSONDecodeError:
         raise CLIError("INVALID_INPUT", "Correct the JSON syntax.") from None
+    except CLIError:
+        raise
+    except Exception as error:
+        if args.command not in {"inspect-data", "freeze-data", "profile-data"}:
+            raise
+        # The outer CLI prints a traceback for ordinary exceptions in verbose mode.
+        if isinstance(error, OSError):
+            raise CLIError(
+                "IO_ERROR", "Check file locations, permissions and disk space."
+            ) from None
+        if isinstance(error, ValueError):
+            raise CLIError(
+                "INVALID_INPUT",
+                "Check the mapping and inspect the source again. "
+                "Use a new snapshot ID for changed data.",
+            ) from None
+        if isinstance(error, RuntimeError):
+            raise CLIError(
+                "OPERATION_BLOCKED", "Check the workspace and retry when idle."
+            ) from None
+        raise CLIError("INTERNAL_ERROR", "Stop and review the failed operation locally.") from None
     print(json.dumps(output, indent=2))

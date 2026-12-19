@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal, localcontext
@@ -161,6 +162,11 @@ class _Inspected:
         return normalize(self.frame, spec)
 
 
+def _issue_counts(issues: list[dict[str, object]]) -> dict[str, int]:
+    """Count listed findings once each. The truncation marker is metadata."""
+    return dict(Counter(str(i["code"]) for i in issues if i["code"] != "CSV_TOO_MANY_ISSUES"))
+
+
 def _inspect(source: Path, m: FieldMapping) -> _Inspected:
     """Accumulate row-level issues without returning cell contents."""
     spec = m.dataset
@@ -183,7 +189,7 @@ def _inspect(source: Path, m: FieldMapping) -> _Inspected:
         for problem in err.issues:
             issue(
                 problem.row,
-                str(problem.column),
+                str(problem.column) if problem.column is not None else "file",
                 problem.code,
                 "Correct the CSV layout or encoding.",
             )
@@ -194,11 +200,13 @@ def _inspect(source: Path, m: FieldMapping) -> _Inspected:
                 "rejected_rows": None,
                 "unique_keys": None,
                 "issues": issues,
+                "issue_counts": _issue_counts(issues),
+                "omitted_issues": err.omitted,
             },
             pd.DataFrame(),
             "",
         )
-    seen = set()
+    seen: dict[str, int] = {}
     rows = []
     timing = []
     maturities: dict[str, tuple[int, datetime]] = {}
@@ -242,15 +250,21 @@ def _inspect(source: Path, m: FieldMapping) -> _Inspected:
                 issue(n, f.column, "invalid_value", f"Supply a valid {columns[f.column].dtype}.")
         if all(key in record for key in spec.primary_key):
             key = row_key(tuple(record[k] for k in spec.primary_key))
-            if key in seen:
-                issue(n, ",".join(spec.primary_key), "duplicate_key", "Supply one row per key.")
-            seen.add(key)
+            first = seen.setdefault(key, n)
+            if first != n:
+                issue(
+                    n,
+                    ",".join(spec.primary_key),
+                    "duplicate_key",
+                    f"Compare with row {first}. Reconcile the full key with the owner.",
+                )
+                issues[-1]["first_row"] = first
         mature: datetime | None = None
         observed = record.get(spec.time_column or "")
         if isinstance(observed, datetime):
             if observed > m.cutoff:
                 issue(n, spec.time_column or "", "future_row", "Check the observation cutoff.")
-            for f in m.fields:
+            for index, f in enumerate(m.fields):
                 if f.available_at:
                     try:
                         if _instant(raw[f.available_at]) > observed:
@@ -261,13 +275,30 @@ def _inspect(source: Path, m: FieldMapping) -> _Inspected:
                                 "Use a value known at observation time.",
                             )
                     except (ValueError, OverflowError):
-                        issue(n, f.available_at, "invalid_time", "Supply a UTC timestamp.")
+                        issue(
+                            n,
+                            f"fields[{index}].available_at",
+                            "invalid_time",
+                            "Supply a UTC timestamp.",
+                        )
             try:
                 mature = _instant(raw[m.mature_at])
-                if not observed + timedelta(days=m.horizon_days) <= mature <= m.cutoff:
-                    issue(n, m.mature_at, "immature_label", "Check the horizon and label cutoff.")
+                if mature < observed + timedelta(days=m.horizon_days):
+                    issue(
+                        n,
+                        "mature_at",
+                        "immature_label",
+                        "Wait for the full outcome horizon and verify the recorded maturity.",
+                    )
+                elif mature > m.cutoff:
+                    issue(
+                        n,
+                        "mature_at",
+                        "immature_label",
+                        "Use a later approved cutoff once the outcome is final.",
+                    )
             except (ValueError, OverflowError):
-                issue(n, m.mature_at, "invalid_time", "Supply a UTC timestamp.")
+                issue(n, "mature_at", "invalid_time", "Supply a UTC timestamp.")
         if len(issues) == prior:
             if mature is None:
                 raise ValueError("missing label maturity")
@@ -299,7 +330,7 @@ def _inspect(source: Path, m: FieldMapping) -> _Inspected:
                         eligible -= 1
                         issue(
                             source_row,
-                            m.mature_at,
+                            "mature_at",
                             f"{phase}_label_too_late",
                             "Increase the label purge or move the next split after maturity.",
                         )
@@ -308,6 +339,8 @@ def _inspect(source: Path, m: FieldMapping) -> _Inspected:
         "valid_rows": eligible,
         "rejected_rows": len(table) - eligible,
         "unique_keys": len(seen),
+        "issue_counts": _issue_counts(issues),
+        "omitted_issues": 0,
         "issues": issues,
     }
     return _Inspected(
