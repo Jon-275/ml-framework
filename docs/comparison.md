@@ -76,8 +76,8 @@ have horizons of one to twelve days. `lead_us` gives the UTC elapsed range in
 microseconds. See the [sampling rules](roadmap/sampling.md) before interpreting a bound.
 
 Use `detail.require_match(other)` on two freshly checked development panels.
-This requires the same snapshot, assignments, observation times, outcomes, reference
-predictions and study design. Candidate predictions may differ. Treat descriptors
+This requires matching training identities, cutoff, review time, snapshot, assignments,
+observation times, outcomes, reference predictions and study design. Candidate predictions may differ. Treat descriptors
 as metadata. A saved descriptor alone cannot verify a result or establish independence.
 
 For promotion evidence, call `describe_promotion(policy, candidate, reference, decision)`
@@ -89,7 +89,7 @@ ranking and equal-series forecast errors answer different questions. Check
 A forecast evaluation window alone cannot establish the individual horizons.
 Keep upstream exclusions and reserved audit rows separate from scored observations.
 
-On December 19, 2026 UTC, local M10a checks at `fce113a` reproduced the example,
+On December 19, 2026 UTC, local M10a checks at `f5cd692` reproduced the example,
 preserved both historical digest fixtures and refused a one-microsecond change to
 an interior horizon. Run `devloop tasks verify --task evidence-descriptor` for the
 [readback tests](../tests/test_evidence_descriptor.py) and export checks.
