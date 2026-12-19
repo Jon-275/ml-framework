@@ -59,6 +59,7 @@ Use the [analyst walkthroughs](../onboarding.md) to check an installation with s
    [Check the weighting and baseline](../comparison.md#check-what-a-gain-means) before comparing gains.
    [Check calibration](../monitoring.md#check-calibration-on-later-outcomes) on separate final observations.
    [Audit fixed-capacity lists](../business-baseline.md#audit-several-decision-dates) across decision dates.
+   [Verify paired simulation inputs](simulation.md) before comparing policies.
 5. **Protect retries.** The [execution rules](execution.md) describe job leases,
    notice delivery and crash recovery. Preserve these rules when separating planning
    from execution.
