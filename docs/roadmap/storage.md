@@ -12,6 +12,106 @@ prototype remains an experiment. M19d awaits workload and recovery targets.
 | Scan historical data and predictions | [DuckDB adapter](../../packages/ml_adapters/src/ml_adapters/duckdb_store.py) | Preserve data types, row counts, time order and historical results within the memory budget. |
 | Store model files | [Artifact store](../../packages/ml_adapters/src/ml_adapters/artifacts.py) | Verify bytes before use. Never point a release at an incomplete object. |
 
+## Trace a saved experiment
+
+Start with a successful run. Check it against independently retained
+inputs before using a saved score. M19a covers one built-in binary
+classifier under the [local trust policy](trust.md). Keep the
+[execution rules](execution.md) for locks, attempts and releases.
+
+### Keep the identities together
+
+The application owns the experiment ID. Record which workspace, run
+ID, successful attempt, input binding and result digest belong to it.
+Keep that record outside the working copy. One experiment may compare
+several runs. A model version alone cannot identify a run.
+
+| Owner | Keep for each retained run | What can change |
+| --- | --- | --- |
+| Data steward | Full snapshot manifest, source and preparation versions, dataset contract, Parquet bytes and logical digest | A source table or file can change. Freeze a correction under a new snapshot ID |
+| Model owner | Original model contract and policy, split and panel identities, candidate and baseline bytes, evaluations and decision | A new model or policy changes the binding. Use a new run ID |
+| Runtime owner | Reviewed source or build, environment inventory, interpreter, lock file, registered providers and runtime fingerprint | A later installation can resolve different code even under the same model name |
+| Operator | Consistent workspace copy, run and attempt records, complete prediction set, receipts, claims and seals | Current run state, lease generation and active model pointer can advance |
+| Application owner | Experiment mapping, authorized readers, retention terms, downstream references and holds | A later comparison can refer to different runs. Keep each earlier mapping |
+
+Keep referenced bytes and receipts unchanged. A content address detects
+a mismatch. It cannot establish who produced the content. Preserve shared
+files while any run, comparison, release, rollback, backup or hold needs
+them. Owners must authorize disposal and account for downstream copies.
+Never remove claims or seals to reuse evidence.
+
+### Inspect a consistent copy
+
+Stop writers. Restore a complete generation to a private, isolated
+directory with its matching environment. Use a copy even for inspection.
+Opening a journal can run migrations and opening an adapter can create
+tables. Never open an unknown serialized model to find out what it is.
+
+1. In [control.sqlite](../../packages/ml_adapters/src/ml_adapters/control.py),
+   match the run ID to the current successful attempt and saved result.
+   Compare the result digest with the independently retained record.
+   Files or rows can exist before the attempt succeeds.
+2. Rebuild the [binary run binding](../../packages/ml_delivery/src/ml_delivery/runner.py)
+   from the digests of the original model, policy, snapshot manifest
+   and runtime. The canonical keys are `model`, `policy`, `snapshot`
+   and `runtime`. Use the owning runner for other task types.
+   The runtime fingerprint includes four packages' Python source files,
+   the interpreter version, selected library versions and registered
+   algorithms. It cannot recover a Git commit or a full environment.
+3. Use [SnapshotStore.load](../../packages/ml_adapters/src/ml_adapters/snapshots.py)
+   to check the declared ID, file bytes and logical rows. Match the
+   reference, schema, manifest and split to the receipt. Keep missing
+   historical controls unknown.
+4. Use [ArtifactStore.verify](../../packages/ml_adapters/src/ml_adapters/artifacts.py)
+   to check both joblib files by digest without loading either object.
+   Match each role, run, model, policy, panel and artifact to its evaluation.
+   Check both evaluation digests and artifact references in the decision.
+5. In the [binary prediction tables](../../packages/ml_adapters/src/ml_adapters/predictions.py)
+   in `analytics.duckdb`, use the full model ID, model version and run ID.
+   Compare the `prediction_sets` count and digest with the result.
+   Independently check `prediction_rows` for the complete key set, count
+   and recomputed digest. Reading predictions alone skips the set header.
+   Join probabilities to validation keys only when checking the reported
+   score. The stored batch also includes training and reserved rows.
+
+If a link is missing, mark it unknown and withhold the result. On a
+mismatch, preserve the conflicting copy and restore a trusted generation.
+SQLite, DuckDB and files have separate commit points. Reconcile under
+the existing locks before retrying. A cached success does not repeat
+every inspection above. An unspent factory run can replace its previous
+outputs on a fresh attempt. Archive each referenced attempt separately.
+A comparison decision alone cannot activate a model.
+
+### Check the trace locally
+
+Run this from a locked checkout. It creates synthetic workspaces in
+the test runner's temporary directory and changes only disposable copies
+during fault injection. It never opens an operator's workspace.
+
+```sh
+uv run --locked python -m pytest -q tests/test_artifact_ownership.py
+```
+
+The [trace check](../../tests/test_artifact_ownership.py) uses seed 7,
+180 synthetic accounts, logistic regression and ten minimum events.
+It interrupts the first attempt after the score commit, retries and
+checks a cached replay. Expect two attempts, one success and one
+180-row prediction set. Training uses 108 rows, validation 36 and the
+audit reserve 36. The validation ROC AUC counts how often a positive
+outranks a negative, with half credit for ties. The constant training
+prior scores 0.5. No model is loaded during inspection.
+
+On December 19, 2026 UTC, the local engineering review at `b2d0122`
+matched the counts above. The candidate score agreed with the
+independent calculation within 1e−12. All six altered copies failed
+inspection. They changed the set header, one probability, the candidate
+run ID, the validation score, the baseline file or the run binding.
+The original passed after each failure. A changed source file and a
+simulated package version change each changed the runtime fingerprint.
+Run `devloop tasks verify --task artifact-ownership` for all 57 checks.
+This test establishes local traceability for this example. It does
+not prove source authenticity, shared scheduling or migration safety.
+
 ## Two simultaneous writers
 
 On one macOS arm64 host, open two connections to a disposable database. Use the project

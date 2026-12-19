@@ -69,7 +69,8 @@ Use the [analyst walkthroughs](../onboarding.md) to check an installation with s
 5. **Resolve saved models.** Check the [estimator inventory](estimators.md) before loading a provider.
 6. **Protect retries.** The [execution rules](execution.md) describe job leases,
    notice delivery and crash recovery. Preserve these rules when separating planning
-   from execution.
+   from execution. [Trace a saved experiment](storage.md#trace-a-saved-experiment)
+   before relying on a stored score.
 
 ## Delivery sequence
 
