@@ -46,7 +46,7 @@ def test_inventory_replay(
     assert original is not None
     pin = Receipt("run", 1, saved.binding, result.digest())
     request = Request(root, "auditor", "replay", "inventory", pin)
-    grant = Grant(
+    grant = review_access.InventoryGrant(
         request,
         NOW + timedelta(hours=1),
         NOW + timedelta(days=1),
@@ -70,6 +70,10 @@ def test_inventory_replay(
             review_access.review_inventory(replace(grant, allowed=counts), counts, NOW)
         with pytest.raises(PermissionError):
             review(grant, request, NOW)
+        with pytest.raises(PermissionError):
+            review_access.review_inventory(
+                Grant(request, grant.expires, grant.retain_until), request, NOW
+            )
 
     with (
         patch("ml_delivery.execution.capture_inventory", side_effect=AssertionError),
@@ -162,7 +166,7 @@ def test_inventory_replay(
             report = review_access.review_inventory(legacy, query, NOW)
             assert report.status == "unknown" and not report.added
             old = replace(query, action="inspect")
-            assert review(replace(legacy, allowed=old), old, NOW) == {
+            assert review(Grant(old, legacy.expires, legacy.retain_until), old, NOW) == {
                 "training": 108,
                 "validation": 36,
                 "reserved": 36,
