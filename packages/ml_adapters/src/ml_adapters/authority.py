@@ -10,6 +10,7 @@ from ml_contracts import Contract, ModelContract, canonical_digest
 from ml_contracts.base import Digest, Identifier
 
 from .control import SAVED_RUN, RunJournal
+from .snapshots import SnapshotStore
 
 
 class Change(Contract):
@@ -25,6 +26,7 @@ class Change(Contract):
     result: Digest
     model: Digest
     policy: Digest
+    snapshot_id: Identifier
     snapshot: Digest
     artifact: Digest
     runtime: Digest
@@ -55,10 +57,17 @@ def enrolled(db: sqlite3.Connection, model_id: str) -> bool:
         return False
     if len(names) != 3:
         raise ValueError("Incomplete release controls. Restore a verified workspace.")
-    return (
+    present = (
         db.execute("SELECT 1 FROM release_enrollment WHERE model_id=?", (model_id,)).fetchone()
         is not None
     )
+
+    if (
+        not present
+        and db.execute("SELECT 1 FROM release_approvals WHERE model_id=?", (model_id,)).fetchone()
+    ):
+        raise ValueError("Incomplete release enrollment. Restore a verified workspace.")
+    return present
 
 
 def enroll(root: Path, model_id: str) -> None:
@@ -137,6 +146,7 @@ def proposal(
         result=canonical_digest(row[3]),
         model=model.digest(),
         policy=result["candidate"]["policy_digest"],
+        snapshot_id=result["snapshot"]["snapshot_id"],
         snapshot=result["snapshot_manifest_digest"],
         artifact=result["artifact_sha256"],
         runtime=runtime,
@@ -205,3 +215,51 @@ def check(
             != 1
         ):
             raise ValueError("Approval unavailable")
+
+
+def spent(db: sqlite3.Connection, key: str, operation: str) -> Change:
+    """Require the retained decision behind a committed operation."""
+    row = db.execute(
+        """SELECT payload,digest FROM release_approvals
+        WHERE operation=? AND model_id=? AND state='spent'""",
+        (operation, key),
+    ).fetchone()
+    if row is None:
+        raise ValueError("Missing original approval")
+    original = Approval.model_validate_json(row[0])
+    pin = original.change
+    if original.digest() != row[1] or pin.operation != operation or pin.model_id != key:
+        raise ValueError("Inconsistent original approval")
+    return pin
+
+
+def verify_history(db: sqlite3.Connection, root: Path, change: Change) -> None:
+    """Match every referenced snapshot to the approved run that produced it."""
+    pins = [change]
+    if change.current:
+        targets = change.current[1:] if change.action == "rollback" else (change.current[1],)
+        for target in targets:
+            row = db.execute(
+                """SELECT operation_id FROM release_events
+                WHERE json_extract(payload,'$.activated')=1
+                AND json_extract(payload,'$.candidate.release_id')=?""",
+                (target,),
+            ).fetchone()
+            if row is None:
+                raise ValueError("Missing original comparison")
+            pin = spent(db, change.model_id, row[0])
+            if pin.action != "comparison":
+                raise ValueError("Invalid approval")
+            pins.append(pin)
+    for pin in pins:
+        saved = db.execute(SAVED_RUN, (pin.run_id,)).fetchone()
+        if (
+            not saved
+            or saved[1] != pin.binding
+            or saved[2] != pin.attempt
+            or canonical_digest(saved[3]) != pin.result
+        ):
+            raise ValueError("Original run changed")
+        manifest, _ = SnapshotStore(root / "snapshots").load(pin.snapshot_id)
+        if manifest.digest() != pin.snapshot:
+            raise ValueError("Original snapshot changed")

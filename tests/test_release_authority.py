@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Event
+from typing import Any
 from unittest.mock import patch
 
 import joblib
@@ -303,3 +304,95 @@ def test_regression_and_changed_pins(tmp_path: Path) -> None:
         assert ReleaseRegistry(tmp_path / "control.sqlite").active(key) is None
         assert promote_run(tmp_path, model, policy, "fit", reviewer=READER).activated
         check(tmp_path, key, 1, 60)
+
+
+def test_recheck_target_and_current_runtime(tmp_path: Path) -> None:
+    from ml_adapters import SnapshotStore
+    from ml_delivery.releases import completed_run
+    from ml_delivery.runner import runtime_digest
+
+    model, policy = prepare(tmp_path)
+    key = model.model_id
+    registry = ReleaseRegistry(tmp_path / "control.sqlite")
+    original = ReleaseRegistry._commit
+    runtime = runtime_digest()
+    changed = False
+
+    def current_runtime() -> str:
+        return "0" * 64 if changed else runtime
+
+    def drift(*args: Any, **kwargs: Any) -> ReleaseReceipt:
+        nonlocal changed
+        changed = True
+        return original(*args, **kwargs)
+
+    with patch.object(a, "_now", return_value=NOW):
+        for run in ("first", "next"):
+            a.approve(tmp_path, proposed_change(tmp_path, model, run, run), READER, END)
+            with (
+                patch.object(SnapshotStore, "load", side_effect=AssertionError),
+                pytest.raises(ValueError),
+            ):
+                promote_run(tmp_path, model, policy, run, reviewer="other")
+            with (
+                patch(
+                    "ml_delivery.releases.runtime_digest",
+                    side_effect=current_runtime,
+                ),
+                patch.object(ReleaseRegistry, "_commit", drift),
+                pytest.raises(ValueError),
+            ):
+                promote_run(tmp_path, model, policy, run, reviewer=READER)
+            changed = False
+            promote_run(tmp_path, model, policy, run, reviewer=READER)
+        a.approve(tmp_path, proposed_change(tmp_path, model, "back"), READER, END)
+        with (
+            patch(
+                "ml_delivery.releases.runtime_digest",
+                side_effect=current_runtime,
+            ),
+            patch.object(ReleaseRegistry, "_commit", drift),
+            pytest.raises(ValueError),
+        ):
+            rollback(tmp_path, key, "back", reviewer=READER)
+        with registry.journal._connect() as db:
+            record = db.execute(
+                "SELECT * FROM release_approvals WHERE operation='first'"
+            ).fetchone()
+            db.execute("DELETE FROM release_approvals WHERE operation='first'")
+        current = registry.active(key)
+        assert current and current.predecessor_id
+        with pytest.raises(ValueError):
+            registry.authorized_release(key, current.predecessor_id)
+        with pytest.raises(ValueError):
+            rollback(tmp_path, key, "back", reviewer=READER)
+        with registry.journal._connect() as db:
+            db.execute("INSERT INTO release_approvals VALUES(?,?,?,?,?)", record)
+        data = (
+            tmp_path
+            / "snapshots"
+            / completed_run(tmp_path, "first").snapshot.snapshot_id
+            / "data.parquet"
+        )
+        data.write_bytes(b"broken")
+        with patch.object(joblib, "load", side_effect=AssertionError), pytest.raises(ValueError):
+            rollback(tmp_path, key, "back", reviewer=READER)
+        check(tmp_path, key, 2, 120)
+        a.revoke(tmp_path, "back")
+        with registry.journal._connect() as db:
+            db.execute("DELETE FROM release_enrollment")
+        with pytest.raises(ValueError, match="Incomplete"):
+            rollback(tmp_path, key, "back")
+
+
+def test_enrolled_forecast_is_unsupported(tmp_path: Path) -> None:
+    from ml_delivery.forecast_demo import forecast_model, synthetic_panel
+
+    draft = forecast_model(synthetic_panel(2, 1032)[0])
+    model = ModelContract.model_validate(
+        {**draft.model_dump(), "lifecycle": "active", "baseline_artifact_ref": "sha256:" + "b" * 64}
+    )
+    model.activation_baseline()
+    a.enroll(tmp_path, model.model_id)
+    with pytest.raises(ValueError, match="tabular"):
+        proposed_change(tmp_path, model, "comparison", "run")

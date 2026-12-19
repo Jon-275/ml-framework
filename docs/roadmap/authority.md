@@ -8,7 +8,7 @@ reviewed the operation. It provides no authentication.
 
 | Family | Eligible for review | When to stop |
 | --- | --- | --- |
-| Binary classification and regression | Active contract with a frozen baseline, completed run and automatic promotion policy | Missing reference, ineligible validation or unsuccessful reserved review |
+| Binary classification and regression | Active contract with a frozen baseline and completed run | Missing reference, ineligible validation or unsuccessful reserved review |
 | Forecasting, clustering and other tasks | None in this path | Keep the evidence for analysis and withhold activation |
 | Any draft, development or paused contract | None | Prepare and evaluate a separate active contract |
 
@@ -18,9 +18,12 @@ new authority. Stop on a missing record or a failed integrity check.
 
 1. Review the saved result, source snapshot, artifact, model, policy,
    runtime and incumbent. Verify the intended operation and reviewer.
-   A comparison approval permits one attempt to obtain a decision.
-   Validation and a fresh reserved panel must both pass for activation.
-   A failed reserved test consumes the observations.
+   An approval permits one committed decision. Activation requires an
+   automatic 0.2.0 policy, eligible validation and a fresh passing reserved
+   panel. A disabled policy can record a blocked comparison. A committed
+   reserved failure consumes the observations. If the transaction aborts,
+   its claims and approval use roll back. A retry can repeat evaluation.
+   Keep the same inputs and operation ID. Never tune against an aborted run.
 2. Use the approved operation during its UTC window. The start is inclusive.
    The end is exclusive. Changing any input requires new review. Unattended
    callers without approval must stop. A committed comparison spends its
@@ -69,7 +72,9 @@ input. Keep automated activation off for enrolled models.
 ## Verify decisions and recovery
 
 On December 19, 2026 UTC the [local tests](../../tests/test_release_authority.py)
-at `6b4658e` passed with `devloop tasks verify --task release-authority`.
+passed 56 focused checks at `6b4658e`. The clean checkout at `47e6349` passed
+`devloop tasks verify --task release-authority`. Repeat that command after
+any change to the approval path.
 Two disjoint synthetic 300-row populations reversed the direction of the
 classification signal. The second eligible release replaced the first.
 Restoration returned to the first release at generation three, preserving

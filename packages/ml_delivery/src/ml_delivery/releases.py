@@ -420,6 +420,7 @@ def proposed_change(
     with registry.journal._connect() as db:
         db.execute("BEGIN")
         change = authority.proposal(db, model, operation, runtime_digest(), run_id)
+        authority.verify_history(db, workspace, change)
         if run_id is None and change.current and change.current[2]:
             prior = registry.authorized_release(model.model_id, change.current[2], conn=db)
             if prior.model != model or prior.artifact_sha256 != change.artifact:
@@ -443,6 +444,7 @@ def _permission(
             return None
         change = authority.proposal(db, model, operation, runtime_digest(), run_id)
         authority.check(db, change, reviewer)
+        authority.verify_history(db, registry.journal.database.parent, change)
         return change
 
 
@@ -493,7 +495,7 @@ def promote_run(
             registry.check_fence(fence)  # fail fast; apply re-checks in its transaction
         if policy.mode == "automatic" and policy.schema_version == "0.2.0":
             model.activation_baseline()
-        result, frame = _verified_run(workspace, model, policy, run_id)
+        result = completed_run(workspace, run_id)
         # A factory plug-in run is rebuilt on every attempt, so its result (its
         # evaluation time, at least) differs between attempts. Its promotion is
         # bound to the run id instead: a retry under the same operation (after
@@ -516,6 +518,10 @@ def promote_run(
             }
         )
         previous = registry.receipt(operation_id, binding)
+        change = None if previous else _permission(registry, model, operation_id, run_id, reviewer)
+        verified, frame = _verified_run(workspace, model, policy, run_id)
+        if verified != result:
+            raise ValueError("Run changed during review")
         # A factory plug-in run's evidence counts only fresh from this process;
         # a committed operation on it is replayed from its receipt below.
         if (
@@ -541,7 +547,6 @@ def promote_run(
                     previous.reference_evaluation.artifact_sha256
                 )
             return previous
-        change = _permission(registry, model, operation_id, run_id, reviewer)
         active = registry.active(model.model_id)
         incumbent = (
             registry.authorized_release(model.model_id, active.release_id) if active else None
@@ -674,6 +679,7 @@ def promote_run(
             policy=policy,
             recomputed=True,
             claims=claims,
+            runtime=runtime_digest,
             change=change,
             reviewer=reviewer,
         )
@@ -732,5 +738,11 @@ def rollback(
             reference_evaluation=None,
         )
         return registry._commit(
-            receipt, binding, current, fence=fence, change=change, reviewer=reviewer
+            receipt,
+            binding,
+            current,
+            fence=fence,
+            runtime=runtime_digest,
+            change=change,
+            reviewer=reviewer,
         )

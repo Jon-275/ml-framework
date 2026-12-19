@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
@@ -314,6 +315,17 @@ class ReleaseRegistry:
             raise ValueError("Release lacks an activation record. Restore a verified version.")
         release = Release.model_validate_json(row[0])
         receipt = _read_reserved(conn, ReleaseReceipt.model_validate_json(row[1]))
+        if authority.enrolled(conn, model_id):
+            pin = authority.spent(conn, model_id, receipt.operation_id)
+            if (
+                pin.action != "comparison"
+                or pin.model != release.model.digest()
+                or pin.artifact != release.artifact_sha256
+                or pin.run_id != release.evaluation.run_id
+                or pin.snapshot_id != release.snapshot_id
+                or pin.policy != release.evaluation.policy_digest
+            ):
+                raise ValueError("Release does not match original approval")
         baseline = release.model.activation_baseline()
         root = conn.execute(
             """SELECT payload FROM release_events
@@ -497,6 +509,7 @@ class ReleaseRegistry:
         binding: str,
         expected: ActiveModel | None,
         *,
+        runtime: Callable[[], str] | None = None,
         change: authority.Change | None = None,
         reviewer: str | None = None,
         recomputed: bool = False,
@@ -565,7 +578,7 @@ class ReleaseRegistry:
             if receipt.action != "rollback" and not recomputed:
                 raise ValueError("New decisions must come from the comparison service")
             if authority.enrolled(conn, model_id):
-                if change is None:
+                if change is None or runtime is None:
                     raise ValueError("This operation requires approval")
                 target = receipt.candidate
                 if receipt.action == "rollback" and receipt.active:
@@ -576,7 +589,7 @@ class ReleaseRegistry:
                     conn,
                     target.model,
                     receipt.operation_id,
-                    change.runtime,
+                    runtime(),
                     target.evaluation.run_id if receipt.action == "comparison" else None,
                 )
                 if (
@@ -585,6 +598,7 @@ class ReleaseRegistry:
                     or target.evaluation.policy_digest != fresh.policy
                 ):
                     raise ValueError("The reviewed release changed")
+                authority.verify_history(conn, self.journal.database.parent, fresh)
                 authority.check(conn, fresh, reviewer, spend=True)
             elif change is not None:
                 raise ValueError("Missing enrollment")
