@@ -210,13 +210,14 @@ review.
 ### M11c local review
 
 On December 19, 2026 UTC, the local engineering review used revision
-`0f9fa94` with the pinned M11a scenario and assumptions r1. The command
+`7b5c7b2` with the pinned M11a scenario and assumptions r1. The command
 above reproduced the table’s terminal differences and counts.
 `devloop tasks verify --task simulated-cashflow` passed. The 99 focused
 checks included an [independent decimal calculation](../../tests/test_simulated_cashflow.py)
 of every ledger entry. A change to r2 on both sides and offsetting one-cent
-errors in two earlier years each stopped the comparison. No exceptions
-were accepted.
+errors in two earlier years each stopped the comparison. A currency mismatch
+withheld all figures and left the input unchanged. Restoring the original
+ledger reproduced the same result. No exceptions were accepted.
 
 A finite random sample of paths can differ from the simulator’s expected
 result. These two hand-written paths provide no estimate of that sampling
