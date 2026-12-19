@@ -227,3 +227,17 @@ Withhold a recommendation. The original March 6 cutoff excludes the March 9
 correction. Six further controls changed a timestamp or amount under an
 unchanged revision. The frozen ledger digest refused all six. If a revision
 changes, retain the original close and start a separate review.
+
+## Replicate both weighting choices
+
+Run `.venv/bin/python -m pytest -q tests/test_study_replay.py` from the
+locked enhancement checkout. The test matches the frozen roster by key
+and uses exact fractions on all 110 observations. No rows were excluded.
+The candidate wins 100 rows and loses ten, with no ties. Across entities
+it wins once and loses ten times, also with no ties. Equal entity weight
+gives −19/11 USD. Equal row weight gives +80/110 USD.
+
+Retain the planned entity result. The missing group and limited independent
+support prevent a population conclusion. A dropped row stops the overall
+calculation. A second look and a separate shared-shock control each block
+inference. Investigate any discrepancy before relying on either sign.
