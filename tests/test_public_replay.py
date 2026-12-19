@@ -35,6 +35,13 @@ def test_repeated_accounts_and_exact_windows() -> None:
     result = trial.replay(rows, capacity=1)
     assert result == trial.replay(rows[::-1], capacity=1)
     assert not result["authorized"] and "shared" not in json.dumps(result)
+    assert [week["day"] for week in result["weeks"]] == [
+        "2017-11-06",
+        "2017-11-13",
+        "2017-11-20",
+        "2017-11-27",
+        "2017-12-04",
+    ]
     first, *_, last = result["weeks"]
     assert (first["eligible"], first["excluded"], first["unscored"], first["scored"]) == (
         5,
@@ -49,10 +56,12 @@ def test_repeated_accounts_and_exact_windows() -> None:
     assert last["immature"] == last["scored"] and last["immature"] > 0
     assert last["events"] is last["candidate"] is last["reference"] is None
     uncertainty = result["paired_brier"]
-    assert uncertainty["pairs"] == sum(w["scored"] for w in result["weeks"][:-1])
+    assert uncertainty["pairs"] == 13 == sum(w["scored"] for w in result["weeks"][:-1])
     assert uncertainty["accounts"] == 4
     assert "unsupported dependence" in uncertainty["blockers"] and uncertainty["lower_95"] is None
-    assert uncertainty["leave_one_out"][0] <= uncertainty["leave_one_out"][1]
+    # Reference minus candidate, averaged within account before giving each one vote.
+    assert uncertainty["mean"] == pytest.approx(0.018, abs=1e-14)
+    assert uncertainty["leave_one_out"] == pytest.approx([-0.128 / 3, 0.172 / 3], abs=1e-14)
     empty = trial.replay([replace(r, won=False) for r in rows], capacity=1)
     assert empty["plan"] == result["plan"]
     assert empty["weeks"][0]["candidate"]["recall"] is None
