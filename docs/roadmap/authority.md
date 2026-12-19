@@ -12,38 +12,26 @@ reviewed the operation. It provides no authentication.
 | Forecasting, clustering and other tasks | None in this path | Keep the evidence for analysis and withhold activation |
 | Any draft, development or paused contract | None | Prepare and evaluate a separate active contract |
 
-Enrollment persists when approvals expire or are revoked. Keep unenrolled
-workspaces on their existing procedures. Historical receipts do not grant
-new authority. Stop on a missing record or a failed integrity check.
+Enrollment survives expiry and revocation. Unenrolled models retain their existing procedures.
+Review the run, source snapshot, artifact, model, policy, runtime, incumbent and reviewer.
+Stop on missing or inconsistent evidence. Any change requires a new review.
 
-1. Review the saved result, source snapshot, artifact, model, policy,
-   runtime and incumbent. Verify the intended operation and reviewer.
-   An approval permits one committed decision. Activation requires an
-   automatic 0.2.0 policy, eligible validation and a fresh passing reserved
-   panel. A disabled policy can record a blocked comparison. A committed
-   reserved failure consumes the observations. If the transaction aborts,
-   its claims and approval use roll back. A retry can repeat evaluation.
-   Keep the same inputs and operation ID. Never tune against an aborted run.
-2. Use the approved operation during its UTC window. The start is inclusive.
-   The end is exclusive. Changing any input requires new review. Unattended
-   callers without approval must stop. A committed comparison spends its
-   approval even if the model stays unchanged.
-3. Revoke unused authority to prevent a decision. If a decision committed
-   first, preserve its receipt. Revocation cannot undo a completed change.
-4. To restore, review the exact verified predecessor against the current
-   generation. Use a fresh operation and approval. Restoration advances
-   the generation. If no predecessor qualifies, suspend automated scoring.
-5. After a lost reply, inspect the original receipt and the current generation
-   before retrying the same operation. A replay reports the prior outcome.
-   It cannot move the active pointer again. Preserve claims and history on
-   recovery. Never mix files from different generations.
+- One approval permits one committed decision during its UTC window, including the start
+  and excluding the end. A blocked or unsuccessful comparison also spends approval.
+- Activation requires an automatic 0.2.0 policy, eligible validation and a fresh passing
+  reserved panel. A disabled policy can record a blocked comparison. A committed
+  reserved failure consumes the observations. An abort rolls back claims and approval
+  use. Retrying can repeat evaluation. Never tune against an aborted run.
+- After a lost reply, check the original receipt and current generation before retrying
+  identical inputs with the same operation ID. Replay cannot advance the pointer.
+  Preserve claims and restore complete generations. Never mix restored and live files.
+- Restoration requires fresh authority for a verified predecessor and advances the
+  generation. Suspend automated scoring if no predecessor qualifies.
 
 ## Use the local Python path
 
 Use [the registry controls](../../packages/ml_adapters/src/ml_adapters/authority.py)
-on a private workspace. Supply the root, active model, policy and completed
-run from the same reviewed generation. Keep operation IDs unique across
-the workspace. Obtain the reviewer alias and UTC expiry independently.
+on a private copy with unique operation IDs and an independent reviewer alias and UTC expiry.
 
 ```python
 from ml_adapters import authority
@@ -53,9 +41,7 @@ authority.enroll(root, model.model_id)
 request = proposed_change(root, model, "compare-1", run_id)
 ```
 
-Check every field against the independent record. Stop if any field differs.
-After review, the operator records the decision. The executing caller supplies
-the verified reviewer alias.
+Check every field against the independent record before recording approval.
 
 ```python
 authority.approve(root, request, reviewer, expires)
