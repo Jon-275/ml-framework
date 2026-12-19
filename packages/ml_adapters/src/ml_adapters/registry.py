@@ -20,6 +20,7 @@ from ml_contracts import (
 from ml_contracts.base import Digest, Identifier
 from pydantic import Field, model_validator
 
+from . import authority
 from .artifacts import ArtifactStore
 from .control import LeaseFence, RunJournal
 
@@ -496,6 +497,8 @@ class ReleaseRegistry:
         binding: str,
         expected: ActiveModel | None,
         *,
+        change: authority.Change | None = None,
+        reviewer: str | None = None,
         recomputed: bool = False,
         claims: tuple[str, ...] = (),
         fence: LeaseFence | None = None,
@@ -561,6 +564,30 @@ class ReleaseRegistry:
                 raise ValueError("active generation changed during comparison")
             if receipt.action != "rollback" and not recomputed:
                 raise ValueError("New decisions must come from the comparison service")
+            if authority.enrolled(conn, model_id):
+                if change is None:
+                    raise ValueError("This operation requires approval")
+                target = receipt.candidate
+                if receipt.action == "rollback" and receipt.active:
+                    target = self.authorized_release(model_id, receipt.active.release_id, conn=conn)
+                if target is None or target.model.model_id != model_id:
+                    raise ValueError("Missing reviewed target")
+                fresh = authority.proposal(
+                    conn,
+                    target.model,
+                    receipt.operation_id,
+                    change.runtime,
+                    target.evaluation.run_id if receipt.action == "comparison" else None,
+                )
+                if (
+                    fresh != change
+                    or target.artifact_sha256 != fresh.artifact
+                    or target.evaluation.policy_digest != fresh.policy
+                ):
+                    raise ValueError("The reviewed release changed")
+                authority.check(conn, fresh, reviewer, spend=True)
+            elif change is not None:
+                raise ValueError("Missing enrollment")
             guarded = _guarded_models(conn)
             if receipt.activated and model_id in guarded:
                 target = receipt.candidate

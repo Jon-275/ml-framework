@@ -1,0 +1,305 @@
+"""Two opposite synthetic populations exercise real reserved decisions and restoration."""
+
+import sqlite3
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from threading import Event
+from unittest.mock import patch
+
+import joblib
+import pytest
+from ml_adapters import authority as a
+from ml_adapters.control import RunJournal
+from ml_adapters.registry import ReleaseReceipt, ReleaseRegistry
+from ml_contracts import ModelContract, PromotionPolicy
+from ml_delivery.demo import demo_model, demo_policy, synthetic_dataset
+from ml_delivery.public_data import freeze_public
+from ml_delivery.releases import freeze_reference, promote_run, proposed_change, rollback
+from ml_delivery.runner import run_experiment
+
+READER = "local-review"
+NOW = datetime(2026, 1, 1, tzinfo=UTC)
+END = NOW + timedelta(days=1)
+
+
+def prepare(root: Path, *, flip: bool = False) -> tuple[ModelContract, PromotionPolicy]:
+    spec, _ = synthetic_dataset(300)
+    model = demo_model(spec)
+    policy = demo_policy(10).model_copy(update={"bootstrap_resamples": 200})
+    for i, run in enumerate(("first", "next")):
+        _, frame = synthetic_dataset(300, seed=7 + i)
+        frame["account_id"] += 10000 * i
+        frame["observed_at"] += timedelta(days=i)
+        frame["renewed"] = (frame["usage"] * (1 - 2 * i) > 0).astype("int64")
+        if flip and i:
+            from ml_framework.data import split_dataset
+
+            held = split_dataset(frame, spec).test
+            mask = frame.account_id.isin(held.account_id)
+            frame.loc[mask, "renewed"] = 1 - frame.loc[mask, "renewed"]
+        snap = freeze_public(root, spec, frame, {"version": i}, NOW)["csv_snapshot"]
+        if i == 0:
+            run_experiment(root, model, policy, snap, "draft")
+            model = freeze_reference(root, model, policy, "draft").model_copy(
+                update={"lifecycle": "active"}
+            )
+        run_experiment(root, model, policy, snap, run)
+    a.enroll(root, model.model_id)
+    return model, policy
+
+
+def saved(root: Path) -> list[str]:
+    with ReleaseRegistry(root / "control.sqlite").journal._connect() as db:
+        return list(db.iterdump())
+
+
+def check(root: Path, model: str, generation: int, claims: int) -> str:
+    registry = ReleaseRegistry(root / "control.sqlite")
+    active = registry.active(model)
+    assert active and active.generation == generation
+    release = registry.authorized_release(model, active.release_id)
+    assert release.model.lifecycle == "active"
+    with registry.journal._connect() as db:
+        assert db.execute("SELECT count(*) FROM active_models").fetchone() == (1,)
+        assert db.execute("SELECT count(*) FROM reserved_claims").fetchone() == (claims,)
+        assert db.execute(
+            "SELECT count(*) FROM release_events WHERE json_extract(payload,'$.activated')=1"
+        ).fetchone() == (generation,)
+        assert (
+            db.execute("SELECT count(*) FROM release_approvals WHERE state='spent'").fetchone()
+            == db.execute("SELECT count(*) FROM release_events").fetchone()
+        )
+    return active.release_id
+
+
+def test_bound_decision(tmp_path: Path) -> None:
+    model, policy = prepare(tmp_path)
+    key = model.model_id
+    with patch.object(a, "_now", return_value=NOW):
+        change = proposed_change(tmp_path, model, "first", "first")
+        a.approve(tmp_path, change, READER, END)
+        before = saved(tmp_path)
+        with patch.object(joblib, "load", side_effect=AssertionError):
+            for reader in (None, "wrong"):
+                with pytest.raises(ValueError):
+                    promote_run(tmp_path, model, policy, "first", reviewer=reader)
+            with pytest.raises(ValueError):
+                promote_run(tmp_path, model, policy, "next", "first", reviewer=READER)
+            with pytest.raises(ValueError):
+                promote_run(
+                    tmp_path,
+                    model.model_copy(update={"model_version": "2.0.0"}),
+                    policy,
+                    "first",
+                    reviewer=READER,
+                )
+            with pytest.raises(ValueError):
+                promote_run(
+                    tmp_path,
+                    model,
+                    policy.model_copy(update={"bootstrap_resamples": 201}),
+                    "first",
+                    reviewer=READER,
+                )
+            with (
+                patch("ml_delivery.releases.runtime_digest", return_value="a" * 64),
+                pytest.raises(ValueError),
+            ):
+                promote_run(tmp_path, model, policy, "first", reviewer=READER)
+            with patch.object(a, "_now", return_value=END), pytest.raises(ValueError):
+                promote_run(tmp_path, model, policy, "first", reviewer=READER)
+        assert before == saved(tmp_path)
+        result = promote_run(tmp_path, model, policy, "first", reviewer=READER)
+        assert result.activated and result.holdout and result.holdout.rows == 60
+        check(tmp_path, key, 1, 60)
+
+
+def test_revocation_order_and_loss(tmp_path: Path) -> None:
+    model, policy = prepare(tmp_path, flip=True)
+    key = model.model_id
+    ready = Event()
+    resume = Event()
+    original = a.check
+
+    def delay(
+        db: sqlite3.Connection, change: a.Change, reviewer: str | None, *, spend: bool = False
+    ) -> None:
+        original(db, change, reviewer, spend=spend)
+        if not spend:
+            ready.set()
+            assert resume.wait(15)
+
+    with patch.object(a, "_now", return_value=NOW):
+        a.approve(tmp_path, proposed_change(tmp_path, model, "race", "first"), READER, END)
+        with ThreadPoolExecutor(1) as pool, patch.object(a, "check", delay):
+            task = pool.submit(
+                promote_run, tmp_path, model, policy, "first", "race", reviewer=READER
+            )
+            try:
+                assert ready.wait(15)
+                a.revoke(tmp_path, "race")
+            finally:
+                resume.set()
+            with pytest.raises(ValueError, match="withheld"):
+                task.result(timeout=15)
+        assert ReleaseRegistry(tmp_path / "control.sqlite").active(key) is None
+        for op in ("first", "next"):
+            a.approve(tmp_path, proposed_change(tmp_path, model, op, op), READER, END)
+            decision = promote_run(tmp_path, model, policy, op, reviewer=READER)
+            with pytest.raises(ValueError, match="spent"):
+                a.revoke(tmp_path, op)
+            assert decision.activated == (op == "first") and decision.holdout
+        check(tmp_path, key, 1, 120)
+
+
+def test_faults_and_restoration(tmp_path: Path) -> None:
+    model, policy = prepare(tmp_path)
+    key = model.model_id
+    registry = ReleaseRegistry(tmp_path / "control.sqlite")
+
+    connect = RunJournal._connect
+    interrupt = True
+
+    @contextmanager
+    def fail(journal: RunJournal, timeout: float = 10) -> Iterator[sqlite3.Connection]:
+        with connect(journal, timeout) as db:
+            yield db
+            changed = (
+                db.total_changes > 0
+                and db.execute(
+                    "SELECT 1 FROM release_events WHERE operation_id=?", (op,)
+                ).fetchone()
+            )
+            if changed and interrupt:
+                raise OSError("before commit")
+        if changed:
+            raise OSError("lost reply")
+
+    def perform(op: str) -> ReleaseReceipt:
+        if op == "back":
+            return rollback(tmp_path, key, op, reviewer=READER)
+        return promote_run(tmp_path, model, policy, op, reviewer=READER)
+
+    with patch.object(a, "_now", return_value=NOW):
+        a.approve(tmp_path, proposed_change(tmp_path, model, "first", "first"), READER, END)
+        perform("first")
+        first = check(tmp_path, key, 1, 60)
+        stale = proposed_change(tmp_path, model, "stale", "next")
+        a.approve(tmp_path, stale, READER, END)
+        for generation, op in enumerate(("next", "back"), 1):
+            change = proposed_change(tmp_path, model, op, op if op == "next" else None)
+            a.approve(tmp_path, change, READER, END)
+            if op == "back":
+                with (
+                    patch.object(joblib, "load", side_effect=AssertionError),
+                    pytest.raises(ValueError),
+                ):
+                    rollback(tmp_path, key, op)
+                previous = registry.active(key)
+                assert previous is not None
+                direct = ReleaseReceipt(
+                    operation_id=op,
+                    action="rollback",
+                    activated=True,
+                    active=previous.model_copy(
+                        update={
+                            "generation": 3,
+                            "release_id": first,
+                            "predecessor_id": previous.release_id,
+                        }
+                    ),
+                    candidate=None,
+                    decision=None,
+                    reference_evaluation=None,
+                )
+                with pytest.raises(ValueError, match="requires approval"):
+                    registry.apply(direct, "binding", previous)
+            writes = [
+                "UPDATE ON release_approvals",
+                "UPDATE ON active_models",
+                "INSERT ON release_events",
+            ]
+            if op == "next":
+                writes += ["INSERT ON releases"] + [
+                    f"INSERT ON reserved_claims WHEN (SELECT count(*) FROM reserved_claims)={n}"
+                    for n in (61, 90, 120)
+                ]
+            before = saved(tmp_path)
+            for boundary in writes:
+                with registry.journal._connect() as db:
+                    db.execute(
+                        f"CREATE TRIGGER stop AFTER {boundary} "
+                        "BEGIN SELECT RAISE(ABORT,'stop'); END"
+                    )
+                with pytest.raises((sqlite3.IntegrityError, ValueError)):
+                    perform(op)
+                with registry.journal._connect() as db:
+                    db.execute("DROP TRIGGER stop")
+                assert saved(tmp_path) == before
+                check(tmp_path, key, generation, generation * 60)
+
+            interrupt = True
+            with patch.object(RunJournal, "_connect", fail):
+                with pytest.raises(OSError, match="before commit"):
+                    perform(op)
+                assert saved(tmp_path) == before
+                interrupt = False
+                with pytest.raises(OSError, match="lost reply"):
+                    perform(op)
+            active = check(tmp_path, key, generation + 1, 120)
+            assert (active == first) == (op == "back")
+            after = saved(tmp_path)
+            with patch.object(a, "_now", return_value=END):
+                receipt = perform(op)
+                assert (
+                    receipt == perform(op)
+                    and receipt.active
+                    and receipt.active.release_id == active
+                )
+            assert saved(tmp_path) == after
+        with pytest.raises(ValueError, match="withheld"):
+            promote_run(tmp_path, model, policy, "next", "stale", reviewer=READER)
+
+
+def test_regression_and_changed_pins(tmp_path: Path) -> None:
+    from ml_delivery.models import public_model, public_policy
+    from ml_delivery.tabular_runner import run_tabular
+
+    spec, frame = synthetic_dataset(300)
+    frame["renewed"] = (frame.usage * 30).astype(int)
+    snap = freeze_public(tmp_path, spec, frame, {}, NOW)["csv_snapshot"]
+    draft = public_model(spec, "ridge")
+    policy = public_policy(draft, min_events=10)
+    run_tabular(tmp_path, draft, snap, "draft", policy)
+    model = freeze_reference(tmp_path, draft, policy, "draft").model_copy(
+        update={"lifecycle": "active"}
+    )
+    run_tabular(tmp_path, model, snap, "fit", policy)
+    key = model.model_id
+    with pytest.raises(ValueError):
+        proposed_change(tmp_path, model, "fit", "fit")
+    a.enroll(tmp_path, key)
+    with patch.object(a, "_now", return_value=NOW):
+        with pytest.raises(ValueError):
+            proposed_change(tmp_path, draft, "draft", "draft")
+        change = proposed_change(tmp_path, model, "fit", "fit")
+        for field in ("policy", "model", "runtime", "snapshot", "artifact", "result", "binding"):
+            altered = change.model_copy(update={field: "0" * 64, "operation": field})
+            a.approve(tmp_path, altered, READER, END)
+            with (
+                patch.object(joblib, "load", side_effect=AssertionError),
+                pytest.raises(ValueError, match="withheld"),
+            ):
+                promote_run(tmp_path, model, policy, "fit", field, reviewer=READER)
+        a.approve(tmp_path, change, READER, END)
+        with (
+            patch.object(a, "_now", side_effect=[NOW, END]),
+            pytest.raises(ValueError, match="withheld"),
+        ):
+            promote_run(tmp_path, model, policy, "fit", reviewer=READER)
+        assert ReleaseRegistry(tmp_path / "control.sqlite").active(key) is None
+        assert promote_run(tmp_path, model, policy, "fit", reviewer=READER).activated
+        check(tmp_path, key, 1, 60)
