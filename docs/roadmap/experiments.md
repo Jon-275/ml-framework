@@ -100,3 +100,52 @@ the contrasts across all 70 equally likely allocations. Require exact
 agreement with the known change in both cases. Retain the range and every
 allocation, including imbalanced results. A single allocation can give a
 nonzero contrast even under no change. This checks arithmetic only.
+
+## M12b decision
+
+**Keep causal output unavailable.** The synthetic example has a known
+allocation rule and complete outcomes. No real assignment record or
+reviewed uncertainty procedure accompanies it. Keep the existing
+predictive assessment. Reconsider a separate estimator only when a study
+owner supplies a prospective protocol, verifiable assignment records,
+an interference review and an independently checked analysis plan.
+
+The [allocation ledger](../../tests/fixtures/randomized-contrast.csv) lists
+the four assigned units in each arm and the two contrasts in points.
+For each allocation, add the control outcomes of the four units assigned
+to the action. Call that sum S. The full control total is 36, so the
+no-change contrast is S/4 − (36 − S)/4. Adding two points to every action
+outcome raises that contrast by two.
+
+| Scenario | Allocations | Negative | Zero | Positive | Mean | Minimum | Maximum |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Constant increase | 70 | 7 | 5 | 58 | 2 | -2 | 6 |
+| No change | 70 | 31 | 8 | 31 | 0 | -4 | 4 |
+
+Every unit appears in each arm 35 times. With A through D assigned to
+the action, their mean is 4.5 in the first scenario. The control mean
+is 6.5. This gives a contrast of −2 even though the change for every
+unit is +2. In the second scenario, 31 allocations give a positive
+contrast despite zero change. These ranges describe the allocations.
+They are not confidence intervals.
+
+### Verify the decision
+
+Use the same locked environment as above. The [test](../../tests/test_randomized_contrast.py)
+enumerates the four-unit subsets and reads only the assigned outcome for
+each unit when comparing arms.
+
+```sh
+uv run --locked python -m pytest -q tests/test_randomized_contrast.py tests/test_experiment_protocol.py
+```
+
+Check that both mean contrasts match the known changes exactly. If any
+row differs, withhold the exercise, preserve the discrepancy and reconcile
+the original allocation and outcome table. Never replace a failed
+allocation with a new one.
+
+On December 19, 2026 UTC, the local engineering review matched all 70
+ledger rows for each scenario with no exclusions. The means agreed
+exactly. All six focused tests passed. Checks rejected invalid assignments,
+incomplete or early observations and added treatment fields. The decision
+applies to framework support. No field study was performed.
