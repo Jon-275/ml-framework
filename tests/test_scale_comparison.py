@@ -123,3 +123,69 @@ def test_guide_uses_single_rounding() -> None:
             times = [Decimal(r["total_ms"]) for r in rows]
             interval = f"{display(min(times))}–{display(max(times))}"
             assert "| " + " | ".join([f"{n:,}", mode.title(), *fields, interval]) + " |" in guide
+
+
+def test_capacity_receipt_and_legacy_signature(tmp_path: Path) -> None:
+    from examples import capacity_stages as stages
+
+    with patch.object(stages, "inputs", return_value=trial.inputs(100)):
+        sample = stages.measure(tmp_path, 10000, "repeated", 1)
+    assert sample.digest == trial.signature(*trial.inputs(100), "serial")[0]
+    assert sample.fit_ms is sample.intake_ms is None
+    assert sample.output_bytes == 64 and sample.retries == 1
+    with pytest.raises(FileExistsError):
+        trial.save(tmp_path / "receipt", "different")
+    (tmp_path / "receipt").write_text("changed")
+    with pytest.raises(ValueError, match="receipt"):
+        stages.retry(tmp_path / "receipt", sample.digest)
+
+
+@pytest.mark.parametrize("name", ["gtm", "finance"])
+def test_training_replay_uses_earlier_periods_only(tmp_path: Path, name: str) -> None:
+    import numpy as np
+    from examples import capacity_stages as stages
+
+    sample = stages.measure(tmp_path, 10000, name, 4)
+    assert sample.fit_ms and sample.intake_ms and sample.score_ms
+    assert sample.evaluated == 2000
+    path = tmp_path / "input.csv"
+    data = stages.intake(path, 10000, 4)
+    model = stages.fit(name, data)
+    reference = stages.score(name, model, data)
+    data[8000:, 3] += 1
+    revised = stages.score(name, stages.fit(name, data), data)
+    assert np.array_equal(reference, revised)
+    assert stages.summarize(name, data, revised)[0] != sample.digest
+    revised[0] = float("nan")
+    with pytest.raises(ValueError):
+        stages.summarize(name, data, revised)
+    rows = path.read_bytes().splitlines(keepends=True)
+    for bad in (rows[:-1], rows[:-1] + rows[:1]):
+        path.write_bytes(b"".join(bad))
+        with pytest.raises(ValueError):
+            stages.intake(path, 10000, 4)
+
+
+def test_failed_capacity_trial_leaves_a_visible_stop(tmp_path: Path) -> None:
+    import subprocess
+
+    from examples import capacity_stages as stages
+    from examples.capacity_profiles import Host
+
+    host = Host("Apple M5 Pro", "26.7.3", "arm64", "3.12.16", 15, 24, 5, 200, 2, 1)
+    output = tmp_path / "attempt.csv"
+    with (
+        patch.object(stages, "observe", return_value=host),
+        patch.object(
+            subprocess, "run", side_effect=subprocess.TimeoutExpired("private", 60)
+        ) as launch,
+    ):
+        with pytest.raises(subprocess.TimeoutExpired):
+            stages.run(output)
+        assert launch.call_count == 1
+        with pytest.raises(FileExistsError):
+            stages.run(output)
+    with output.open() as stream:
+        (failure,) = csv.DictReader(stream)
+    assert failure["status"] == "TimeoutExpired" and not failure["digest"]
+    assert "private" not in output.read_text()
