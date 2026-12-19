@@ -220,20 +220,29 @@ def _read_reserved(conn: sqlite3.Connection, receipt: ReleaseReceipt) -> Release
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='reserved_claims'"
     ).fetchone():
         raise ValueError("Missing reserved claim ledger. Restore the verified workspace.")
-    members = tuple(
-        row[0]
-        for row in conn.execute(
-            "SELECT member FROM reserved_claims WHERE operation=? AND evidence=? ORDER BY member",
-            [receipt.operation_id, receipt.digest()],
-        )
-    )
+    evidence = receipt.digest()
+    rows = conn.execute(
+        "SELECT member,operation,evidence FROM reserved_claims "
+        "WHERE operation=? OR evidence=? ORDER BY member",
+        [receipt.operation_id, evidence],
+    ).fetchall()
+    members = [member for member, _, _ in rows]
     if (
-        len(members) != panel.rows
+        any(op != receipt.operation_id or pin != evidence for _, op, pin in rows)
+        or len(members) != panel.rows
         or canonical_digest([*members]) != panel.membership
         or receipt.activated != (panel.decision.status == "eligible")
     ):
         raise ValueError("Incomplete reserved evidence. Restore the verified workspace.")
     return receipt
+
+
+def _read_operation(conn: sqlite3.Connection, operation: str, payload: str) -> ReleaseReceipt:
+    """Check the lookup key before returning any stored operation."""
+    receipt = ReleaseReceipt.model_validate_json(payload)
+    if receipt.operation_id != operation:
+        raise ValueError("release operation identity mismatch")
+    return _read_reserved(conn, receipt)
 
 
 class ReleaseRegistry:
@@ -314,7 +323,7 @@ class ReleaseRegistry:
                 reader.execute("BEGIN")
                 return self.authorized_release(model_id, release_id, conn=reader)
         row = conn.execute(
-            """SELECT r.payload, e.payload FROM releases r JOIN release_events e
+            """SELECT r.payload, e.payload, e.operation_id FROM releases r JOIN release_events e
                ON json_extract(e.payload,'$.candidate.release_id')=r.release_id
                WHERE r.release_id=? AND r.model_id=? AND json_extract(e.payload,'$.activated')=1
                AND json_extract(e.payload,'$.action')='comparison'""",
@@ -323,7 +332,7 @@ class ReleaseRegistry:
         if row is None:
             raise ValueError("Release lacks an activation record. Restore a verified version.")
         release = Release.model_validate_json(row[0])
-        receipt = _read_reserved(conn, ReleaseReceipt.model_validate_json(row[1]))
+        receipt = _read_operation(conn, row[2], row[1])
         if authority.enrolled(conn, model_id):
             pin = authority.spent(conn, model_id, receipt.operation_id)
             if (
@@ -494,7 +503,7 @@ class ReleaseRegistry:
                 return None
             if row[0] != binding:
                 raise ValueError("release operation ID already binds different inputs")
-            return _read_reserved(conn, ReleaseReceipt.model_validate_json(row[1]))
+            return _read_operation(conn, operation_id, row[1])
 
     def apply(
         self,
@@ -561,7 +570,7 @@ class ReleaseRegistry:
             if previous is not None:
                 if previous[0] != binding:
                     raise ValueError("release operation ID already binds different inputs")
-                return _read_reserved(conn, ReleaseReceipt.model_validate_json(previous[1]))
+                return _read_operation(conn, receipt.operation_id, previous[1])
             model_id = (
                 receipt.candidate.model.model_id
                 if receipt.candidate
@@ -647,9 +656,16 @@ class ReleaseRegistry:
                 ).fetchone()
                 if readback != (active.generation, active.release_id):
                     raise ValueError("activation readback failed")
+            payload = receipt.model_dump_json()
             conn.execute(
                 "INSERT INTO release_events VALUES (?,?,?)",
-                [receipt.operation_id, binding, receipt.model_dump_json()],
+                [receipt.operation_id, binding, payload],
             )
+            event = conn.execute(
+                "SELECT binding,payload FROM release_events WHERE operation_id=?",
+                (receipt.operation_id,),
+            ).fetchone()
+            if event != (binding, payload):
+                raise ValueError("release operation readback failed")
             _read_reserved(conn, receipt)
         return receipt
