@@ -102,3 +102,25 @@ def test_frozen_forecast_scenarios_on_disjoint_test_seeds() -> None:
             assert result.status == "withheld"
         else:
             assert result.status in ("retain", "recommend")
+
+
+def test_registered_forecast_outcomes_and_denominators() -> None:
+    """Check the stored aggregate independently of the trial runner."""
+    import json
+
+    path = GUIDE.parent / "enhancements/forecast-trials.jsonl"
+    start, *rows, end = [json.loads(line) for line in path.read_text().splitlines()]
+    assert start["seed"] == 270902 and start["repetitions"] == start["draws"] == 1000
+    assert end == {"event": "complete", "passed": True}
+    assert [r["legacy_eligible"] for r in rows] == [8, 967, 0, 444, 8, 141, 69, 68]
+    assert [r["recommended"] for r in rows] == [8, 967, 0, 0, 0, 0, 4, 68]
+    assert [r["supported"] for r in rows] == [1000, 1000, 1000, 0, 0, 0, 511, 1000]
+    for r in rows:
+        assert r["passed"] and r["supported"] + r["withheld"] == 1000
+        assert r["invalid"] == r["excluded_draws"] == r["unverified_draws"] == 0
+        assert r["usable_draws"] == r["requested_draws"] == 1000000
+        assert r["all_rate"][0] == r["recommended"] / 1000
+        if r["supported"]:
+            assert r["supported_rate"][0] == r["recommended"] / r["supported"]
+        else:
+            assert r["supported_rate"] is None
