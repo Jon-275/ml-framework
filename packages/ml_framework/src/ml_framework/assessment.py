@@ -107,6 +107,16 @@ class Assessment(Contract):
     blockers: tuple[str, ...]
 
 
+def _paired_loss(plan: Plan, row: Prediction) -> tuple[float, float]:
+    """Use the same units and label checks for overall and within-group losses."""
+    if plan.metric == "brier" and (
+        row.actual not in (0, 1) or not 0 <= row.candidate <= 1 or not 0 <= row.reference <= 1
+    ):
+        raise ValueError("invalid label or probability")
+    power = 2 if plan.metric == "brier" else 1
+    return abs(row.candidate - row.actual) ** power, abs(row.reference - row.actual) ** power
+
+
 def compare(plan: Plan, rows: tuple[Prediction, ...]) -> Assessment:
     """Compare losses using equal entity weights and a paired entity bootstrap."""
     plan = Plan.model_validate(plan)
@@ -117,15 +127,8 @@ def compare(plan: Plan, rows: tuple[Prediction, ...]) -> Assessment:
     losses: dict[str, list[tuple[float, float]]] = defaultdict(list)
     for member in plan.population:
         row = values[member.key]
-        if plan.metric == "brier" and (
-            row.actual not in (0, 1) or not 0 <= row.candidate <= 1 or not 0 <= row.reference <= 1
-        ):
-            raise ValueError("invalid label or probability")
         groups[member.group].add(member.entity)
-        power = 2 if plan.metric == "brier" else 1
-        losses[member.entity].append(
-            (abs(row.candidate - row.actual) ** power, abs(row.reference - row.actual) ** power)
-        )
+        losses[member.entity].append(_paired_loss(plan, row))
     cand, ref = np.array([np.mean(losses[k], axis=0) for k in sorted(losses)]).T
     gain = ref - cand
     rng = np.random.default_rng(plan.seed)
