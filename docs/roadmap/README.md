@@ -61,6 +61,7 @@ Use the [analyst walkthroughs](../onboarding.md) to check an installation with s
    [Audit fixed-capacity lists](../business-baseline.md#audit-several-decision-dates) across decision dates.
    [Verify paired simulation inputs](simulation.md) before you
    [compare terminal outcomes](simulation.md#compare-two-policies-on-shared-paths).
+   [Reconcile the simulated ledger](simulation.md#reconcile-a-synthetic-cash-flow-ledger) to check each balance.
 5. **Protect retries.** The [execution rules](execution.md) describe job leases,
    notice delivery and crash recovery. Preserve these rules when separating planning
    from execution.

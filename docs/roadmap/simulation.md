@@ -165,3 +165,61 @@ to reproduce it. For a mismatch, check each policy, path roster, scale and
 scenario revision against the original plan. Never drop an unmatched path.
 The [comparison tests](../../tests/test_simulation_comparison.py) cover
 missing paths, swapped roles, retries and large integers.
+
+## Reconcile a synthetic cash-flow ledger
+
+Check how each policy arrived at its final balance. This
+[consumer example](../../examples/simulated_cashflow.py) reads the
+[scenario](../../tests/fixtures/simulation.json) and a separate
+[ledger](../../tests/fixtures/simulated-cashflow.csv). It requires the
+development engine and contracts. Run it from the repository root.
+It makes no payments or file changes.
+
+```sh
+uv run --locked python examples/simulated_cashflow.py
+```
+
+Each path starts with 10,020 US cents. Fixed v1 uses 250 basis points each
+year. Indexed v1 adds the path’s annual shock to 250. Multiply the opening
+balance by the rate in basis points and divide by 10,000. Round interest to
+the nearest cent, with ties to even, then withdraw 250 cents. Carry the
+closing balance forward. These rules belong to the example consumer.
+
+| Policy | Path | Year 1 close | Year 2 close | Year 3 close |
+| --- | --- | ---: | ---: | ---: |
+| Fixed v1 | a | 10,020 | 10,020 | 10,020 |
+| Fixed v1 | b | 10,020 | 10,020 | 10,020 |
+| Indexed v1 | a | 10,031 | 10,032 | 10,028 |
+| Indexed v1 | b | 10,019 | 10,022 | 10,027 |
+
+For fixed v1, 250.5 cents rounds to 250. For indexed v1 on path a, the
+first rate is 260 basis points. Interest of 260.52 cents rounds to 261,
+so the first close is 10,020 + 261 − 250 = 10,031 cents.
+
+The two terminal differences, indexed minus fixed, are 8 and 7 cents.
+The mean is 15/2 cents per path. At or below 10,027 cents, fixed counts
+two paths and indexed counts one. The engine counts each path once.
+The 12 ledger rows represent two policies on six path-years.
+
+If the comparison is withheld, verify the original scenario, assumptions
+revision, currency, policy versions and complete ledger. Reconcile every
+entry even when the final balances agree. Preserve the failed inputs
+separately. Changing both policies to a different revision requires a new
+review.
+
+### M11c local review
+
+On December 19, 2026 UTC, the local engineering review used revision
+`0f9fa94` with the pinned M11a scenario and assumptions r1. The command
+above reproduced the table’s terminal differences and counts.
+`devloop tasks verify --task simulated-cashflow` passed. The 99 focused
+checks included an [independent decimal calculation](../../tests/test_simulated_cashflow.py)
+of every ledger entry. A change to r2 on both sides and offsetting one-cent
+errors in two earlier years each stopped the comparison. No exceptions
+were accepted.
+
+A finite random sample of paths can differ from the simulator’s expected
+result. These two hand-written paths provide no estimate of that sampling
+error. Predictive accuracy requires forecasts matched to observed outcomes.
+No such observations were used. M26c still needs authorized close history
+and independent finance review.
