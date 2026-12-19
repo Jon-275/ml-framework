@@ -194,3 +194,29 @@ reference scores, the policy again identified exactly 0.10. The tests
 also replayed a delayed zero, a correction to one and a withdrawal in
 every input order. Earlier reports stayed unchanged. These are synthetic
 boundaries for M21a. M21b covers stored alerts and shadow replay.
+
+## Rehearse a retraining decision
+
+Run `uv run --locked python -m examples.shadow_retraining` in a synced
+checkout. The command uses an in-memory database. It cannot contact a
+provider, change an active model or authorize deployment.
+
+On December 19, 2026 UTC the [synthetic replay](../examples/shadow_retraining.py)
+at `05d10c8` recorded nine reports. Each comparison used 100 reference
+and 100 current scores. The exercise supplied an independent incident
+history so the reviewer could identify both kinds of error.
+
+- Moving nine scores missed an incident. Moving ten raised a false
+  alarm that the simulated reviewer dismissed.
+- Moving twelve twice confirmed a persistent shift. Repeating approval
+  left one request. Cancellation emptied the queue. Restoration recorded
+  the simulated incumbent and kept the canceled request for review.
+- One label was missing at day 30. The next four days brought a late
+  zero, a correction to one, a withdrawal and a new zero. Only the two
+  gaps required a data check. Earlier reports stayed unchanged.
+
+Repeat `devloop tasks verify --task shadow-retraining` for the
+[private store checks](../tests/test_shadow_retraining.py), including
+competing decisions, interrupted writes and refusal of altered records.
+Preserve a failed copy and replay from trusted inputs. These M21b and
+M21c results establish no real alert accuracy or retraining authority.
