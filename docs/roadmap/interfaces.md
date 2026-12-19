@@ -1,6 +1,29 @@
-# Consumer compatibility for 0.2
+# Consumer compatibility
 
-M04a records what callers use today. Keep these paths working while extracting smaller
+## Check a 1.x caller before changing an interface
+
+Follow the [1.x support policy](stable.md). Look up the module and name in the
+[1.0.0 call signatures](../../tests/fixtures/calls-1.0.tsv). The source column
+distinguishes 118 calls from guides and their Python examples from ten additional
+calls traced to the consumer import inventory. The latter include `run_tabular`
+and `runtime_digest`. Keeping a caller working grants no new support commitment.
+The separate inventory below also checks names that have no signature fixture.
+
+The [baseline tests](../../tests/test_compatibility_baseline.py) compare argument
+names, order, positional and keyword rules, and defaults against the package
+sources at `ef80989`. They exclude type annotations. They also read a historical
+release, check model and receipt digests, restore omitted defaults and reject a
+classifier without the predict capability. During model preparation a nested
+list or dictionary edit changes the digest. Keep the original JSON to reproduce
+the earlier value. This check makes no claim about an in-flight training job.
+
+Run the commands below in the locked checkout. If a check fails, compare the
+reported call or saved record with the original version before changing code.
+Keep the original fixtures for replay. A new release needs its own evidence.
+
+## Earlier 0.2 inventory
+
+M04a recorded the original caller paths. Keep these paths working while extracting smaller
 modules. A change to a path needs an old-to-new example, a supported transition period
 and a test of both imports. The inventory does not make every internal helper a public API.
 
@@ -40,7 +63,8 @@ The consumer’s install probes additionally exercise `demo` and `tabular-run`.
 Run from the framework root after syncing the locked development environment.
 
 ```sh
-uv run --locked python -m pytest -q tests/test_consumer_interfaces.py
+uv run --locked python -m pytest -q tests/test_consumer_interfaces.py \
+  tests/test_compatibility_baseline.py tests/test_previous_release.py
 uv run --locked python scripts/export_schemas.py --check
 ```
 
