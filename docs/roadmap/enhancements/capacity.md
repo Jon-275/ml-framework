@@ -98,7 +98,9 @@ and repeatability independently of the application studies.
   grow with the roster. Run serial first on odd repeats and second on even
   repeats for each pair. Require the same rejection of incomplete,
   duplicate or changed input and corrupted output.
-- **N12d** Alternate clean and interrupted runs starting clean. Record
+- **N12d** Alternate which member of each pair goes first. Run clean
+  first in pairs one and three and interrupted first in pair two.
+  This clarification matches the original executable order. Record
   wall-clock queue delay from submission to service, actual writer wait,
   retries, elapsed time, peak RSS and verified restore time. Separate
   simulated expiry and backoff from measured time. Require the 250 ms
