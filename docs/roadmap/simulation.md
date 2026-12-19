@@ -28,8 +28,10 @@ not identify the realized paths.
 ## Compare the declared inputs
 
 The example reverses the path order to represent a second submission.
-In a study, read each policy’s own input file. Keep the original pin even
-if both submissions have changed.
+In a study, pass each policy’s original file bytes to `load_contract` before
+any transformation. Both `json.loads` and `model_validate_json` can silently
+discard conflicting duplicate keys. Keep the original pin even if both
+submissions have changed.
 
 ```python
 import json
@@ -39,9 +41,9 @@ from ml_contracts import SimulationInputs, load_contract, match_simulation_input
 
 pin = "b8155b17117b15e82d5e8d9598a975e52077b9a9d4759c97d8250b9bc9c3b599"
 raw = Path("tests/fixtures/simulation.json").read_bytes()
-second = json.loads(raw)
-second["paths"].reverse()
 reference = load_contract("simulation", raw)
+second = reference.model_dump(mode="json")
+second["paths"].reverse()
 candidate = load_contract("simulation", json.dumps(second))
 assert isinstance(reference, SimulationInputs)
 assert isinstance(candidate, SimulationInputs)
@@ -70,7 +72,7 @@ accuracy. Keep simulations separate from observed outcomes.
 ## M11a local review
 
 On December 19, 2026 UTC, the local engineering review used the hand-written
-fixture above at `3205791`. The toy generator declaration uses version 1 and
+fixture above at `1b0b542`. The toy generator declaration uses version 1 and
 seed 17. No generator ran. Revision r1 binds the project’s
 `canonical_digest({"base_rate_bp": 250})`. The two paths contain
 `[10, 0, -5]` and `[-1, 3, 4]` rate ticks at 10,000 ticks per unit, one value
@@ -81,7 +83,7 @@ uv run --locked python scripts/export_schemas.py --check
 devloop tasks verify --task simulation-inputs
 ```
 
-Schema checks and 108 focused tests passed. The
+Schema checks and 109 focused tests passed. The
 [contract tests](../../packages/ml_contracts/tests/test_simulation.py)
 confirmed that removing a period, changing a value on both sides, repeating
 a policy ID or submitting an observed label blocks pairing. Invalid and
