@@ -996,6 +996,24 @@
         "bounded-search"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "ridge-diagnostics",
+      "title": "Trace a Ridge prediction to the original input fields",
+      "tier": 1,
+      "files": [
+        "packages/ml_framework/src/ml_framework/diagnostics.py",
+        "tests/test_diagnostics.py",
+        "docs/roadmap/diagnostics.md",
+        "docs/roadmap/tasks.csv",
+        ".devloop/tasks.json",
+        "docs/roadmap/README.md"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q -m \"not network\" tests/test_diagnostics.py tests/test_training_transforms.py tests/test_tabular.py tests/test_roadmap.py",
+      "depends_on": [
+        "inference-readback"
+      ],
+      "timeout": 3600
     }
   ]
 }
