@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, ClassVar, Literal, Self
 
-from pydantic import ConfigDict, Field, model_validator
+from pydantic import ConfigDict, Field, TypeAdapter, field_validator, model_validator
 
 from .base import (
     Contract,
@@ -18,6 +18,9 @@ from .base import (
 )
 from .data import DatasetSpec, DataSnapshotRef
 from .intake import ControlTotal
+from .timestamps import EvidenceTime
+
+_TIME = TypeAdapter(EvidenceTime)
 
 
 class SourceDeclaration(Contract):
@@ -106,6 +109,20 @@ class SnapshotManifest(ContractBase):
         }
     )
 
+    @field_validator("reference", mode="before")
+    @classmethod
+    def precise_instants(cls, value: object) -> object:
+        """Check original values before parsing can truncate a fractional second."""
+        if isinstance(value, DataSnapshotRef):
+            _TIME.validate_python(value.as_of, strict=True)
+            _TIME.validate_python(value.extracted_at, strict=True)
+        elif isinstance(value, dict):
+            parsed = value.copy()
+            for field in ("as_of", "extracted_at"):
+                parsed[field] = _TIME.validate_python(value.get(field), strict=True)
+            return parsed
+        return value
+
     @property
     def unknown_fields(self) -> tuple[str, ...]:
         """Name missing producer and control evidence without changing old bytes."""
@@ -127,7 +144,7 @@ class SnapshotManifest(ContractBase):
         if expected is None or expected.declaration.close_revision is None:
             raise ValueError("missing snapshot controls or close revision")
         if (
-            expected.dataset != self.spec
+            expected.dataset.digest() != ref.dataset_digest
             or expected.declaration.source_version != ref.source_version
             or expected.expected_rows != ref.row_count
             or expected.batch_revision != ref.preparation_revision

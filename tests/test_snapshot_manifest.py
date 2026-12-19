@@ -14,6 +14,8 @@ from ml_contracts import (
     ColumnSpec,
     DatasetSpec,
     DataSnapshotRef,
+    FeatureSchema,
+    FeatureSpec,
     SplitSpec,
     load_contract,
     schema_document,
@@ -191,11 +193,15 @@ def test_check_targets_and_pinned_rows(tmp_path: Path) -> None:
     owner = approved()
     baseline = freeze(tmp_path, owner)
     pinned = owner.model_copy(update={"logical_digest": baseline.logical_digest})
-    for amount in ("49", "50"):
+    compensated = tmp_path / "balanced"
+    compensated.mkdir()
+    altered = freeze(compensated, owner, text="id,amount\n002,201\n001,49\n")
+    assert altered.logical_digest != baseline.logical_digest
+    for amount, controls in (("49", pinned), ("50", owner)):
         root = tmp_path / amount
         root.mkdir()
         with pytest.raises(ValueError, match="validation failed"):
-            freeze(root, pinned, text=f"id,amount\n002,201\n001,{amount}\n")
+            freeze(root, controls, text=f"id,amount\n002,201\n001,{amount}\n")
         (root / "orders.csv").write_text(CSV)
         with pytest.raises(ValueError, match="validation failed"):
             freeze_batches(
@@ -310,3 +316,58 @@ def test_must_supply_complete_matching_evidence(tmp_path: Path) -> None:
                 logical_digest=original.logical_digest,
                 expectations=changed,
             )
+
+
+def test_nested_dataset_must_match_by_digest(tmp_path: Path) -> None:
+    def controls(fill: int | float) -> Expectations:
+        feature = FeatureSpec(name="amount", dtype="float", missing="fill", fill_value=fill)
+        schema = FeatureSchema(schema_id="fs", entity_key="id", event_time="t", features=(feature,))
+        spec = DatasetSpec.from_feature_schema(
+            schema, dataset_id="orders", split=SPEC.split, time_column=None
+        )
+        return approved().model_copy(update={"dataset": spec})
+
+    first, second = controls(1), controls(1.0)
+    assert first.dataset == second.dataset
+    assert first.dataset.digest() != second.dataset.digest()
+    manifest = freeze(tmp_path, first)
+    doc = json.loads(manifest.model_dump_json())
+    doc["expectations"] = json.loads(second.model_dump_json())
+    doc["reference"]["preparation_revision"] = second.batch_revision
+    payload = json.dumps(doc)
+    store = SnapshotStore(tmp_path / "snapshots")
+    (store.root / "orders-1" / "manifest.json").write_text(payload)
+    with pytest.raises(ValueError, match="invalid snapshot manifest"):
+        load_contract(KIND, payload)
+    with pytest.raises(ValueError, match="invalid snapshot manifest"):
+        store.load("orders-1")
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("as_of", "0001-01-01T00:00:00+01:00"),
+        ("as_of", "2026-01-01T00:00:00.000000999Z"),
+        ("extracted_at", "9999-12-31T23:59:59-01:00"),
+    ],
+)
+def test_unsafe_instants_rejected_before_hash(
+    legacy: bool, field: str, value: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    manifest = freeze(tmp_path, OWNER if legacy else approved())
+    doc = json.loads(manifest.model_dump_json())
+    doc["reference"][field] = value
+    store = SnapshotStore(tmp_path / "snapshots")
+    path = store.root / "orders-1" / "manifest.json"
+    path.write_text(json.dumps(doc))
+    with (
+        patch("ml_adapters.snapshots.sha256_file", side_effect=AssertionError),
+        pytest.raises(ValueError),
+    ):
+        store.load("orders-1")
+    assert main(["validate", KIND, str(path)]) == 1
+    assert json.loads(capsys.readouterr().err) == {
+        "valid": False,
+        "error": "invalid snapshot manifest",
+    }
