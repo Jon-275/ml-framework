@@ -34,3 +34,39 @@ Use one task checkout per writer. Keep the planning estimates until a
 comparable human effort record exists. Elapsed parallel machine time is a
 poor proxy for person-days. Costs include a repeat of the N06c and N09c
 checks after the constructor regression. No remote jobs were requested.
+
+## Application replays and promotion
+
+- **N04** — Follow the [public ranking check](../public-inputs.md#verify-the-enhancement-replay)
+  and [financial and statistical replays](../pilots.md). Four lists gained
+  14.75 recorded wins per list on average. Account-weighted Brier error
+  increased. The synthetic forecast saved 350 cents of absolute error per
+  pair with only two centers. One entity supplied 100 favorable observations
+  in the statistical example. Each of these results has limited scope.
+- **N10** — Run `tests/test_release_authority.py` and
+  `tests/test_promotion_review.py`. An injected last-write failure originally
+  allowed the approval to be spent without its event. The registry now reads
+  back the binding, operation and complete reserved claims inside the same
+  transaction. Revocation during review, lost replies, stale completion and
+  rollback were checked in isolated fixtures.
+
+## Rechecks after independent review
+
+The coordinator reopened affected tasks and their dependents at 059c7dd
+and 6a39788. For repeated checks the register identifies the combined
+revision. The earlier commits and receipts remain in history. Use
+`git log --first-parent --oneline be2fce6..HEAD` to follow the order.
+
+| Finding | Correction and check |
+| --- | --- |
+| A loss of one unit vanished when two large averages were subtracted. | 5d736ab computes exact paired gains through the policy comparison. The loss now blocks at zero and passes at a limit of one. Legacy report bytes are unchanged. |
+| Silently ignored SQLite writes could leave incomplete evidence. | d563266 and 1104817 read back each transaction. Four audit faults and nine inventory faults now refuse completion. Synthetic triggers model dropped writes under a trusted local operator. |
+| Explicit null settings prevented valid forecasts from replaying. | bac07a9 uses the same defaults at decision and review. All 8,000 forecast trials reproduced the [registered outcomes](forecast-trials.jsonl) byte for byte. Four series did not ensure 5% control. |
+| Equal hits could conceal a tie swap. | da678a3 checks the ranking function's selected IDs privately. Aggregate results alone cannot detect every swap. |
+| A receipt could have unexpected claims under a second operation. | 4f715e0 exercises both directions of the claim lookup. All eight release authority tests passed. |
+| Repeated metadata headers passed the installer check. | 9647504 rejects ambiguous names and versions. Both corrected wheel paths at 1f6230b passed the [guide and inventory checks](install.md). |
+
+The combined recheck at a3e33c6 passed 71 cases covering recovery, inventory,
+group decisions, submission identity and 1.x signatures. The capacity summary
+matched its retained trial data. Independent forecast rechecks, the public
+inputs and finance replays used the same designs, data and thresholds.
