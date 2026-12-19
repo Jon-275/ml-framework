@@ -63,6 +63,26 @@ def training_rows(name: str, rows: int, width: int) -> Iterator[Row]:
 
 
 @dataclass(frozen=True)
+class Recovery:
+    """Verified recovery evidence with distinct original and reopened receipt digests."""
+
+    source: str
+    digest: str
+    prediction: str
+    inventory: str
+    occurrence: str
+    original: str
+    restored: str
+    elapsed_ms: float
+    queue_ms: float
+    wait_ms: float
+    restore_ms: float
+    writer_retries: int
+    calls: int
+    receipts: int
+
+
+@dataclass(frozen=True)
 class Host:
     """Machine identity and a point-in-time resource check for one private trial."""
 

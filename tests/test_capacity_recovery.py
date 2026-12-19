@@ -1,0 +1,47 @@
+"""Require queue, lock, restore and retry evidence for synthetic destinations only."""
+
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+from examples import recovery_profile as drill
+
+
+def test_recovery_profiles_have_matching_logical_results(tmp_path: Path) -> None:
+    outcomes = []
+    for interrupted in (0, 1):
+        with patch("socket.socket.connect", side_effect=AssertionError):
+            result = drill.profile(tmp_path, 180, 1, interrupted)
+        assert result.elapsed_ms > result.queue_ms > 0
+        assert result.elapsed_ms > result.restore_ms > 0
+        assert result.wait_ms > 0
+        assert result.writer_retries == interrupted
+        assert result.calls == 1 + interrupted and result.receipts == 1
+        assert result.original == result.restored
+        assert result.prediction and result.inventory
+        outcomes.append((result.source, result.digest, result.occurrence))
+        assert not list(tmp_path.iterdir())
+    assert outcomes[0] == outcomes[1]
+
+
+@pytest.mark.parametrize("fault", ["missing", "altered"])
+def test_mismatched_inventory_cannot_close_a_recovery(tmp_path: Path, fault: str) -> None:
+    from ml_adapters.control import saved_inventory
+
+    original = saved_inventory
+
+    def damage(database: Path, run_id: str, attempt: int) -> object:
+        actual = original(database, run_id, attempt)
+        if database.parent.name != "restored":
+            return actual
+        assert actual is not None
+        if fault == "missing":
+            return None
+        return actual.model_copy(update={"result_digest": "0" * 64})
+
+    with (
+        patch.object(drill, "saved_inventory", damage),
+        pytest.raises(ValueError, match="inventory"),
+    ):
+        drill.profile(tmp_path, 180, 1, 0)
+    assert not list(tmp_path.iterdir())
