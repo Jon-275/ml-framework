@@ -30,12 +30,36 @@ conflicts. Never delete a claim to make a panel available again.
   conflicts. A unique provider still needs review before installation.
 - [Notifiers](../../packages/ml_delivery/src/ml_delivery/notifiers.py) take a command as
   arguments and the webhook token from the environment. HTTPS or loopback transport
-  cannot establish that a recipient is approved.
+  cannot establish that a recipient is approved. Commands inherit the scheduler
+  environment. Use a secret-free process for commands. Never combine command
+  notifiers with a token-bearing webhook in the same process.
 - [Artifact loading](../../packages/ml_adapters/src/ml_adapters/artifacts.py) checks the
   expected digest before deserialization. Independent trust in the producer is essential.
 - [Development replay and audit inspection](../comparison.md) answer different questions.
   Neither grants permission to release, export or activate a model.
 
+On December 19, 2026 UTC, the automated security reviewer tested both full profiles
+from each build of `f48dd0c`. With a mocked webhook and a synthetic marker in
+`ML_DELIVERY_NOTIFY_WEBHOOK_TOKEN`, a local command received that marker in all four
+runs. No real secret or external destination was used. Treat isolation as an operator
+responsibility until M23b tests a restricted command environment.
+
 For a failed check, stop the affected job, preserve restricted evidence and have the
 owner review it before retrying. Keep private paths, raw records, credentials and
 tracebacks out of shared tickets. M23b will test enforcement and unauthorized access.
+
+To reproduce safely, use a disposable environment with a synthetic marker as the
+only variable. This runs a local Python child and fails if inheritance changes.
+Keep this example separate from real webhook settings.
+
+```sh
+env -i ML_DELIVERY_NOTIFY_WEBHOOK_TOKEN=sample .venv/bin/python -I - <<'PY'
+import sys
+from ml_contracts import RetrainingNotice
+from ml_delivery.notifiers import CommandNotifier
+
+check = "import os; assert os.environ['ML_DELIVERY_NOTIFY_WEBHOOK_TOKEN'] == 'sample'"
+command = CommandNotifier([sys.executable, "-I", "-c", check], timeout_seconds=10)
+command.notify(RetrainingNotice(event="completed", job_id="sample", message="OK"))
+PY
+```

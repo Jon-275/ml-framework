@@ -291,6 +291,7 @@ def test_prevalidated_predictions_need_no_json_reparse(monkeypatch: pytest.Monke
 
 def test_inspect_replays_complete_calculation_without_claiming_rows(tmp_path: Path) -> None:
     from ml_framework.assessment import inspect_report
+    from pydantic import ValidationError
 
     plan, rows = audit.example()
     original = audit.compare(plan, rows)
@@ -307,7 +308,7 @@ def test_inspect_replays_complete_calculation_without_claiming_rows(tmp_path: Pa
     changed = rows[0].model_copy(update={"reference": 0.1234})
     with pytest.raises(ValueError, match="digest mismatch"):
         inspect_report(plan, (changed, *rows[1:]), DEMO)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValidationError):
         inspect_report(plan, rows, "")
     key = audit.freeze(tmp_path, plan)
     assert audit.evaluate(tmp_path, key, rows) == original

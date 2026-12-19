@@ -28,7 +28,15 @@ def check_close(rows: list[dict[str, str]]) -> None:
             raise ValueError("unexpected currency or reporting basis")
         period = datetime.fromisoformat(row["period"] + "-01T00:00:00Z")
         forecast = datetime.fromisoformat(row["forecast_at"])
-        if not datetime.fromisoformat(row["budget_at"]) <= forecast < period:
+        frozen = datetime.fromisoformat("2025-12-01T00:00:00Z")
+        if datetime.fromisoformat(row["budget_at"]) != frozen:
+            raise ValueError("unexpected budget date")
+        if not all(
+            row[name].isascii() and row[name].isdecimal()
+            for name in ("budget", "forecast", "actual")
+        ):
+            raise ValueError("expected integer cents in the sample ledger")
+        if not frozen <= forecast < period:
             raise ValueError("budget or forecast was not frozen before the period")
         if revisions.get(row["period"]) != row["revision"]:
             raise ValueError("unexpected close revision")
@@ -51,6 +59,14 @@ def test_reject_unmatched_inputs(fault: str) -> None:
         check_close(rows)
 
 
+def test_reject_changed_budget_and_missing_actual() -> None:
+    for field, value in (("budget_at", "2025-12-02T00:00:00Z"), ("actual", "")):
+        rows = read_close()
+        rows[0][field] = value
+        with pytest.raises(ValueError):
+            check_close(rows)
+
+
 def test_reject_revised_close() -> None:
     rows = read_close()
     rows[0].update(revision="jan-v2", actual="10100", known_at="2026-03-09T12:00:00Z")
@@ -64,6 +80,9 @@ def test_reject_revised_close() -> None:
 def test_close_reconciliation() -> None:
     rows = read_close()
     check_close(rows)
+    for row in rows:
+        expected = -300 if row["center"] == "east" else 200
+        assert int(row["forecast"]) - int(row["actual"]) == expected
     assert sum(int(r["actual"]) for r in rows) == 50000
     assert sum(int(r["budget"]) for r in rows) == 52400
     assert sum(int(r["forecast"]) for r in rows) == 49800
@@ -127,4 +146,5 @@ def test_minimal_budget_comparison() -> None:
     result = compare(plan, panel)
     assert (result.rows, result.units) == (4, 2)
     assert (result.candidate_loss, result.reference_loss, result.gain) == (250, 600, 350)
+    assert result.lower_95 == 300
     assert result.blockers == ("insufficient independent units",)

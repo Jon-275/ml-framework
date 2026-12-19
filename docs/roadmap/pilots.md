@@ -49,16 +49,18 @@ a conclusion about improvement.
 
 ## M26b · Independent ledger check
 
-On December 19, 2026 UTC an independent AI reader wrote a separate calculation from the specification and CSV.
-The expected totals were visible. Python 3.12.16 ran in isolated mode with the two
+On December 19, 2026 UTC, an independent AI reader wrote a separate calculation
+from the specification and CSV. The expected totals were visible. Python 3.12.16
+ran in isolated mode with the two
 0.1.2.dev0 engine and contract wheels. Delivery was absent. From opening the protocol
 to the first result took 46 seconds, including 0.141 seconds to run the script in an
 existing installation. All four rows matched, with no exclusions or unexpected errors.
 
 Subtract actual expense from each prediction. The four budget errors were +600 cents
-each. Forecast errors were −300 and +200 cents in each center. Mean signed error
-moved from +600 to −50 cents. Absolute error fell by 350 cents with equal center
-weights. Reversing the rows preserved the result. The reader rejected nine changes
+each. In both months the forecast was 300 cents below actual in east and 200 cents
+above actual in west. Mean signed error moved from +600 to −50 cents. Absolute error
+fell by 350 cents with equal center weights. The lower bound was 300 cents.
+Reversing the rows preserved the result. The reader rejected nine changes
 covering a missing month, duplicate row, currency, basis, revision, late correction,
 late forecast, changed budget date and missing actual.
 
