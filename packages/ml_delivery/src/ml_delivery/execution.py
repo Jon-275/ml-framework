@@ -47,8 +47,6 @@ class Execution:
         if isinstance(result, str):
             self.journal.finish(self.run_id, self.start.attempt, result)
         else:
-            if result.model_dump().get("run_id") != self.run_id:
-                raise ValueError("result belongs to another run")
             inventory = AttemptInventory(
                 run_id=self.run_id,
                 attempt=self.start.attempt,
@@ -56,9 +54,7 @@ class Execution:
                 result_digest=result.digest(),
                 inventory=capture_inventory(),
             )
-            self.journal.finish(
-                self.run_id, self.start.attempt, result.model_dump_json(), inventory=inventory
-            )
+            self.journal.finish(self.run_id, self.start.attempt, result, inventory=inventory)
         self._finished = True
 
     def __exit__(

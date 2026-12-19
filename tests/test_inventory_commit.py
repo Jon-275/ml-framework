@@ -12,7 +12,7 @@ from unittest.mock import patch
 import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
-from ml_adapters.control import RunJournal
+from ml_adapters.control import RunJournal, saved_inventory
 from ml_adapters.run_inventory import AttemptInventory, capture_inventory
 from ml_contracts import canonical_digest
 from ml_contracts.sqlite import connect_sqlite
@@ -69,6 +69,50 @@ def test_inventory_follows_successful_attempts(steps: list[str]) -> None:
                     assert canonical_digest(record) == digest
 
 
+def test_inventory_requires_the_same_typed_result(tmp_path: Path) -> None:
+    """Reject swapped snapshots and commit the original using its contract digest."""
+
+    class Result(RunIdentity):
+        """A later field keeps the original result digest when unset."""
+
+        DIGEST_OMITS_WHEN_UNSET = frozenset({"detail"})
+        detail: str | None = None
+
+    path = tmp_path / "control.sqlite"
+    journal = RunJournal(path)
+    binding = "a" * 64
+    journal.begin("trial", binding)
+    original = Result(run_id="trial", snapshot_id="one")
+    other = Result(run_id="trial", snapshot_id="two")
+    wrong_run = Result(run_id="other", snapshot_id="one")
+    pin = AttemptInventory(
+        run_id="trial",
+        attempt=1,
+        binding=binding,
+        result_digest=original.digest(),
+        inventory=capture_inventory(),
+    )
+    assert pin.result_digest != canonical_digest(json.loads(original.model_dump_json()))
+    with pytest.raises(ValueError, match="inventory"):
+        journal.finish("trial", 1, other.model_dump_json(), inventory=pin)
+    with pytest.raises(ValueError, match="inventory"):
+        journal.finish("trial", 1, original)
+    with pytest.raises(ValueError, match="digest"):
+        journal.finish("trial", 1, other, inventory=pin)
+    with pytest.raises(ValueError, match="another run"):
+        journal.finish(
+            "trial",
+            1,
+            wrong_run,
+            inventory=pin.model_copy(update={"result_digest": wrong_run.digest()}),
+        )
+    assert journal.status("trial")["state"] == "running"
+    assert saved_inventory(path, "trial", 1) is None
+    journal.finish("trial", 1, original, inventory=pin)
+    assert journal.begin("trial", binding).cached_json == original.model_dump_json()
+    assert saved_inventory(path, "trial", 1) == pin
+
+
 def test_first_commit_rollback_and_competing_completions(tmp_path: Path) -> None:
     """A failed first write leaves no migration. Only the winning receipt survives."""
     path = tmp_path / "control.sqlite"
@@ -84,18 +128,16 @@ def test_first_commit_rollback_and_competing_completions(tmp_path: Path) -> None
         inventory=capture_inventory(),
     )
     with patch.object(AttemptInventory, "digest", side_effect=OSError), pytest.raises(OSError):
-        journal.finish("trial", 1, original.model_dump_json(), inventory=pin)
+        journal.finish("trial", 1, original, inventory=pin)
     assert journal.status("trial")["state"] == "running"
     with closing(connect_sqlite(path, read_only=True)) as db:
         assert not db.execute("SELECT 1 FROM sqlite_schema WHERE name='run_inventories'").fetchall()
     for changes in ({"run_id": "other"}, {"attempt": 2}, {"binding": "b" * 64}):
         with pytest.raises(ValueError):
-            journal.finish(
-                "trial", 1, original.model_dump_json(), inventory=pin.model_copy(update=changes)
-            )
+            journal.finish("trial", 1, original, inventory=pin.model_copy(update=changes))
     journal.begin("trial", binding)
     with pytest.raises(ValueError, match="current"):
-        journal.finish("trial", 1, original.model_dump_json(), inventory=pin)
+        journal.finish("trial", 1, original, inventory=pin)
 
     barrier = Barrier(2)
 
@@ -105,7 +147,7 @@ def test_first_commit_rollback_and_competing_completions(tmp_path: Path) -> None
         current = pin.model_copy(update={"attempt": 2, "result_digest": result.digest()})
         barrier.wait(timeout=10)
         try:
-            journal.finish("trial", 2, result.model_dump_json(), inventory=current)
+            journal.finish("trial", 2, result, inventory=current)
         except ValueError as error:
             assert "current" in str(error)
             return False

@@ -1,6 +1,5 @@
 """A submission keeps its parameters through fitting, interruption and replay."""
 
-import json
 import shutil
 from datetime import UTC, datetime
 from pathlib import Path
@@ -121,7 +120,9 @@ def test_submission_and_retries(
             submit(model, "trial")
     assert RunJournal(db).status("trial")["state"] == "failed"
 
-    interrupted = json.loads(finish.call_args.args[2])
+    interrupted = finish.call_args.args[2]
+    assert isinstance(interrupted, Result)
+    assert finish.call_args.kwargs["inventory"].result_digest == interrupted.digest()
     model = ModelContract.model_validate_json(raw)
     enter = Execution.__enter__
 
@@ -133,7 +134,7 @@ def test_submission_and_retries(
     with patch.object(Execution, "__enter__", edit_caller):
         result = submit(model, "trial")
     assert result.model_contract_digest == original != model.digest()
-    assert result.prediction_digest == interrupted["prediction_digest"]
+    assert result.prediction_digest == interrupted.prediction_digest
     receipt = saved_run(db, "trial")
     assert receipt.attempt == 2
     assert receipt.result_json == result.model_dump_json()
