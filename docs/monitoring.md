@@ -149,3 +149,48 @@ Each observation counts once, even for repeat entities. Verify feature timing,
 identity aliases, prior selection and roster completeness independently.
 The engine cannot detect undisclosed use or seal a final read. A changed design
 requires fresh final observations. This review cannot authorize deployment.
+
+## Decide when a shift needs review
+
+Use the [30-day example policy](../examples/drift_policy.py) for a private
+offline rehearsal. The thresholds below are fixed for the exercise.
+A consumer must set its own operating limits before using alerts.
+
+1. Supply a complete reference and later current roster for the same
+   model, population, positive event and 30-day horizon. Preserve both
+   rosters, input revision, evaluation time and policy version. Count
+   observations, including repeated entities. No independence is assumed.
+2. Compare the five score bands above. Require 100 observations in each
+   window. Below that floor, report `insufficient`. Otherwise, total
+   variation of at least 0.10 means `review`. Smaller shifts report
+   `below`. Compare exact counts before rounding. Outcome availability
+   has no effect on this score check.
+3. Match every current outcome by key and UTC scoring instant. Append
+   corrections under new recording times. Stop on orphaned keys, duplicate
+   instants or records dated at or before scoring. Validate the supplied
+   history, then use the latest revision available by the cutoff. Recompute
+   under a new cutoff and keep the earlier report.
+4. Count a window as immature until exactly 30 days after scoring. After
+   that, distinguish no visible record (`missing`) from a visible withdrawal
+   (`unknown`). Either raises `gap_review`. Resolve gaps with the data
+   steward. A recorded zero is a non-event. It is a true negative only
+   when the score was below 0.5.
+5. Reconcile immature, missing, unknown, zero and one counts to the
+   current roster. For closed windows, `first_late` counts records first
+   reported after maturity and `corrected` counts identities with multiple
+   visible revisions. These two diagnostics can overlap. Show Brier loss
+   only with 100 or more current scores and complete binary outcomes.
+
+Keep even aggregate results private. A shift calls for checking the source
+and model inputs. This example sends no messages, changes no workspace and
+cannot authorize a retrain or promotion.
+
+Repeat with `devloop tasks verify --task drift-policy` in a synced checkout.
+The automated [policy checks](../tests/test_drift_policy.py) at `28ed64f`
+on December 19, 2026 UTC moved 9, 10 and 11 of 100 scores into a new
+band. The last two triggered review. With 99 observations, the check
+withheld the decision. With 20 of 200 current scores moved against 100
+reference scores, the policy again identified exactly 0.10. The tests
+also replayed a delayed zero, a correction to one and a withdrawal in
+every input order. Earlier reports stayed unchanged. These are synthetic
+boundaries for M21a. M21b covers stored alerts and shadow replay.
