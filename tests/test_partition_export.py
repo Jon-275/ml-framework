@@ -83,6 +83,8 @@ def test_interrupted_export(trained: tuple[Path, Path, RunResult], failures: lis
         gain = run.decision.gain
         assert gain and f"{gain.units} units" in brief and f"{gain.events} events" in brief
         assert f"lower bound {gain.lower_bound:.6g}" in brief
+        assert "linear" in brief and "capped" in brief and "candidate minus reference" in brief
+        assert run.baseline_sha256 in brief and "Horizon" in brief
         assert "attempted" in brief and "omitted" in brief and "usable" in brief
 
 

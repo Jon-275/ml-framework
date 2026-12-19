@@ -563,6 +563,29 @@
         "correctness"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "evidence-descriptor",
+      "title": "Check evidence meaning, compatibility and historical readback",
+      "tier": 1,
+      "files": [
+        "packages/ml_contracts/src/ml_contracts/evidence_descriptor.py",
+        "packages/ml_framework/src/ml_framework/evidence.py",
+        "packages/ml_delivery/src/ml_delivery/brief.py",
+        "packages/ml_delivery/src/ml_delivery/cli.py",
+        "packages/ml_delivery/src/ml_delivery/intake.py",
+        "tests/test_evidence_descriptor.py",
+        "tests/test_partition_export.py",
+        "tests/test_promotion_evidence.py",
+        "docs/**",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q tests/test_evidence_descriptor.py tests/test_m5_demand_brief.py tests/test_partition_export.py tests/test_promotion_evidence.py tests/test_assessment_engine.py tests/test_entity_evidence.py tests/test_roadmap.py",
+      "depends_on": [
+        "interfaces",
+        "snapshot-manifests"
+      ],
+      "timeout": 3600
     }
   ]
 }

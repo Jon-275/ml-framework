@@ -582,9 +582,22 @@ def _status(workspace: Path, run_id: str) -> dict[str, object]:
 def _dispatch(args: argparse.Namespace) -> None:
     """Run the command in ``args`` and print its JSON result on stdout."""
     if args.command == "report":
+        import sqlite3
+
         from .brief import audit_brief
 
-        print(audit_brief(args.workspace, args.candidate, args.previous), end="")
+        try:
+            text = audit_brief(args.workspace, args.candidate, args.previous)
+        except (OSError, sqlite3.Error):
+            raise CLIError(
+                "IO_ERROR", "Check the report files and audit workspace access."
+            ) from None
+        except (ValueError, RecursionError, OverflowError):
+            raise CLIError(
+                "INVALID_INPUT",
+                "Check report identities, seals and compatibility. Review each result separately.",
+            ) from None
+        print(text, end="")
     elif args.command in INTAKE_COMMANDS:
         execute_intake(args)
     elif args.command in ("freeze-plan", "evaluate", "inspect"):

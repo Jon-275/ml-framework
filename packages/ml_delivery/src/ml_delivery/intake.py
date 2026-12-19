@@ -437,23 +437,46 @@ def _partitions(
     return membership, counts
 
 
-def _comparison(result: RunResult, policy: PromotionPolicy, counts: dict[str, int]) -> bytes:
+def _comparison(
+    result: RunResult, policy: PromotionPolicy, counts: dict[str, int], horizon_days: int
+) -> bytes:
     """Report the recorded comparison without interpreting historical units as accounts."""
+    from ml_framework.evidence import describe_promotion
+
     decision = result.decision
+    if (
+        result.artifact_sha256 != decision.candidate_sha256
+        or result.baseline_sha256 != decision.reference_sha256
+        or result.validation_rows != result.candidate.expected_rows
+    ):
+        raise ValueError("recorded evaluation identities or counts differ")
     direction = "higher" if policy.direction == "maximize" else "lower"
     gain = decision.gain
     evidence = "The run has no recorded gain estimate or confidence bound."
+    if gain is None and result.usable_resamples == 0:
+        evidence += " No usable draws were recorded."
     if gain:
         usable = result.usable_resamples
-        if usable is not None and usable > gain.resamples:
-            raise ValueError("invalid recorded bootstrap count")
+        description = describe_promotion(
+            policy,
+            result.candidate,
+            result.baseline,
+            decision,
+            usable=usable,
+            horizon_days=horizon_days,
+        )
         detail = (
             "Usable and omitted counts unavailable."
             if usable is None
             else f"{usable} usable, {gain.resamples - usable} omitted."
         )
         evidence = (
+            f"Weighting by {description.weight}. Gain is {description.direction}. "
+            f"Score scale is {description.score_unit}. "
+            f"Paired bootstrap, {description.interval}. "
             f"Recorded support was {gain.units} units and {gain.events} events. "
+            "Events count the smaller class support across units. "
+            "Omissions count undefined draws. The sampling unit was not recorded here. "
             "Check the original resampling method before treating units as distinct accounts. "
             f"Gain {gain.gain:.6g}, one-sided {100 * (1 - gain.alpha):.6g}% lower bound "
             f"{gain.lower_bound:.6g}. {gain.resamples} attempted resamples. {detail}"
@@ -476,6 +499,7 @@ def _comparison(result: RunResult, policy: PromotionPolicy, counts: dict[str, in
         f"({direction} is better). Candidate {result.candidate.score:.6g}, "
         f"baseline {result.baseline.score:.6g}. "
         "The baseline assigns the training class frequency to every row. "
+        f"Reference `{result.baseline_sha256}`. Horizon {horizon_days} days. "
         f"Minimum gain {policy.minimum_improvement:.6g}. {evidence}\n\n"
         f"The export contains {counts['train']} training, {counts['validation']} validation, "
         f"{counts['audit']} reserved audit and {counts['purged']} purged rows. "
@@ -551,7 +575,7 @@ def export_scores(
         for key, at in zip(expected, frame[time], strict=True)
     ]
     content = format_csv(tuple(records[0]), records, spreadsheet_safe=True).encode("utf-8")
-    comparison = _comparison(result, policy, counts)
+    comparison = _comparison(result, policy, counts, p.decision.horizon_days)
     summary = {
         "partitions": counts,
         "split_digest": result.split_digest,
