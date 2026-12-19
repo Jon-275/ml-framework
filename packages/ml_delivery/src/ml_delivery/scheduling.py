@@ -55,7 +55,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, datetime, timedelta
 from importlib.metadata import entry_points
 from pathlib import Path
 from typing import Annotated, Literal, Self, TypedDict
@@ -99,6 +99,10 @@ from pydantic import AwareDatetime, Field, JsonValue, model_validator
 from .forecast_runner import forecast_runtime_digest, run_forecast
 from .releases import FrozenReferenceMismatch, Result, TrainingEntityOverlap, promote_run
 from .runner import factory_built, run_experiment, runtime_digest
+from .schedule_calendar import due_on as due_on
+from .schedule_calendar import first_due as first_due
+from .schedule_calendar import next_due as next_due
+from .schedule_calendar import occurrence_id as occurrence_id
 from .tabular_runner import run_tabular
 
 logger = logging.getLogger(__name__)
@@ -196,40 +200,6 @@ def schedule_owner(spec: Schedule) -> str:
     if isinstance(spec, JobScheduleSpec):
         return f"job:{spec.job.kind}:{spec.schedule_id}"
     return spec.model.model_id
-
-
-def due_on(day: date, spec: Schedule) -> datetime:
-    """The UTC instant of the schedule's local time on ``day`` (DST-safe)."""
-    zone = ZoneInfo(spec.timezone)
-    local = datetime.combine(day, time(spec.local_hour, spec.local_minute))
-    # Earlier fold for repeated times; shift a nonexistent time to first valid minute.
-    for offset in range(181):
-        candidate = (local + timedelta(minutes=offset)).replace(tzinfo=zone, fold=0)
-        utc = candidate.astimezone(UTC)
-        if utc.astimezone(zone).replace(tzinfo=None) == candidate.replace(tzinfo=None):
-            return utc
-    raise ValueError("could not resolve local schedule time")
-
-
-def first_due(spec: Schedule) -> datetime:
-    """The first due instant at or after ``starts_at``."""
-    day = spec.starts_at.astimezone(ZoneInfo(spec.timezone)).date()
-    due = due_on(day, spec)
-    return due if due >= spec.starts_at else due_on(day + timedelta(days=1), spec)
-
-
-def next_due(previous: datetime, spec: Schedule) -> datetime:
-    """The due instant on the local day after ``previous``."""
-    day = previous.astimezone(ZoneInfo(spec.timezone)).date() + timedelta(days=1)
-    return due_on(day, spec)
-
-
-def occurrence_id(spec: Schedule, due: datetime) -> str:
-    """The stable id of the occurrence of ``spec`` due at ``due``."""
-    return (
-        "occ-"
-        + canonical_digest({"schedule": spec.digest(), "due": due.astimezone(UTC).isoformat()})[:32]
-    )
 
 
 def load_schedule(payload: str | bytes) -> Schedule:
