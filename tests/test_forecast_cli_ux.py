@@ -650,7 +650,26 @@ def test_the_default_demo_can_promote_a_better_forecaster(
     decision = result["decision"]
     assert (decision["status"], decision["reason"]) == ("eligible", "better_candidate")
     assert decision["gain"]["events"] == 216
+    assert decision["gain"]["units"] == 3
+    assert len(result["candidate"]["folds"]) == 3
+    assert (
+        sum(series["rows"] for fold in result["candidate"]["folds"] for series in fold["series"])
+        == 216
+    )
     saved = json.loads(
         (tmp_path / "contracts" / "electricity-forecast-accuracy-v1.policy.json").read_text()
     )
     assert (saved["min_events"], saved["minimum_improvement"]) == (100, 0.05)
+    # A cache replay in the same generation must preserve the entire original receipt.
+    code, replayed, err = _main(
+        capsys,
+        "--workspace",
+        str(tmp_path),
+        "forecast-demo",
+        "--algorithms",
+        "mlforecast-random-forest",
+        "--run-prefix",
+        "default",
+    )
+    assert code == ExitCode.OK, err
+    assert replayed == out
