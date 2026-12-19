@@ -134,11 +134,28 @@ bound is the fifth percentile of paired resamples of entities. A missing require
 group, inadequate sample or inconclusive gain prevents a positive assessment.
 Incomplete panels are refused. There are no silent exclusions.
 
-The local audit consumes the panel once in this workspace. Preserve the original
-files for independent replay in a fresh workspace. An interrupted evaluation
-can consume the panel without producing a report. Record the incident and use
-a fresh audit cohort. File permissions and reviewer independence remain the
-operator's responsibility. This tool cannot detect fitting outside the workspace.
+### Recover a missing audit report
+
+Keep the plan digest outside the workspace. If evaluation stops or loses its
+reply, stop other writers and keep a copy of the entire workspace. Use the
+same software and the original plan digest. In the enhancement checkout run
+
+```sh
+ml-delivery --workspace trial recover-assessment --plan "$plan_digest"
+```
+
+The Python call is `ml_delivery.assessment.recover(workspace, plan_id)`.
+Both return the original assessment after checking the frozen plan, all
+observation claims and the result identity. New seals include the exact report
+bytes and checksum in the same transaction. A retry restores a missing export
+or accepts an identical file. It never scores the panel again.
+
+If recovery refuses, preserve all files. A missing or conflicting seal needs
+investigation. Restore the complete matching software and post-seal backup in
+a separate directory. Older 1.0 seals require their original export. If that
+file is lost, the observations remain spent and the result is unavailable.
+Use a fresh cohort for the next assessment. The operator controls permissions
+and reviewer independence. The tool cannot detect fitting elsewhere.
 
 Add `--previous "$prior_digest"` to the report command to read two sealed histories.
 Both checks must pass before output. A different reference, weighting, horizon mix,
