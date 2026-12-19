@@ -486,6 +486,17 @@ def test_enrolled_transition_trace(tmp_path: Path) -> None:
             with patch.object(ReleaseRegistry, "check_fence"), pytest.raises(StaleLeaseError):
                 attempt(expired)
             assert saved(tmp_path) == state
+            if candidate is None:
+                with registry.journal._connect() as db:
+                    db.execute(
+                        "CREATE TRIGGER fault AFTER INSERT ON release_events BEGIN "
+                        "INSERT INTO reserved_claims VALUES('extra','restore','other'); END"
+                    )
+                with pytest.raises(ValueError, match="reserved"):
+                    attempt(None)
+                with registry.journal._connect() as db:
+                    db.execute("DROP TRIGGER fault")
+                assert saved(tmp_path) == state
             receipt = attempt(None)
             state = saved(tmp_path)
             assert receipt == attempt(None)
@@ -514,6 +525,12 @@ def test_commit_reconciles_operation_and_reserved_keys(tmp_path: Path) -> None:
 
         before = saved(tmp_path)
         for write in (
+            "DELETE FROM active_models",
+            "UPDATE active_models SET predecessor_id='wrong'",
+            "DELETE FROM release_approvals",
+            "UPDATE releases SET payload='{}'",
+            "UPDATE releases SET model_id='wrong'",
+            "UPDATE releases SET artifact='wrong'",
             "DELETE FROM release_events",
             "UPDATE release_events SET operation_id='another'",
             "UPDATE release_events SET binding='changed'",
@@ -525,7 +542,9 @@ def test_commit_reconciles_operation_and_reserved_keys(tmp_path: Path) -> None:
                 db.execute(
                     f"CREATE TRIGGER fault AFTER INSERT ON release_events BEGIN {write}; END"
                 )
-            with pytest.raises(ValueError, match="readback|Incomplete reserved"):
+            with pytest.raises(
+                ValueError, match="readback|Incomplete reserved|approval|generation|history"
+            ):
                 submit()
             with registry.journal._connect() as db:
                 db.execute("DROP TRIGGER fault")
