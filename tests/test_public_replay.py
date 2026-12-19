@@ -169,3 +169,19 @@ def test_missing_source_and_private_interruption(
     with pytest.raises(TimeoutError):
         trial.replay(deals(), capacity=1)
     assert len(seen) == 1 and not seen[0].exists()
+
+
+def test_independent_rank_replay() -> None:
+    """A metric mismatch or disclosure from the fifth week fails reconciliation."""
+    from scripts.check_opportunities import reconcile
+
+    rows = deals()
+    result = trial.replay(rows, capacity=1)
+    assert reconcile(rows, result, 1) == pytest.approx(0.018)
+    result["weeks"][0]["candidate"]["hits"] = 1
+    with pytest.raises(ValueError):
+        reconcile(rows, result, 1)
+    result = trial.replay(rows, capacity=1)
+    result["weeks"][-1]["events"] = 0
+    with pytest.raises(ValueError):
+        reconcile(rows, result, 1)
