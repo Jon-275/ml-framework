@@ -80,7 +80,7 @@ def freeze(workspace: Path, plan: Plan) -> str:
 def _read[T: Contract](root: Path, digest: str, record: type[T]) -> T:
     """Read the exact typed document named by its digest."""
     TypeAdapter(Digest).validate_python(digest)
-    obj = record.model_validate_json(_json((root / digest).read_bytes()))
+    obj = record.model_validate_json(_json(_file(root / digest)))
     if obj.digest() != digest:
         raise ValueError("evidence digest mismatch")
     return obj
@@ -160,7 +160,7 @@ def evaluate(workspace: Path, digest: str, rows: tuple[Prediction, ...]) -> Asse
 
 
 def _file(path: Path) -> bytes:
-    """Read a regular export through one descriptor without following a final link."""
+    """Read a regular plan or report without following a final link or waiting on a FIFO."""
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
         if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
             raise ValueError("expected a regular audit file")
