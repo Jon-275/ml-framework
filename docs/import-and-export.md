@@ -5,7 +5,9 @@ Install the workspace with `uv sync --locked` and activate its environment with
 same commands. Use a private, empty workspace for each exercise.
 
 For a Python check of owner-supplied units, revisions and totals across CSV and
-DuckDB, see [source reconciliation](source-reconciliation.md).
+DuckDB, see [source reconciliation](source-reconciliation.md). Its
+[batch workflow](source-reconciliation.md#freeze-a-table-in-batches) saves a source
+snapshot. Use the commands below for mapped decisions and score export.
 
 ## Check ten rows first
 

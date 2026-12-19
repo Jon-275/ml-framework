@@ -40,8 +40,8 @@ To see a milestone's full scope, filter the task register by its three-character
    [workspace access policy](trust.md) before using the development packages.
 3. **Keep local operation simple.** The [scheduler trial](storage.md) favors SQLite for
    one local operator. Confirm service targets before closing M19d. Shared scheduling
-   needs its own assessment. [Source reconciliation](../source-reconciliation.md) checks complete in-memory
-   tables. Bounded staging and publication remain open.
+   needs its own assessment. [Source reconciliation](../source-reconciliation.md) supports in-memory checks
+   and bounded snapshot publication. Next, qualify a consumer-owned adapter.
 4. **Declare the sampling unit.** The [sampling plan](sampling.md) covers the two
    different weighting rules and the next coverage experiment. Use the same paired
    observations for both models.

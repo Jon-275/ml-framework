@@ -1,7 +1,7 @@
 # Reconcile a local table with its owner’s records
 
-Use this Python workflow for a CSV file or a trusted local DuckDB table that fits
-in memory. You need the producer’s version, preparation revision and units.
+Use this Python workflow for a CSV file or a trusted local DuckDB table.
+Choose [batch freezing](#freeze-a-table-in-batches) for larger sources. You need the producer’s version, preparation revision and units.
 Obtain the expected values, row count and control totals independently from the
 data owner. Reconciliation checks those statements against each other and the
 table. It cannot verify how a value was measured.
@@ -83,12 +83,83 @@ derive that expectation from the file being checked.
 - Treat every individual batch as provisional. The [adapters](../packages/ml_adapters/src/ml_adapters/snapshots.py)
   read in chunks. The [reconciler](../packages/ml_framework/src/ml_framework/reconciliation.py)
   holds the full table to check global keys and counts. It publishes no snapshot.
-  Continue to use [delivery intake](import-and-export.md) for feature timing, label
-  maturity, split validation and freezing.
+  Use the batch workflow below to save a reconciled source snapshot.
 
 For the cross-format checks run `uv run --locked python -m pytest -q tests/test_reconciliation.py`.
 The [fixture](../tests/test_reconciliation.py) compares an independently loaded SQL
 table with a CSV file using batches of one, two and ten rows.
+
+## Freeze a table in batches
+
+Use `ml_delivery.intake.freeze_batches` when the table may exceed available
+memory. Use a private workspace on a local disk. The call holds the workspace
+lock through the read and writes a snapshot under `snapshots/<id>`. It creates
+a temporary SQLite index in the same store. Allow space for the rows, index
+and final Parquet file together. No database service is required.
+
+Append this block to the ledger example and rerun it. The example creates
+another temporary workspace and removes it on exit. For a large source, use
+only this workflow and the declarations above. Skip the in-memory read.
+
+```python
+from datetime import UTC, datetime
+
+from ml_delivery.intake import freeze_batches
+
+with TemporaryDirectory() as folder:
+    workspace = Path(folder)
+    path = workspace / "orders.csv"
+    path.write_text("order_id,amount\n002,200\n001,50\n", encoding="utf-8")
+    cutoff = datetime(2026, 1, 31, tzinfo=UTC)
+    saved = freeze_batches(
+        workspace, FileSource(path), producer, owner, "orders-1",
+        as_of=cutoff, batch_size=1,
+    )
+    retry = freeze_batches(
+        workspace, FileSource(path), producer, owner, "orders-1",
+        as_of=cutoff, batch_size=2,
+    )
+    print(saved.reference.row_count, saved == retry)
+```
+
+Expect `2 True`. Use the actual observation cutoff for your source. When
+`time_column` is set, the reader rejects observations after that instant.
+The preparation revision is `batch-v1:` followed by the digest of the approved
+expectations. Retain those expectations separately. This workflow checks
+source data only. For decision mappings, feature availability, label maturity,
+split checks and export, use [mapped CSV intake](import-and-export.md).
+
+The default batch size is 4,096 rows. It limits source frames, sorted output
+groups and readback batches. Memory also depends on row width, the database
+cache and Parquet metadata, which grows with the number of groups. The
+existing `SnapshotStore.load` reader and training workflows can still hold
+the whole table in memory.
+
+### Recover a failed read
+
+- Check the closed source revision, keys, units, counts, totals, cutoff and
+  free disk space. Repeat the entire read. A valid prefix is never published.
+- If publication is uncertain, retry with the same ID and unchanged inputs.
+  The reader verifies saved bytes and compares every row before returning
+  the original manifest. A new batch size or input order is fine.
+- Preserve incomplete or damaged destinations for investigation. Choose a
+  new ID when correcting data or changing controls, revision or cutoff.
+- A process termination can leave private `.snapshot-*` directories. They
+  can contain source values. After confirming all writers have stopped,
+  follow the [workspace policy](roadmap/trust.md) for retention and removal.
+  Do not resume from these directories. The local rename protects readers
+  during publication. Power-loss durability depends on the filesystem.
+
+On December 19, 2026 UTC, the local automated check at `11edb36` used the
+[staging tests](../tests/test_staging.py) and [source fixture](../tests/test_reconciliation.py).
+Run `devloop tasks verify --task batch-snapshots` to repeat the suite.
+CSV and DuckDB returned one identical three-row manifest across a retry
+at each of three batch sizes. Duplicate keys across batches, malformed final
+records and interrupted reads left no new visible snapshot. In a separate
+process check, exit immediately before the rename left no visible ID.
+Exit just after it left one complete pair. Two retries preserved both digests.
+The 0.1.1 reader recovered the nullable integer 9,007,199,254,740,993 exactly
+from that fixture. Check your own historical inputs before upgrading.
 
 ## Input and compatibility limits
 
