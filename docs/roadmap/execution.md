@@ -42,23 +42,42 @@ Use `Scheduler.plan` when a local operator needs to inspect due work
 before a worker starts it. Planning updates `control.sqlite`. It
 advances schedules, coalesces missed dates, sweeps expired leases
 across the workspace and records pending notices. It starts no jobs
-and sends no notices. A storage error stops planning. Correct an
-invalid schedule with `schedule-add --replace`.
+and sends no notices. A storage error stops planning. For an invalid
+definition, use `schedule-add --replace` with a corrected definition.
+An unchanged digest leaves the record alone. If the saved configuration
+is damaged, stop and restore a consistent trusted copy.
+
+Choose the approved notifier before running a plan. The worker
+delivers pending notices for the whole workspace, including other
+schedules. The default Python scheduler only logs them and can mark
+them sent without reaching the CLI's configured receiver. The example
+uses the CLI environment settings. For an approved configuration file,
+pass its path instead of `None`. Keep the same settings on a fresh worker.
 
 With a trusted workspace, registered schedules and the usual locked
 environment, use the [scheduler API](../../packages/ml_delivery/src/ml_delivery/scheduling.py).
 
 ```python
+from ml_delivery.notifiers import build_notifier, delivery_timeout, load_notifier_config
 from ml_delivery.scheduling import Scheduler
 
-scheduler = Scheduler(workspace)
+config = load_notifier_config(None)
+scheduler = Scheduler(
+    workspace,
+    notifier=build_notifier(config),
+    notify_timeout=delivery_timeout(config),
+)
 plan = scheduler.plan(at=cutoff, schedule_id=schedule_id)
 print(len(plan.items))
 ```
 
 Use a timezone-aware `cutoff`. Omit `schedule_id` for all enabled
 schedules. The ordered candidates include pending and failed occurrences.
-Some failures may still be waiting for backoff or have no attempts left.
+Some failures may still be waiting for backoff. Exhausted attempts and
+superseded configurations stay in the journal outside the plan.
+If a replacement takes effect while an abandoned lease is still live,
+the expiry sweep records the failed attempt, coalesces any retryable
+work from the retired definition and queues a final notice.
 The plan contains no job configuration or lease. Keep it private in
 memory. After an interruption, reopen the workspace and plan again.
 
@@ -86,10 +105,11 @@ order. A separate historical clustering replay starts with 180 rows.
 It reserves 36 and uses the same 144-row snapshot for both paths.
 No model activation or external receiver is involved.
 
-On December 19, 2026 UTC, the local engineering review at `49e7170`
-passed all 95 focused checks. Both CLI commands matched the split
-API on the stored job records and outcomes. The replay produced the
-same snapshot manifest and run result within the same build. A pause
+On December 19, 2026 UTC, the local engineering review at `356cb63`
+passed all 99 focused checks. Both CLI commands matched the split
+API on the stored job records and outcomes. Using the same frozen
+snapshot and build, both paths matched the manifest and saved result.
+A fresh extraction can change the timestamp and manifest digest. A pause
 at claim time prevented execution without spending a generation.
 Interrupted planning and claim writes rolled back. These results
 cover a single host. Shared scheduling and process-loss drills remain
