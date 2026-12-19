@@ -163,13 +163,15 @@ def prepare_calibration(
     with _stage("classifier fit or calibration scoring failed"):
         classifier = _fit_classifier(model, split.train[columns], y)
         scores = probabilities(classifier, split.validation[columns])
-    low, high = float(scores.min()), float(scores.max())
-    if low == high:
-        raise ValueError("calibration requires distinct scores")
-    with _stage("isotonic fit or final scoring failed"):
+    with _stage("isotonic fit failed"):
         from sklearn.isotonic import IsotonicRegression
 
         curve = IsotonicRegression(increasing=True, out_of_bounds="clip").fit(scores, z)
+        # Isotonic regression can merge nearly equal scores at either endpoint.
+        low, high = float(curve.X_min_), float(curve.X_max_)
+    if low == high:
+        raise ValueError("calibration requires distinct scores after fitting")
+    with _stage("classifier or isotonic final scoring failed"):
         predictions = probabilities(classifier, split.test[columns])
         adjusted = curve.predict(predictions)
         if not np.isfinite(adjusted).all() or (adjusted < 0).any() or (adjusted > 1).any():

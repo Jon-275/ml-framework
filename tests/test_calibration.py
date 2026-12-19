@@ -9,6 +9,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 from ml_contracts import ModelContract, SplitSpec
 from ml_delivery.demo import demo_model, synthetic_dataset
 from ml_framework import calibration as cal
@@ -110,7 +112,7 @@ def test_ties_and_outcome_accounting(monkeypatch: pytest.MonkeyPatch) -> None:
     def fake(model: Any, data: pd.DataFrame) -> np.ndarray:
         if len(data) == 8:
             return np.array([0.2] * 4 + [0.8] * 4)
-        return np.array([0.2, 0.8, 0.8, 0.2, 0.8, 0.1, 0.9, 0.2, 0.8, 0.8])
+        return np.array([0.2, 0.8, 0.8, 0.2, 0.8, 0.1, 0.9, 0.35, 0.8, 0.8])
 
     monkeypatch.setattr(cal, "probabilities", fake)
     known = tuple(
@@ -133,6 +135,16 @@ def test_ties_and_outcome_accounting(monkeypatch: pytest.MonkeyPatch) -> None:
     assert [b.observed_rate for b in result.calibrated.bands] == [None, 0, None, 0.5, None]
     assert result.support.clipped == 2
     assert result.calibrated.brier == pytest.approx(11 / 48)
+    # Verify both clipped endpoints and one interior interpolation separately.
+    for row, expected in zip(labels[45:48], (0.25, 0.75, 0.375), strict=True):
+        one = cal.evaluate_calibration(prepared, (row,), as_of=end)
+        assert one.calibrated.brier == pytest.approx((expected - row.actual) ** 2)
+        assert one.calibrated.bands[int(expected * 5)].mean_score == pytest.approx(expected)
+    updated = cal.evaluate_calibration(
+        prepared, (*final, late, early), as_of=labels[49].recorded_at
+    )
+    assert updated.raw.matched == updated.calibrated.matched == 5
+    assert updated.raw.immature == 0 and updated.raw.missing == 5
 
 
 @pytest.mark.parametrize(
@@ -240,6 +252,13 @@ def test_development_refusals(monkeypatch: pytest.MonkeyPatch) -> None:
         )
 
     valid = labels[30:39]
+    late = valid[0].model_copy(
+        update={"recorded_at": plan.calibrated_at + timedelta(microseconds=1)}
+    )
+    with monkeypatch.context() as patch:
+        patch.setattr(Pipeline, "fit", lambda *args: pytest.fail("late label reached fit"))
+        with pytest.raises(ValueError, match="calibration.*missing 1"):
+            fit(plan, (late, *valid[1:]))
     with pytest.raises(ValueError, match="identity"):
         fit(plan, (*valid, labels[39]))
     with pytest.raises(ValueError, match="both classes"):
@@ -283,3 +302,71 @@ def test_failed_fit_has_no_retry_or_public_trace(monkeypatch: pytest.MonkeyPatch
         assert "private_marker" not in "".join(traceback.format_exception(exc.value))
     assert calls == [1]
     assert prepare() == expected
+
+
+@pytest.mark.parametrize("collapse", [True, False])
+def test_effective_score_range(monkeypatch: pytest.MonkeyPatch, collapse: bool) -> None:
+    """The estimator can treat adjacent floating point values as the same score."""
+    model, frame, plan, labels = fixture(2)
+    adjacent = np.nextafter(0.8, 1.0)
+
+    def almost_equal(classifier: Any, data: pd.DataFrame) -> np.ndarray:
+        if len(data) == 9:
+            return np.array([0.8 if collapse else 0.2] * 3 + [0.8] * 3 + [adjacent] * 3)
+        return np.full(len(data), adjacent)
+
+    monkeypatch.setattr(cal, "probabilities", almost_equal)
+
+    def prepare() -> cal.Prepared:
+        return cal.prepare_calibration(
+            model, frame, plan, fit_outcomes=labels[:29], calibration_outcomes=labels[30:39]
+        )
+
+    if collapse:
+        with pytest.raises(ValueError, match="distinct"):
+            prepare()
+    else:
+        support = prepare().support
+        assert support.maximum == 0.8
+        assert support.clipped == 10
+
+
+@settings(max_examples=12, deadline=None)
+@given(
+    st.lists(
+        st.sampled_from(["late", "retry", "fault", "unknown", "flip", "reverse"]),
+        min_size=1,
+        max_size=8,
+    )
+)
+def test_frozen_predictions_survive_repeated_reviews(actions: list[str]) -> None:
+    model, frame, plan, labels = fixture()
+    prepared = cal.prepare_calibration(
+        model, frame, plan, fit_outcomes=labels[:30], calibration_outcomes=labels[30:40]
+    )
+    end = labels[-1].recorded_at
+    final = labels[40:]
+    expected = cal.evaluate_calibration(prepared, final, as_of=end)
+    for action in actions:
+        rows = final
+        if action == "fault":
+            with pytest.raises(ValueError):
+                cal.evaluate_calibration(prepared, (*final, labels[0]), as_of=end)
+            continue
+        if action == "reverse":
+            rows = final[::-1]
+        if action == "unknown":
+            rows = ()
+        if action == "flip":
+            rows = tuple(r.model_copy(update={"actual": 1 - r.actual}) for r in final)
+        if action == "late":
+            rows = tuple(r.model_copy(update={"recorded_at": end + MINUTE}) for r in final)
+        report = cal.evaluate_calibration(prepared, rows, as_of=end)
+        assert (
+            report.raw.matched
+            == report.calibrated.matched
+            == (0 if action in {"late", "unknown"} else 10)
+        )
+        if action in {"reverse", "retry"}:
+            assert report == expected
+    assert cal.evaluate_calibration(prepared, final, as_of=end) == expected
