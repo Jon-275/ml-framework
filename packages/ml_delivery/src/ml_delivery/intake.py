@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
+from ml_adapters.batch_snapshots import stage_snapshot
 from ml_adapters.control import RunJournal, coordinator_lock
 from ml_adapters.predictions import PredictionStore
 from ml_adapters.snapshots import SnapshotManifest, SnapshotStore
@@ -28,6 +29,7 @@ from ml_contracts.features import FeatureSpec
 from ml_contracts.intake import DecisionSpec, FieldMapping, OperationsSpec, OutputSpec
 from ml_framework.data import keys, normalize, row_key, scalar, split_dataset
 from ml_framework.outputs import prediction_digest
+from ml_framework.reconciliation import BatchSource, Expectations, SourceDeclaration
 
 from .intake_example import init_decision
 
@@ -38,6 +40,7 @@ __all__ = [
     "init_decision",
     "load_decision",
     "plan_decision",
+    "freeze_batches",
     "freeze_data",
     "inspect_data",
     "export_scores",
@@ -317,6 +320,33 @@ def _inspect(source: Path, m: FieldMapping) -> _Inspected:
 def inspect_data(source: Path, mapping: Path) -> dict[str, Any]:
     """Return counts and corrective actions without writing a workspace."""
     return _inspect(source, _read(mapping, "field-mapping", FieldMapping)).report
+
+
+def freeze_batches(
+    workspace: Path,
+    source: BatchSource,
+    declared: SourceDeclaration,
+    expected: Expectations,
+    snapshot_id: str,
+    *,
+    as_of: datetime,
+    batch_size: int = 4096,
+) -> SnapshotManifest:
+    """Freeze a complete local source using private disk space and bounded row batches.
+
+    Retry with the original ID and unchanged inputs. A ValueError requires checking
+    the source or saved snapshot. This path does not verify mapped decision timing.
+    """
+    with coordinator_lock(workspace):
+        return stage_snapshot(
+            SnapshotStore(workspace / "snapshots"),
+            source,
+            declared,
+            expected,
+            snapshot_id,
+            as_of=as_of,
+            batch_size=batch_size,
+        )
 
 
 def freeze_data(workspace: Path, source: Path, mapping: Path, snapshot_id: str) -> SnapshotManifest:

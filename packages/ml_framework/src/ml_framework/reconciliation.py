@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import closing, suppress
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -139,16 +139,25 @@ def _check_batch(frame: pd.DataFrame, spec: DatasetSpec, totals: dict[str, Fract
                 _TIME.validate_python(value)
 
 
-def _reconcile(
-    source: BatchSource, declared: SourceDeclaration, expected: Expectations, batch_size: int
-) -> Reconciled:
-    """Consume through clean closure before checking global keys and totals."""
+def consume_batches(
+    source: BatchSource,
+    declared: SourceDeclaration,
+    expected: Expectations,
+    batch_size: int,
+    accept: Callable[[pd.DataFrame], None],
+) -> None:
+    """Send provisional frames to a private sink. Discard all on any failure.
+
+    The sink must check global keys and the logical digest before releasing rows.
+    Only a normal return confirms closure, counts and control totals.
+    """
+    if type(batch_size) is not int or batch_size <= 0:
+        raise _Mismatch("batch size must be a positive integer")
     expected = Expectations.model_validate(expected)
     if SourceDeclaration.model_validate(declared) != expected.declaration:
         raise _Mismatch("source revision or units differ from expectations")
     spec = expected.dataset
     totals = {c.column: Fraction(0) for c in expected.controls}
-    frames: list[pd.DataFrame] = []
     count = 0
     with closing(source.batches(spec, batch_size=batch_size)) as batches:
         for frame in batches:
@@ -158,17 +167,26 @@ def _reconcile(
             if count > expected.expected_rows:
                 raise _Mismatch("source row count mismatch")
             _check_batch(frame, spec, totals)
-            frames.append(normalize(frame, spec))
+            accept(normalize(frame, spec))
     if count != expected.expected_rows:
         raise _Mismatch("source row count mismatch")
     for control in expected.controls:
         if totals[control.column] != Fraction(Decimal(control.expected)):
             raise _Mismatch("control total mismatch")
+
+
+def _reconcile(
+    source: BatchSource, declared: SourceDeclaration, expected: Expectations, batch_size: int
+) -> Reconciled:
+    """Combine provisional rows only after clean source closure."""
+    frames: list[pd.DataFrame] = []
+    consume_batches(source, declared, expected, batch_size, frames.append)
+    spec = expected.dataset
     combined = normalize(pd.concat(frames, ignore_index=True), spec)
     digest = table_digest(combined, spec)
     if expected.logical_digest is not None and digest != expected.logical_digest:
         raise _Mismatch("logical table digest mismatch")
-    return Reconciled(digest, expected.digest(), spec.digest(), count, combined)
+    return Reconciled(digest, expected.digest(), spec.digest(), len(combined), combined)
 
 
 def reconcile(
@@ -183,8 +201,6 @@ def reconcile(
     The caller supplies the producer declaration and separate owner expectations.
     The batch size limits each read. The complete table must fit in memory.
     """
-    if type(batch_size) is not int or batch_size <= 0:
-        raise ValueError("batch size must be a positive integer")
     # Third-party drivers have unrelated exception types. Translate every ordinary
     # failure after leaving the handler so exception chains cannot quote private cells.
     message = "source read or validation failed"

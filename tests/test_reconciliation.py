@@ -1,6 +1,7 @@
 """Reconcile independent controls across two physical representations."""
 
 from collections.abc import Generator
+from datetime import UTC, datetime
 from decimal import localcontext
 from pathlib import Path
 from traceback import format_exception
@@ -9,8 +10,10 @@ import pandas as pd
 import pytest
 from ml_adapters import DuckDBSource, FileSource
 from ml_adapters.duckdb_store import connect_duckdb
+from ml_adapters.snapshots import SnapshotStore
 from ml_contracts import ColumnSpec, DatasetSpec, SplitSpec
 from ml_contracts.intake import ControlTotal
+from ml_delivery.intake import freeze_batches
 from ml_framework.data import keys, table_digest
 from ml_framework.reconciliation import Expectations, SourceDeclaration, reconcile
 
@@ -67,7 +70,25 @@ def test_independent_sql_and_csv_match_legacy_digest(tmp_path: Path, size: int) 
     csv = source(tmp_path)
     legacy = csv.read(SPEC)
     assert table_digest(legacy, SPEC) == DIGEST
+    original = None
     for adapter in (csv, DuckDBSource(database, "orders")):
+        snapshot = freeze_batches(
+            tmp_path,
+            adapter,
+            DECLARED,
+            EXPECTED,
+            "orders",
+            as_of=datetime(2026, 3, 1, tzinfo=UTC),
+            batch_size=size,
+        )
+        assert snapshot.logical_digest == DIGEST
+        if original is not None:
+            assert snapshot == original
+        else:
+            original = snapshot
+        manifest, readback = SnapshotStore(tmp_path / "snapshots").load("orders")
+        assert manifest == snapshot
+        pd.testing.assert_frame_equal(readback, legacy)
         with localcontext() as ctx:
             ctx.prec = 1
             result = reconcile(adapter, DECLARED, EXPECTED, batch_size=size)

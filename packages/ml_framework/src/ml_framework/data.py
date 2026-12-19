@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
@@ -133,10 +134,16 @@ def normalize(frame: pd.DataFrame, spec: DatasetSpec) -> pd.DataFrame:
 
 
 def table_digest(frame: pd.DataFrame, spec: DatasetSpec) -> str:
-    frame = normalize(frame, spec)
+    """Hash normalized rows in full primary key order."""
+    rows = normalize(frame, spec).itertuples(index=False, name=None)
+    return ordered_digest((row_key(row) for row in rows), spec)
+
+
+def ordered_digest(rows: Iterable[str], spec: DatasetSpec) -> str:
+    """Hash canonical row strings after the caller establishes key order and uniqueness."""
     digest = hashlib.sha256(b"ml-logical-rows-v1\n" + spec.digest().encode() + b"\n")
-    for row in frame.itertuples(index=False, name=None):
-        digest.update(row_key(row).encode("utf-8") + b"\n")
+    for row in rows:
+        digest.update(row.encode("utf-8") + b"\n")
     return digest.hexdigest()
 
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
-import shutil
+import stat
 import tempfile
 from collections.abc import Generator
 from dataclasses import dataclass
@@ -28,6 +28,7 @@ from .duckdb_store import connect_duckdb
 
 #: How many saved ids a not-found message lists.
 _LISTED = 10
+_SNAPSHOT_ID = re.compile(r"[a-z][a-z0-9_.-]{0,127}")
 
 
 class SnapshotNotFoundError(FileNotFoundError):
@@ -192,17 +193,26 @@ class SnapshotStore:
         self.root.mkdir(parents=True, exist_ok=True)
 
     def _directory(self, snapshot_id: str) -> Path:
-        if re.fullmatch(r"[a-z][a-z0-9_.-]{0,127}", snapshot_id) is None:
+        if _SNAPSHOT_ID.fullmatch(snapshot_id) is None:
             raise ValueError("invalid snapshot ID")
         return self.root / snapshot_id
 
     def snapshot_ids(self) -> tuple[str, ...]:
         """The ids of the snapshots saved in this store, sorted."""
-        if not self.root.is_dir():
+        try:
+            directories = list(self.root.iterdir())
+        except FileNotFoundError:
             return ()
-        return tuple(
-            sorted(path.parent.name for path in self.root.glob("*/manifest.json") if path.is_file())
-        )
+        names = []
+        for directory in directories:
+            if _SNAPSHOT_ID.fullmatch(directory.name):
+                try:
+                    mode = (directory / "manifest.json").stat().st_mode
+                except (FileNotFoundError, NotADirectoryError):
+                    continue
+                if stat.S_ISREG(mode):
+                    names.append(directory.name)
+        return tuple(sorted(names))
 
     def load(self, snapshot_id: str) -> tuple[SnapshotManifest, pd.DataFrame]:
         """The manifest and verified rows of snapshot ``snapshot_id``.
@@ -212,6 +222,19 @@ class SnapshotStore:
             ValueError: the id is invalid, or the saved bytes or rows do not
                 match the manifest.
         """
+        manifest = self._manifest(snapshot_id)
+        reference = manifest.reference
+        path = self._directory(snapshot_id) / reference.artifact_ref
+        frame = FileSource(path).read(manifest.spec)
+        if (
+            len(frame) != reference.row_count
+            or table_digest(frame, manifest.spec) != manifest.logical_digest
+        ):
+            raise ValueError("snapshot logical rows do not match manifest")
+        return manifest, frame
+
+    def _manifest(self, snapshot_id: str) -> SnapshotManifest:
+        """Verify identity, schema and file bytes before either form of row verification."""
         directory = self._directory(snapshot_id)
         try:
             raw = (directory / "manifest.json").read_bytes()
@@ -226,13 +249,7 @@ class SnapshotStore:
         path = directory / "data.parquet"
         if sha256_file(path) != reference.content_sha256:
             raise ValueError("snapshot bytes do not match manifest")
-        frame = FileSource(path).read(manifest.spec)
-        if (
-            len(frame) != reference.row_count
-            or table_digest(frame, manifest.spec) != manifest.logical_digest
-        ):
-            raise ValueError("snapshot logical rows do not match manifest")
-        return manifest, frame
+        return manifest
 
     def freeze(
         self,
@@ -262,29 +279,51 @@ class SnapshotStore:
             ) != (logical, spec.digest(), source_version, preparation_revision, as_of):
                 raise ValueError("snapshot ID already binds different data or lineage")
             return previous
-        stage = Path(tempfile.mkdtemp(prefix=".snapshot-", dir=self.root))
-        try:
-            parquet = stage / "data.parquet"
-            frame.to_parquet(parquet, engine="pyarrow", index=False)
-            reference = DataSnapshotRef(
-                snapshot_id=snapshot_id,
-                dataset_digest=spec.digest(),
-                content_sha256=sha256_file(parquet),
-                artifact_ref="data.parquet",
-                source_version=source_version,
-                preparation_revision=preparation_revision,
-                as_of=as_of,
-                extracted_at=datetime.now(UTC),
-                row_count=len(frame),
+        with tempfile.TemporaryDirectory(prefix=".snapshot-", dir=self.root) as scratch:
+            stage = Path(scratch) / "ready"
+            stage.mkdir(mode=0o700)
+            frame.to_parquet(stage / "data.parquet", engine="pyarrow", index=False)
+            return self._publish(
+                stage,
+                spec,
+                snapshot_id,
+                logical,
+                len(frame),
+                source_version,
+                preparation_revision,
+                as_of,
             )
-            manifest = SnapshotManifest(spec=spec, reference=reference, logical_digest=logical)
-            (stage / "manifest.json").write_text(manifest.model_dump_json(indent=2) + "\n")
-            # Flush both files before publishing the directory in the same filesystem.
-            for path in (parquet, stage / "manifest.json"):
-                with path.open("rb") as stream:
-                    os.fsync(stream.fileno())
-            os.rename(stage, destination)
-        finally:
-            if stage.exists():
-                shutil.rmtree(stage)
+
+    def _publish(
+        self,
+        stage: Path,
+        spec: DatasetSpec,
+        snapshot_id: str,
+        logical: str,
+        count: int,
+        source_version: str,
+        preparation_revision: str,
+        as_of: datetime,
+    ) -> SnapshotManifest:
+        """Publish only the finished pair. Even older catalogs cannot see nested stages."""
+        destination = self._directory(snapshot_id)
+        parquet = stage / "data.parquet"
+        reference = DataSnapshotRef(
+            snapshot_id=snapshot_id,
+            dataset_digest=spec.digest(),
+            content_sha256=sha256_file(parquet),
+            artifact_ref="data.parquet",
+            source_version=source_version,
+            preparation_revision=preparation_revision,
+            as_of=as_of,
+            extracted_at=datetime.now(UTC),
+            row_count=count,
+        )
+        manifest = SnapshotManifest(spec=spec, reference=reference, logical_digest=logical)
+        (stage / "manifest.json").write_text(manifest.model_dump_json(indent=2) + "\n")
+        # Flush both files before publishing the directory in the same filesystem.
+        for path in (parquet, stage / "manifest.json"):
+            with path.open("rb") as stream:
+                os.fsync(stream.fileno())
+        os.rename(stage, destination)
         return manifest
