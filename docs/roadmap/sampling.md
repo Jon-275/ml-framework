@@ -189,3 +189,32 @@ uv run --locked python -m pytest -q tests/test_entity_evidence.py tests/test_pro
 On December 19, 2026 UTC, the automated M09a review compared both existing functions
 with the same 110-row panel. Both signs matched within 1e−12. Both functions counted
 11 units. All requested tabular draws were usable. M09b tested the design after this check.
+
+## Count independent forecast series
+
+Run `.venv/bin/python -m examples.sparse_series` in the locked development
+checkout to see why 216 forecast events can give weak evidence. The
+[synthetic replay](../../examples/sparse_series.py) enumerates three independent
+series, three successive origins and 24 hours per origin. Each series has
+one fair sign for all 72 hours. Its gain in mean absolute scaled error (MASE)
+is +0.5 or −0.5 relative to reference error 1. The expected gain is zero.
+
+The [demo policy](../../packages/ml_delivery/src/ml_delivery/forecast_demo.py)
+requires 100 events and a lower bound of at least 0.05 MASE. The bound uses
+1,000 paired draws of whole series and the linear fifth percentile capped at
+the observed gain. The panel digest and the two synthetic vectors of scaled
+errors determine the seed. The output includes every decision.
+
+| Series signs in order | Mean gain | Lower bound | Legacy decision |
+| --- | ---: | ---: | --- |
+| −−− | −1/2 | −1/2 | Retain |
+| −−+, −+−, +−− | −1/6 | −1/2 | Retain |
+| −++, +−+, ++− | +1/6 | −1/6 | Retain |
+| +++ | +1/2 | +1/2 | Eligible |
+
+Expect one eligible panel out of eight equally likely panels (12.5%).
+This fraction describes only this zero-mean experiment. Eligibility grants
+no authority to activate a model. If counts or bounds differ, withhold the
+comparison and check the [eight cases](../../tests/test_promotion_evidence.py)
+and the [original demo](../../tests/test_forecast_cli_ux.py) against the
+matching locked versions.

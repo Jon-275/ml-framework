@@ -322,3 +322,44 @@ def test_promotion_legacy_mean_rounding() -> None:
     gain = tabular_gain(policy, y, x, r, {})
     decision = assess_candidate(policy, a, b, decided_at=T0 + timedelta(days=4), gain=gain)
     assert describe_promotion(policy, a, b, decision, unit="usd").score_unit == "usd"
+
+
+def test_sparse_forecast_legacy_decisions() -> None:
+    """Enumerate the eight equiprobable panels before any optional support check."""
+    from examples.sparse_series import POLICY, panels
+    from ml_framework.evidence import describe_promotion
+
+    assert (POLICY.min_events, POLICY.minimum_improvement) == (100, 0.05)
+    observed = {}
+    for gains, candidate, reference, decision in panels():
+        assert len(gains) == 3 and set(gains) <= {-0.5, 0.5}
+        assert len(candidate.folds) == len(reference.folds) == 3
+        for record, expected in ((candidate, [1 - g for g in gains]), (reference, [1.0] * 3)):
+            assert record.expected_rows == record.predicted_rows == 216
+            for i, fold in enumerate(record.folds):
+                assert fold.evaluation_start == fold.cutoff + timedelta(hours=1)
+                assert fold.evaluation_end == fold.cutoff + timedelta(hours=24)
+                if i:
+                    assert fold.cutoff == record.folds[i - 1].evaluation_end
+                assert [item.mase for item in fold.series] == expected
+                assert [item.rows for item in fold.series] == [24] * 3
+        detail = describe_promotion(POLICY, candidate, reference, decision)
+        assert (detail.events, detail.units, detail.sampling) == (216, 3, "series")
+        gain = decision.gain
+        assert gain and (gain.alpha, gain.resamples) == (0.05, 1000)
+        assert gain.gain == sum(gains) / 3
+        label = "".join("+" if x > 0 else "-" for x in gains)
+        assert label not in observed
+        observed[label] = (gain.lower_bound, decision.status, decision.reason)
+    loss = (-0.5, "retain", "no_improvement")
+    uncertain = (-1 / 6, "retain", "gain_not_significant")
+    assert observed == {
+        "---": loss,
+        "--+": loss,
+        "-+-": loss,
+        "-++": uncertain,
+        "+--": loss,
+        "+-+": uncertain,
+        "++-": uncertain,
+        "+++": (0.5, "eligible", "better_candidate"),
+    }
