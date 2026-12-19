@@ -114,7 +114,9 @@ def normalize(frame: pd.DataFrame, spec: DatasetSpec) -> pd.DataFrame:
         if column.dtype == "datetime":
             result[column.name] = pd.to_datetime(pd.Series(converted), utc=True)
         elif column.dtype == "integer":
-            result[column.name] = pd.Series(converted, dtype="Int64")
+            # A list containing np.nan can be inferred as float before Int64,
+            # rounding distinct integers above 2**53 to the same value.
+            result[column.name] = pd.Series(np.asarray(converted, dtype=object), dtype="Int64")
         elif column.dtype == "float":
             result[column.name] = pd.Series(converted, dtype="float64")
         elif column.dtype == "boolean":

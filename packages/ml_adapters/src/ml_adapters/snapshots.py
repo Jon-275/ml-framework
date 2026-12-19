@@ -96,10 +96,18 @@ class FileSource:
         names = [c.name for c in spec.columns]
         try:
             with self.path.open("rb") as stream:
+                before = os.fstat(stream.fileno())
                 rows = iter_csv(stream, encoding=self.encoding, columns=names)
                 for batch in batched(rows, batch_size):
                     cells = [[row[k] or None for k in names] for row in batch]
                     yield pd.DataFrame(cells, columns=names, dtype=object)
+                after = os.fstat(stream.fileno())
+                if (
+                    before.st_size != after.st_size
+                    or before.st_mtime_ns != after.st_mtime_ns
+                    or before.st_ctime_ns != after.st_ctime_ns
+                ):
+                    raise ValueError("source changed during read")
             return
         except (OSError, LookupError, ValueError, OverflowError):
             pass

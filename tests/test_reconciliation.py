@@ -234,3 +234,159 @@ def test_large_nullable_integer_and_unopened_source(tmp_path: Path) -> None:
     csv.path.unlink()
     frame = result.read(spec)
     assert frame.loc[0, "memo"] == 9007199254740993 and frame["memo"].isna().iloc[2]
+
+
+@pytest.mark.parametrize("sql", [False, True])
+def test_nullable_integer_change_cannot_reuse_digest(tmp_path: Path, sql: bool) -> None:
+    spec = SPEC.model_copy(
+        update={
+            "columns": (*SPEC.columns[:-1], ColumnSpec(name="memo", dtype="integer", nullable=True))
+        }
+    )
+    exp = EXPECTED.model_copy(update={"dataset": spec, "logical_digest": None})
+
+    def input_rows(value: int) -> DuckDBSource | FileSource:
+        if not sql:
+            text = ROWS.replace(",A\n", f",{value}\n").replace(",B\n", ",9007199254740994\n")
+            return source(tmp_path, HEADER + text)
+        path = tmp_path / "data.db"
+        with connect_duckdb(path) as db:
+            db.execute(
+                """CREATE OR REPLACE TABLE orders AS SELECT * FROM (VALUES
+                ('002', TIMESTAMPTZ '2026-01-01 00:00:00+00', 200, 0.1, NULL::BIGINT),
+                ('001', TIMESTAMPTZ '2026-01-01 00:00:00+00', -15, 0.2, ?::BIGINT),
+                ('001', TIMESTAMPTZ '2026-02-01 00:00:00+00', 65, -0.1, 9007199254740994)
+                ) AS t(account,period,cents,quantity,memo)""",
+                [value],
+            )
+        return DuckDBSource(path, "orders")
+
+    prior = reconcile(input_rows(2**53), DECLARED, exp)
+    changed = input_rows(2**53 + 1)
+    pinned = exp.model_copy(update={"logical_digest": prior.logical_digest})
+    with pytest.raises(ValueError, match="digest mismatch"):
+        reconcile(changed, DECLARED, pinned, batch_size=1)
+    for size in (1, 3):
+        result = reconcile(changed, DECLARED, exp, batch_size=size)
+        assert result.read(spec).loc[0, "memo"] == 2**53 + 1
+
+
+def test_redact_errors_from_conversion_and_external_adapter(tmp_path: Path) -> None:
+    import sqlite3
+
+    csv = source(tmp_path, HEADER + ROWS.replace("001,", "PRIVATE,").replace("002,", "2,"))
+    exp = EXPECTED.model_copy(update={"logical_digest": None})
+    result = reconcile(csv, DECLARED, exp)
+    wrong = SPEC.model_copy(
+        update={"columns": (ColumnSpec(name="account", dtype="integer"), *SPEC.columns[1:])}
+    )
+    with pytest.raises(ValueError) as mismatch:
+        result.read(wrong)
+    assert "PRIVATE" not in "".join(format_exception(mismatch.value))
+
+    class Failed:
+        def batches(
+            self, spec: DatasetSpec, *, batch_size: int
+        ) -> Generator[pd.DataFrame, None, None]:
+            yield from csv.batches(spec, batch_size=batch_size)
+            raise sqlite3.OperationalError("PRIVATE")
+
+    with pytest.raises(ValueError) as failed:
+        reconcile(Failed(), DECLARED, exp)
+    assert "PRIVATE" not in "".join(format_exception(failed.value))
+    assert failed.value.__context__ is None
+
+
+def test_binary_float_cannot_pass_as_exact_decimal(tmp_path: Path) -> None:
+    import numpy as np
+
+    class FloatSource:
+        def batches(
+            self, spec: DatasetSpec, *, batch_size: int
+        ) -> Generator[pd.DataFrame, None, None]:
+            for frame in source(tmp_path).batches(spec, batch_size=batch_size):
+                frame.loc[0, "quantity"] = np.float32("0.1")
+                yield frame
+
+    with pytest.raises(ValueError, match="exact values"):
+        reconcile(FloatSource(), DECLARED, EXPECTED.model_copy(update={"logical_digest": None}))
+
+
+def test_missing_feature_and_control_rules(tmp_path: Path) -> None:
+    from ml_contracts import FeatureSchema, FeatureSpec
+
+    schema = FeatureSchema(
+        schema_id="fields",
+        entity_key="account",
+        event_time="period",
+        features=(FeatureSpec(name="quantity", dtype="float", missing="keep", unit="kg"),),
+    )
+    spec = DatasetSpec.from_feature_schema(
+        schema,
+        dataset_id="orders",
+        time_column=None,
+        columns=(ColumnSpec(name="cents", dtype="integer"),),
+        split=SplitSpec(strategy="random"),
+    )
+    units = {"account": "id", "cents": "usd-cent", "quantity": "kg"}
+    d = SourceDeclaration(source_version="x", preparation_revision="r1", units=units)
+    expected = Expectations(
+        dataset=spec,
+        declaration=d,
+        expected_rows=2,
+        controls=(ControlTotal(column="cents", expected="3"),),
+    )
+    good = source(tmp_path, "account,cents,quantity\n001,1,   \n002,2,1.3\n")
+    assert reconcile(good, d, expected, batch_size=1).logical_digest == table_digest(
+        good.read(spec), spec
+    )
+    for missing in ("   ", ""):
+        bad = source(tmp_path, f"account,cents,quantity\n001,1,{missing}\n002,2,1.3\n")
+        with pytest.raises(ValueError, match="missing control"):
+            reconcile(
+                bad,
+                d,
+                expected.model_copy(
+                    update={"controls": (ControlTotal(column="quantity", expected="1.3"),)}
+                ),
+            )
+    wrong = d.model_copy(update={"units": units | {"quantity": "lb"}})
+    with pytest.raises(ValueError, match="feature schema"):
+        Expectations.model_validate(expected.model_copy(update={"declaration": wrong}))
+    local = DECLARED.model_copy(update={"units": UNITS | {"period": "local"}})
+    with pytest.raises(ValueError, match="UTC"):
+        Expectations.model_validate(EXPECTED.model_copy(update={"declaration": local}))
+
+
+def test_batch_and_final_row_count_must_match(tmp_path: Path) -> None:
+    csv = source(tmp_path)
+
+    class Oversized:
+        def batches(
+            self, spec: DatasetSpec, *, batch_size: int
+        ) -> Generator[pd.DataFrame, None, None]:
+            yield from csv.batches(spec, batch_size=batch_size + 1)
+
+    with pytest.raises(ValueError, match="batch size"):
+        reconcile(Oversized(), DECLARED, EXPECTED, batch_size=1)
+    with pytest.raises(ValueError, match="count mismatch"):
+        reconcile(csv, DECLARED, EXPECTED.model_copy(update={"expected_rows": 4}))
+
+
+def test_csv_rewritten_midstream_cannot_pass_as_one_revision(tmp_path: Path) -> None:
+    first = HEADER + ROWS.replace(",A\n", ",A\n" + "\n" * 160000).replace(",65,", ",66,")
+    second = first.replace(",200,", ",201,").replace(",66,", ",65,")
+    csv = source(tmp_path, first)
+
+    class Rewritten:
+        def batches(
+            self, spec: DatasetSpec, *, batch_size: int
+        ) -> Generator[pd.DataFrame, None, None]:
+            for index, frame in enumerate(csv.batches(spec, batch_size=batch_size)):
+                yield frame
+                if not index:
+                    csv.path.write_text(second)
+
+    with pytest.raises(ValueError):
+        reconcile(Rewritten(), DECLARED, EXPECTED, batch_size=1)
+    assert reconcile(source(tmp_path), DECLARED, EXPECTED).logical_digest == DIGEST

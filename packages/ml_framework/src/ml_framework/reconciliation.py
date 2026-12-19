@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import re
 from collections.abc import Generator
-from contextlib import closing
+from contextlib import closing, suppress
 from dataclasses import dataclass, field
 from decimal import Decimal
 from fractions import Fraction
 from typing import Annotated, Protocol, Self
 
+import numpy as np
 import pandas as pd
 from ml_contracts import Contract, DatasetSpec
 from ml_contracts.base import Digest, FrozenTextMap, Identifier, NonEmpty, PositiveInt, distinct
@@ -82,11 +83,14 @@ class Reconciled:
 
     logical_digest: str
     expectations_digest: str
+    dataset_digest: str
     rows: int
     _frame: pd.DataFrame = field(repr=False, compare=False)
 
     def read(self, spec: DatasetSpec) -> pd.DataFrame:
         """Return a fresh copy after checking the requested contract and stored rows."""
+        if spec.digest() != self.dataset_digest:
+            raise ValueError("dataset specification changed")
         frame = self._frame.copy(deep=True)
         if table_digest(frame, spec) != self.logical_digest:
             raise ValueError("reconciled data or dataset specification changed")
@@ -99,7 +103,7 @@ class _Mismatch(ValueError):
 
 def _number(value: object, dtype: str, controlled: bool) -> Fraction:
     """Check raw decimal precision before conversion and sum without context rounding."""
-    if isinstance(value, float) and (dtype == "integer" or controlled):
+    if isinstance(value, float | np.floating) and (dtype == "integer" or controlled):
         raise _Mismatch("use integer or decimal storage for exact values")
     text = str(value)
     if len(text) > 512 or not _NUMBER.fullmatch(text):
@@ -114,10 +118,14 @@ def _check_batch(frame: pd.DataFrame, spec: DatasetSpec, totals: dict[str, Fract
     """Validate physical cells before pandas can coerce precision or missing values."""
     if not frame.columns.is_unique or set(frame.columns) != {c.name for c in spec.columns}:
         raise _Mismatch("source columns differ from the dataset")
+    rules = {f.name: f for f in spec.feature_specs()} if spec.feature_schema else {}
     for column in spec.columns:
         name = column.name
+        rule = rules.get(name)
         for value in frame[name]:
-            if value is None:
+            if value is None or (
+                rule is not None and isinstance(value, str) and rule.is_missing(value)
+            ):
                 if name in totals:
                     raise _Mismatch("missing control value")
                 continue
@@ -160,7 +168,7 @@ def _reconcile(
     digest = table_digest(combined, spec)
     if expected.logical_digest is not None and digest != expected.logical_digest:
         raise _Mismatch("logical table digest mismatch")
-    return Reconciled(digest, expected.digest(), count, combined)
+    return Reconciled(digest, expected.digest(), spec.digest(), count, combined)
 
 
 def reconcile(
@@ -177,11 +185,12 @@ def reconcile(
     """
     if type(batch_size) is not int or batch_size <= 0:
         raise ValueError("batch size must be a positive integer")
-    try:
-        return _reconcile(source, declared, expected, batch_size)
-    except _Mismatch as mismatch:
-        message = str(mismatch)
-    except (ValueError, TypeError, ArithmeticError, LookupError, OSError, RuntimeError):
-        message = "source read or validation failed"
-    # Leave the exception handler before raising. Parser errors can contain private data.
+    # Third-party drivers have unrelated exception types. Translate every ordinary
+    # failure after leaving the handler so exception chains cannot quote private cells.
+    message = "source read or validation failed"
+    with suppress(Exception):
+        try:
+            return _reconcile(source, declared, expected, batch_size)
+        except _Mismatch as mismatch:
+            message = str(mismatch)
     raise ValueError(message)

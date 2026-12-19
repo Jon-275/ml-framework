@@ -89,3 +89,20 @@ derive that expectation from the file being checked.
 For the cross-format checks run `uv run --locked python -m pytest -q tests/test_reconciliation.py`.
 The [fixture](../tests/test_reconciliation.py) compares an independently loaded SQL
 table with a CSV file using batches of one, two and ten rows.
+
+## Input and compatibility limits
+
+Read a closed revision from an operator-controlled directory. Keep the file immutable
+until the read finishes. The CSV reader compares size and nanosecond modification and
+change timestamps on its open file before and after reading. This detects ordinary
+in-place writes. It cannot authenticate a source or detect every possible edit.
+
+The shared normalizer now preserves large nullable integers when a column includes
+missing values. Earlier reads could round integers above 2⁵³ through a floating-point
+intermediate. Review affected source records and existing snapshots against exact
+producer values. A corrected input can fail a prior digest check. Preserve the old
+snapshot and its environment. Create a new revision after reconciliation.
+
+Keep numeric cells to at most 512 characters, with at most three exponent digits.
+Use canonical integer text for integer columns. Expected decimal totals accept up to
+1,024 characters without an exponent. These are validation limits for this API.
