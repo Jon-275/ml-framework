@@ -146,13 +146,17 @@ def distributions() -> Iterator[_LocalDistribution]:
                 yield dist
 
 
-def _inventory() -> list[tuple[Offer, _LocalDistribution]]:
+def _inventory(*, registering: bool = False) -> list[tuple[Offer, _LocalDistribution]]:
     """Read every distribution to preserve duplicate declarations across installations."""
     claims: list[_Claim] = []
     counts: Counter[str] = Counter()
     owners: dict[str, set[tuple[str, str]]] = defaultdict(set)
     totals: Counter[str] = Counter()
     for dist in distributions():
+        if registering:
+            # Class fingerprinting can read any distribution's package map.
+            for filename in ("top_level.txt", "RECORD", "installed-files.txt", "SOURCES.txt"):
+                dist.present(filename)
         for point in dist.entry_points:
             if point.group != GROUP:
                 continue
@@ -207,7 +211,7 @@ def register_provider(expected: Provider) -> None:
     Registration executes installed code. Only use reviewed, isolated environments.
     """
     with _stage("discovery"):
-        inventory = _inventory()
+        inventory = _inventory(registering=True)
     for offer, dist in inventory:
         if offer.provider is None or offer.provider != expected:
             continue

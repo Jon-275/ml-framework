@@ -183,11 +183,17 @@ def distribution(
     point = metadata.EntryPoint(
         name=f"{task}.{name}", value=target, group="ml_framework.estimators"
     )
+    from ml_framework.estimator_providers import _LocalDistribution
+
     files = metadata.files("scikit-learn")
     assert files
     folder = next(Path(f.locate()).parent for f in files if f.name == "RECORD")
     return SimpleNamespace(
-        folder=folder, name=owner, version=metadata.version("scikit-learn"), entry_points=(point,)
+        folder=folder,
+        present=_LocalDistribution(folder).present,
+        name=owner,
+        version=metadata.version("scikit-learn"),
+        entry_points=(point,),
     )
 
 
@@ -467,7 +473,17 @@ def test_wheel_identity_recovers_after_faults(steps: list[str]) -> None:
 
 @pytest.mark.parametrize(
     "fault",
-    ["directory", "link", "pipe", "record-link", "shadow", "denied", "malformed", "omitted"],
+    [
+        "directory",
+        "link",
+        "pipe",
+        "record-link",
+        "shadow",
+        "external",
+        "denied",
+        "malformed",
+        "omitted",
+    ],
 )
 def test_wheel_identity_refuses_unsafe_files(tmp_path: Path, fault: str) -> None:
     exercise_manifest(tmp_path, [fault])
@@ -542,6 +558,10 @@ def exercise_manifest(root: Path, steps: list[str]) -> None:
                         record.symlink_to(root / "copy")
                     elif fault == "shadow":
                         case.setattr(sys.modules[module.stem], "__file__", str(root / "shadow.py"))
+                    elif fault == "external":
+                        from sklearn.linear_model import Ridge
+
+                        case.setattr(sys.modules[module.stem], "Demo", Ridge)
                     elif fault == "denied":
 
                         def denied(path: Path, *args: Any, **kwargs: Any) -> object:
@@ -570,3 +590,28 @@ def exercise_manifest(root: Path, steps: list[str]) -> None:
         finally:
             sys.modules.pop(module.stem, None)
     assert (catalog.runtime_entries(), registry.artifact_classes()) == before
+
+
+@pytest.mark.parametrize(
+    "filename", ["top_level.txt", "RECORD", "installed-files.txt", "SOURCES.txt"]
+)
+def test_inventory_files_are_safe_before_class_fingerprinting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, filename: str
+) -> None:
+    """Python scans metadata of unrelated dependencies when mapping classes to wheels."""
+    import os
+
+    from ml_framework import estimator_providers as points
+
+    folder = tmp_path / "unrelated-1.0.dist-info"
+    folder.mkdir()
+    path = folder / filename
+    os.mkfifo(path)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    expected = points.Provider(NAME, "regression", "demo", "1.0", TARGET)
+    assert not points.inspect_providers()
+    with pytest.raises(ValueError, match="discovery"):
+        points.register_provider(expected)
+    path.unlink()
+    with pytest.raises(ValueError, match="missing or changed"):
+        points.register_provider(expected)
