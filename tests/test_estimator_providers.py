@@ -400,3 +400,45 @@ def test_pipeline_preflight_precedes_sklearn_import() -> None:
         with pytest.raises(metadata.PackageNotFoundError):
             catalog.build_pipeline("catboost", "regression", [])
     assert not any(call.args[0] == "sklearn.pipeline" for call in imports.call_args_list)
+
+
+def test_unpacked_egg_cannot_hide_a_duplicate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ml_framework import estimator_providers as points
+
+    egg = tmp_path / "legacy-1.0.egg"
+    for folder, metadata_file, name in (
+        (tmp_path / "example-1.0.dist-info", "METADATA", "example"),
+        (egg / "EGG-INFO", "PKG-INFO", "legacy"),
+    ):
+        folder.mkdir(parents=True)
+        (folder / metadata_file).write_text(f"Name: {name}\nVersion: 1.0\n")
+        (folder / "entry_points.txt").write_text(
+            f"[{points.GROUP}]\nregression.local-ridge = {name}:Ridge\n"
+        )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.syspath_prepend(str(egg))
+    requested = points.Provider("local-ridge", "regression", "example", "1.0", "example:Ridge")
+    with pytest.raises(ValueError, match="2 providers"):
+        points.register_provider(requested)
+
+
+def test_special_entry_file_is_refused_before_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ml_framework import estimator_providers as points
+
+    folder = tmp_path / "invalid-1.0.dist-info"
+    folder.mkdir()
+    (folder / "entry_points.txt").mkdir()
+    monkeypatch.syspath_prepend(str(tmp_path))
+    original = Path.read_text
+
+    def guarded(path: Path, *args: object, **kwargs: object) -> str:
+        if path.parent == folder:
+            pytest.fail("attempted to read a special file")
+        return original(path, encoding="utf-8")
+
+    with patch.object(Path, "read_text", guarded), pytest.raises(ValueError, match="discovery"):
+        points.inspect_providers()

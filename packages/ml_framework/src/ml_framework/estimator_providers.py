@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import stat
 import sys
 from collections import Counter, defaultdict
 from collections.abc import Iterator
@@ -100,15 +101,18 @@ class _LocalDistribution(PathDistribution):
 
     def read_text(self, filename: str | os.PathLike[str]) -> str | None:
         """Only a missing optional file can stand for an empty declaration list."""
-        if filename != "entry_points.txt":
-            return super().read_text(filename)
+        if not filename:
+            return None
         path = self.folder / filename
         try:
-            return path.read_text(encoding="utf-8")
+            mode = path.stat().st_mode
         except FileNotFoundError:
             if path.is_symlink() or not self.folder.is_dir():
                 raise
             return None
+        if not stat.S_ISREG(mode):
+            raise ValueError("Expected a regular metadata file")
+        return path.read_text(encoding="utf-8")
 
 
 def distributions() -> Iterator[_LocalDistribution]:
@@ -118,10 +122,13 @@ def distributions() -> Iterator[_LocalDistribution]:
             names = os.listdir(root or ".")
         except FileNotFoundError:
             continue
+        # Match both directory layouts recognized by Python 3.12 metadata lookup.
+        egg = Path(root).name.lower().endswith(".egg")
         for name in names:
-            if name.lower().endswith((".dist-info", ".egg-info")):
+            lower = name.lower()
+            if lower.endswith((".dist-info", ".egg-info")) or (egg and lower == "egg-info"):
                 folder = Path(root) / name
-                if name.endswith(".egg-info") and folder.is_file():
+                if lower.endswith(".egg-info") and folder.is_file():
                     continue
                 yield _LocalDistribution(folder)
 
