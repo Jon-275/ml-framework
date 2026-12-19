@@ -1052,6 +1052,25 @@
         "public-replay"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "inspect-binary-run",
+      "title": "Verify a completed binary run on a checkpointed workspace copy",
+      "tier": 1,
+      "files": [
+        "packages/ml_adapters/src/ml_adapters/control.py",
+        "packages/ml_delivery/src/ml_delivery/run_evidence.py",
+        "tests/test_run_evidence.py",
+        "docs/roadmap/storage.md",
+        "docs/roadmap/tasks.csv",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q -m \"not network\" tests/test_run_evidence.py tests/test_artifact_ownership.py tests/test_run_workflow.py tests/test_roadmap.py",
+      "depends_on": [
+        "artifact-ownership",
+        "local-workloads"
+      ],
+      "timeout": 3600
     }
   ]
 }

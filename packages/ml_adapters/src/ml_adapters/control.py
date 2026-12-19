@@ -685,11 +685,13 @@ class RunJournal:
             )
             if cursor.rowcount != 1:
                 raise ValueError("run attempt is not current and running")
-            connection.execute(
+            detail = connection.execute(
                 """UPDATE attempts SET state=?, finished_at=?, error=?
-                WHERE run_id=? AND attempt=?""",
+                WHERE run_id=? AND attempt=? AND state='running'""",
                 [state, datetime.now(UTC).isoformat(), error, run_id, attempt],
             )
+            if detail.rowcount != 1:
+                raise ValueError("missing or inconsistent running attempt")
 
     def status(self, run_id: str) -> dict[str, object]:
         """The state, attempt count and last error of run ``run_id``.
@@ -729,3 +731,55 @@ class RunJournal:
             if row is None or row[0] is None:
                 raise ValueError("run is not successfully completed")
             return str(row[0])
+
+
+@dataclass(frozen=True)
+class SavedRun:
+    """A committed result from a stopped, checkpointed journal copy."""
+
+    run_id: str
+    binding: str
+    attempt: int
+    result_json: str
+
+
+SAVED_RUN = """
+SELECT r.run_id, r.binding, r.attempts, r.result_json
+FROM runs AS r JOIN attempts AS a ON a.run_id=r.run_id AND a.attempt=r.attempts
+WHERE r.run_id=? AND r.state='succeeded' AND a.state='succeeded'
+AND a.finished_at IS NOT NULL AND length(a.finished_at)>0
+AND r.attempts>0 AND typeof(r.attempts)='integer'
+AND r.attempts=(SELECT max(attempt) FROM attempts WHERE run_id=r.run_id)
+"""
+
+
+def saved_run(database: Path, run_id: str) -> SavedRun:
+    """Read one finished attempt on a trusted offline copy without upgrading it.
+
+    Never pass a live database. Immutable mode disables change detection
+    and locking. Require a checkpointed copy with no adjacent journals.
+    """
+    from contextlib import closing
+
+    if database.is_symlink() or not database.is_file():
+        raise ValueError("expected a regular database copy")
+    for suffix in ("-wal", "-shm", "-journal"):
+        sibling = database.with_name(database.name + suffix)
+        if sibling.is_symlink() or sibling.exists():
+            raise ValueError("expected a checkpointed database copy")
+    uri = database.resolve().as_uri() + "?mode=ro&immutable=1"
+    with closing(connect_sqlite(uri, uri=True, wal=False, timeout=1)) as db:
+        if db.execute("PRAGMA user_version").fetchone()[0] not in range(1, CONTROL_VERSION + 1):
+            raise ValueError("unsupported control database version")
+        matches = db.execute(SAVED_RUN, (run_id,)).fetchmany(2)
+        if len(matches) != 1:
+            raise ValueError("missing or inconsistent completed attempt")
+        key, binding, number, payload = matches[0]
+        if (
+            key != run_id
+            or not isinstance(binding, str)
+            or not isinstance(payload, str)
+            or not payload
+        ):
+            raise ValueError("malformed completed attempt")
+        return SavedRun(key, binding, number, payload)
