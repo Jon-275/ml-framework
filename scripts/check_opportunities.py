@@ -7,8 +7,10 @@ from math import isclose
 from statistics import mean
 from typing import Any
 
+from ml_delivery import business_baseline
+
 from examples.public_inputs import read
-from examples.replay_opportunities import Deal, replay
+from examples.replay_opportunities import Deal, freeze, replay
 
 # Excluded, unscored, scored, events, incumbent hits, candidate hits.
 EXPECTED = (
@@ -54,6 +56,23 @@ def reconcile(rows: list[Deal], result: dict[str, Any], slots: int) -> float:
                 len({r.account for r in scored}),
             )
         )
+        # Check the chosen IDs in memory before consulting any labels. Keep even
+        # the last week's private rankings out of the aggregate report.
+        frozen, _, _ = freeze(rows, day, slots)
+        for method in ("reference", "candidate"):
+            chosen = sorted(
+                scored,
+                key=lambda r: (
+                    (r.engaged or date.max) > day - timedelta(days=30)
+                    if method == "reference"
+                    else (r.engaged or date.max) <= day - timedelta(days=30),
+                    r.key,
+                ),
+            )[:slots]
+            actual_list = business_baseline._rank(
+                frozen, "reference" if method == "reference" else "candidate"
+            )
+            require(actual_list.selected == {r.entity for r in chosen})
         if week == 4:
             require(
                 data["immature"] == len(scored)
