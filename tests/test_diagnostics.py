@@ -206,3 +206,23 @@ def test_reject_unverified_execution_settings() -> None:
         assert d.explain(contract, model, row) == d.Withheld("unverified_mapping")
     row.attrs["PRIVATE"] = True
     assert d.explain(contract, model, row) == d.Withheld("invalid_row")
+
+
+def test_distinct_fitted_widths_cannot_trade_a_position() -> None:
+    frame = pd.DataFrame({"a": ["a", "b", "a", "b"], "b": ["x", "x", "y", "y"]})
+    contract, model = fit(frame, Y)
+    row = frame.iloc[:1]
+    encoder = model[0].named_transformers_["categorical"][-1]
+    expected = d.explain(contract, model, row)
+    assert isinstance(expected, d.Explanation)
+    altered = [np.array(["a", "b", "c"], dtype=object), np.array(["x"], dtype=object)]
+    with patch.object(encoder, "categories_", altered):
+        assert d.explain(contract, model, row) == d.Withheld("unverified_mapping")
+    assert d.explain(contract, model, row) == expected
+
+
+def test_unhashable_labels_are_refused() -> None:
+    contract, model = fit(MIX, Y)
+    row = MIX.iloc[:1].copy()
+    row.columns = pd.Index([["group"], ["x"]], dtype=object)
+    assert d.explain(contract, model, row) == d.Withheld("invalid_row")

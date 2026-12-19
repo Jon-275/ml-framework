@@ -115,8 +115,12 @@ def _positions(features: Any, expected: Any) -> list[str]:
             encoder = branch.named_steps["encode"]
             if encoder.drop_idx_ is not None:
                 raise ValueError
-            for field, levels in zip(fields, encoder.categories_, strict=True):
-                if not len(levels):
+            # The fitted block widths determine actual offsets. Checking only the
+            # total would let one source silently take a position from another.
+            for field, levels, width in zip(
+                fields, encoder.categories_, encoder._n_features_outs, strict=True
+            ):
+                if not len(levels) or len(levels) != width:
                     raise ValueError
                 positions.extend([field] * len(levels))
         if features.output_indices_[name] != slice(start, len(positions)):
@@ -181,6 +185,7 @@ def explain(contract: ModelContract, model: Any, row: pd.DataFrame) -> Explanati
         or len(row) != 1
         or row.attrs
         or type(row.columns) is not pd.Index
+        or not all(type(label) is str for label in row.columns)
         or not row.columns.is_unique
         or set(row.columns) != set(fields)
     ):
