@@ -230,8 +230,9 @@ They establish no nominal coverage, calibration or method superiority.
 The [paired cluster interval](sampling.md#check-a-paired-cluster-interval)
 addresses a different question about independent clusters.
 
-On December 19, 2026 UTC, the local engineering review at `01a21c8`
-passed 161 focused checks. The three totals, both masks and all
+On December 19, 2026 UTC, the local engineering review at `5e13339`
+passed 162 focused checks. The three totals, both masks and all
 six periods matched. A later P11 review changed the drift error
 sum to −50 cents and preserved the bands. A failed calculation
 withheld the report. Replaying the original inputs reproduced it.
+Run `devloop tasks verify --task forecast-horizons` for the full check.
