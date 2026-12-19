@@ -133,8 +133,10 @@ with TemporaryDirectory() as directory:
 Expect three declared units across eight observations. The rule selects a and b.
 The candidate selects c and a because a precedes b at the tied boundary.
 Both weeks share one slot between lists. Week one prints `1 0 [0.5, 1.0]`.
-Week two prints `1 1 [None, None]`. Even though neither list selected d, its
-missing outcome blocks both comparisons. Check `window.segments` for the
+Week two prints `1 1 [None, None]`. Inspect `window.blockers`. Week two has
+incomplete source coverage and a missing outcome for d. Either condition
+withholds both rates, even though neither list selected d. Restore d and
+confirm coverage before comparing rates. Check `window.segments` for the
 one-unit east group and absent north group. The example minimum applies to
 group support only. It gives no statistical guarantee.
 

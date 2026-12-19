@@ -144,9 +144,21 @@ def test_original_capacity_and_known_labels(tmp_path: Path) -> None:
     assert now.candidate.boundary_size == 2 and now.candidate.boundary_selected == 1
     assert now.reference.units == 1 and now.candidate.units == 2
     assert now.reference.metrics is now.candidate.metrics is None
+    assert now.blockers == ("unknown_outcomes",)
+    assert at((a, b, c), END, False).blockers == ("source_incomplete", "unknown_outcomes")
+    assert now.segments[1].blockers == ("unknown_outcomes",)
+    assert now.segments[1].counts.late == now.segments[1].counts.missing == 1
+    assert [(s.reference_slots, s.candidate_slots) for s in now.segments] == [
+        (2, 1),
+        (0, 1),
+        (0, 0),
+    ]
     assert at((c.model_copy(update={"lost": False}), b, a), END) == now
     assert at((a, b, c), END + TICK).candidate.metrics is None
-    assert at((a, b, c, d), END + TICK, False).reference.metrics is None
+    unchecked = at((a, b, c, d), END + TICK, False)
+    assert unchecked.reference.metrics is unchecked.candidate.metrics is None
+    assert unchecked.blockers == ("source_incomplete",)
+    assert all("source_incomplete" in s.blockers for s in unchecked.segments)
     result = at((d, b, c, a), END + TICK)
     old = review(tmp_path, roster.selection_digest, (a, b, c, d), observed_through=END + TICK)
     assert result.reference.metrics == old.reference and old.reference.precision == 0.5
