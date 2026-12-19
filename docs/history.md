@@ -246,3 +246,78 @@ results. Rerun under a new ID, compare row membership and check class
 counts before scoring. Refit the baseline and candidate on the same new
 split. Report missing classes and affected metrics. Do not tune the seed
 or shorten the horizon to recover a score.
+
+## Reproduce a backfill independently
+
+M08c needs a second operator. Use the [synthetic exercise](../examples/replay_history.py)
+in a clean checkout at the revision under review. It uses temporary local
+storage. It needs no credentials or production records. Keep a separate
+copy of your observations before consulting the answer key.
+
+Run `uv sync --locked` at the repository root. Record `git rev-parse HEAD`.
+The following command displays three views and hides the list of changes.
+
+```sh
+.venv/bin/python -BI examples/replay_history.py | .venv/bin/python -c '
+import json, sys
+views = json.load(sys.stdin)
+for name in ("original", "revised", "replay"):
+    view = views[name]
+    print(name, view["preparation"], view["logical"], view["split"])
+    for row in view["rows"]:
+        print(*row)
+'
+```
+
+The example freezes `usage-1`, freezes `usage-2` separately and then
+rebuilds `usage-1` under its original ID. Each header gives the preparation,
+logical table and split digests in that order. The example checks the
+original manifest digest within the run. A fresh workspace has new
+extraction times, so compare the three printed digests across runs.
+
+Read each row as account, cutoff, sessions, effective day, known day and
+partition. All days are in January 2025 at midnight UTC. `absent` means
+no version matched. Its two days print as `None`. `null` means a version
+matched without a value. Zero is an observed count.
+
+1. Compare the original and replay. Record the digests, row counts and
+   membership of every partition. Stop if any item differs.
+2. Compare the revised view with the original by account and cutoff.
+   Record every change in value or either time, including timing changes
+   that leave counts unchanged. Reconcile the unchanged rows too.
+3. Record the reviewer, date, revision, commands, inputs, expected and
+   actual results, exceptions and disposition. Keep the controlled review
+   record separate from the example. A second operator must complete
+   this step before M08c can close.
+
+If the program stops, preserve the retained inputs and check both versions,
+recipes and digests. Restore the reviewed checkout and repeat the whole
+exercise. Never replace an expected digest with the result of a failed run.
+
+<details>
+<summary>Check your results after recording the comparison</summary>
+
+Both views contain eight rows. The two accounts each contribute training
+days 3 and 5, validation day 7 and test day 9. No row was purged. Five
+rows changed and three stayed the same. Each triple below gives sessions,
+effective day and known day.
+
+| Account | Cutoff | Original | Revised |
+| --- | ---: | --- | --- |
+| 0042 | 5 | 10, 1, 2 | 12, 1, 5 |
+| 0042 | 7 | 18, 6, 6 | 18, 6, 7 |
+| 0042 | 9 | 18, 6, 6 | 18, 6, 7 |
+| 0043 | 3 | absent | null, 1, 3 |
+| 0043 | 9 | 7, 8, 8 | 0, 4, 4 |
+
+The correction on day 5 was unavailable on day 3. The revised source
+withdrew the day 8 version for 0043, so day 9 used the day 4 value.
+The match count rose from seven to eight because the explicit null counts
+as a match. The original and replay digests agree. The revised preparation
+and table digests differ. All three split digests agree.
+
+The [automated checks](../tests/test_backfill.py) at `ca7dc08` also cover a
+future-only edit, a mislabeled revision, failed reads and immutable retry.
+Run `devloop tasks verify --task backfill-walkthrough` to repeat them.
+
+</details>
