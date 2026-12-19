@@ -287,7 +287,8 @@ or shorten the horizon to recover a score.
 
 ## Reproduce a backfill independently
 
-M08c needs a second operator. Use the [synthetic exercise](../examples/replay_history.py)
+The [automated check](roadmap/README.md#automated-acceptance-for-030) covers M08c.
+For an optional second opinion, run the [synthetic exercise](../examples/replay_history.py)
 in a clean checkout at the revision under review. It uses temporary local
 storage. It needs no credentials or production records. Keep a separate
 copy of your observations before consulting the answer key.
@@ -325,8 +326,7 @@ matched without a value. Zero is an observed count.
    that leave counts unchanged. Reconcile the unchanged rows too.
 3. Record the reviewer, date, revision, commands, inputs, expected and
    actual results, exceptions and disposition. Keep the controlled review
-   record separate from the example. A second operator must complete
-   this step before M08c can close.
+   record separate from the example.
 
 If the program stops, preserve the retained inputs and check both versions,
 recipes and digests. Restore the reviewed checkout and repeat the whole

@@ -165,3 +165,44 @@ def test_guide_navigation() -> None:
         assert f"({folder}/)" in guide
     for package in (ROOT / "packages").glob("ml_*"):
         assert f"packages/{package.name}/src/{package.name}/" in guide
+
+
+@pytest.mark.parametrize("reopen", ["M06c", "M08c"])
+def test_automated_acceptance_and_release(plan: Path, reopen: str) -> None:
+    """Keep engineering prerequisites and publication receipts independently enforceable."""
+    tasks = rows(plan, "tasks")
+    index = {t["id"]: t for t in tasks}
+    for key in ("M06c", "M08c"):
+        assert index[key]["proof"] == "local"
+    for task in tasks:
+        if task["version"] in {"0.1.2", "0.2.0", "0.3.0", "0.4.0"} or task["id"] in {
+            "M13a",
+            "M13b",
+            "M14a",
+            "M25a",
+        }:
+            task.update(status="Done", evidence=task["proof"] + "@abcdef1")
+    index["M19d"].update(status="Held", evidence="", hold="Waiting for targets")
+    save(plan, "tasks", tasks)
+    ready = run(plan, "--ready")
+    assert ready.returncode == 0
+    targets = {"M14b", "M25b", "M21a"}
+    assert targets <= {line.split()[2] for line in ready.stdout.splitlines()}
+    assert run(plan).stdout.splitlines()[3].split()[:3] == ["0.3.0", "Waiting", "13/13"]
+    index["M19d"].update(status="Done", evidence="review@abcdef1", hold="")
+    releases = rows(plan, "releases")
+    for release in releases[:3]:
+        release["receipt"] = "v" + release["version"] + "@abcdef1"
+    save(plan, "releases", releases)
+    save(plan, "tasks", tasks)
+    assert run(plan, "--check").returncode == 0
+    index[reopen].update(status="Planned", evidence="")
+    save(plan, "tasks", tasks)
+    assert run(plan, "--check").returncode != 0
+    releases[2]["receipt"] = ""
+    save(plan, "releases", releases)
+    ready = run(plan, "--ready")
+    assert ready.returncode == 0
+    available = {line.split()[2] for line in ready.stdout.splitlines()}
+    assert reopen in available
+    assert targets & available == (set() if reopen == "M08c" else targets)

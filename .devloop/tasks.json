@@ -886,6 +886,26 @@
         "analyst-onboarding"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "automated-acceptance",
+      "title": "Verify intake, historical replay and release prerequisites automatically",
+      "tier": 2,
+      "files": [
+        "docs/roadmap/README.md",
+        "docs/roadmap/tasks.csv",
+        "docs/roadmap/releases.csv",
+        "docs/history.md",
+        "docs/profile.md",
+        "tests/test_roadmap.py",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q -m \"not network\" tests/test_analyst_exercise.py tests/test_backfill.py tests/test_roadmap.py",
+      "depends_on": [
+        "analyst-exercise",
+        "backfill-walkthrough"
+      ],
+      "timeout": 3600
     }
   ]
 }

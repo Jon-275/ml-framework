@@ -84,7 +84,7 @@ months contributed 60 training rows. Month seven contributed 16 validation rows.
 Months nine and ten supplied 37 audit rows. The two purge gaps accounted for
 15 and 17 rows, bringing the total to 145. Changes to excluded labels and feature
 values left the report unchanged. Run `devloop tasks verify --task training-coverage`
-to repeat the checks. The independent analyst exercise remains open.
+to repeat the checks. The optional exercise below covers the full workflow.
 
 ## Understand withheld summaries
 
@@ -124,8 +124,8 @@ Continue with [the offline model and export](import-and-export.md). Keep final o
 
 ## Facilitate a first run
 
-This draft protocol is for the facilitator. M06c still needs an analyst
-unfamiliar with the fixtures. Agree on the permitted guides, help, time
+The [automated check](roadmap/README.md#automated-acceptance-for-030) covers M06c.
+For an optional usability study, choose an analyst unfamiliar with the fixtures. Agree on the permitted guides, help, time
 limit, stopping rule and private record before the session. Confirm prior
 exposure and use a fresh exercise for each participant.
 

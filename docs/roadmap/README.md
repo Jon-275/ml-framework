@@ -31,6 +31,27 @@ To see a milestone's full scope, filter the task register by its three-character
 
 Use the [analyst walkthroughs](../onboarding.md) to check an installation with synthetic data.
 
+## Automated acceptance for 0.3.0
+
+On December 19, 2026 UTC, the project owner removed the two manual exercises
+from the release requirements. We skipped analyst timing, usability observations
+and second-operator readback. Earlier records describe the original plan.
+
+The automated run at `f14efd4` passed 35 checks across the two exercises and
+the roadmap. In a synced checkout, run `devloop tasks verify --task automated-acceptance`
+to repeat the checks, including the updated release rules.
+
+- **M06c** checked both [extract assignments](../profile.md#facilitate-a-first-run).
+  The blocked freeze left no snapshot. The other extract produced 1,600 matching
+  keys, matching partitions and file hashes, and no operating authority.
+- **M08c** checked [two clean replays](../history.md#reproduce-a-backfill-independently).
+  Five of eight rows changed, including two timing-only corrections. The original
+  rows and 4/2/2 split matched after replay. Interrupted reads produced no report.
+
+Reopen the affected task and its dependents if a check fails. Human exercises
+remain optional. Storage targets, consumer permissions and release receipts
+still require their own evidence.
+
 ## Current decisions
 
 1. **Qualify 0.1.2.** The [local candidate](0.1.2.md) addresses scheduler conflicts,
@@ -117,8 +138,7 @@ design and review. Start with the [package map](../../README.md#repository-guide
   Re-estimate weekly using completed work, missed targets, dependency changes and remaining scope.
 - Edit status from Planned to Active to Review to Done. Ready and Waiting are calculated for Planned
   rows from space-separated prerequisites. Active and Review require an assignee. Set Held with a
-  concrete unblock action in hold, then clear it when returning to Planned. Recruit the analyst for
-  M06c early and secure permission for M25c–M27c before scheduling those pilots.
+  concrete unblock action in hold, then clear it when returning to Planned. Secure permission for M25c–M27c before scheduling those pilots.
 - To close a task, verify its acceptance and record evidence in the same edit. Use local@commit
   for a tested revision, review@record for a decision, drill@record for a recovery log or
   pilot@record for independent readback. Use durable, non-sensitive identifiers. Keep date, reviewer,
