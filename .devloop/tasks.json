@@ -664,6 +664,23 @@
         "simulation-inputs"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "simulated-cashflow",
+      "title": "Reconcile every annual simulated cash balance in integer cents",
+      "tier": 2,
+      "files": [
+        "examples/simulated_cashflow.py",
+        "tests/fixtures/simulated-cashflow.csv",
+        "tests/test_simulated_cashflow.py",
+        "docs/**",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q tests/test_simulated_cashflow.py tests/test_simulation_comparison.py packages/ml_contracts/tests/test_simulation.py tests/test_roadmap.py",
+      "depends_on": [
+        "paired-policies"
+      ],
+      "timeout": 3600
     }
   ]
 }
