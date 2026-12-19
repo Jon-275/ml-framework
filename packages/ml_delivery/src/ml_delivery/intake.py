@@ -459,7 +459,8 @@ def _comparison(
     direction = "higher" if policy.direction == "maximize" else "lower"
     gain = decision.gain
     evidence = "The run has no recorded gain estimate or confidence bound."
-    if gain is None and decision.schema_version == "0.2.0":
+    records = (policy, decision, result.candidate, result.baseline)
+    if gain is None and any(r.schema_version != "0.1.0" for r in records):
         replay = assess_candidate(
             policy, result.candidate, result.baseline, decided_at=decision.decided_at
         )
