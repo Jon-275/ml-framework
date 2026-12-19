@@ -45,8 +45,29 @@ month and the close timestamp to determine when the outcome is available.
 
 Both minimal wheel installations returned a 350-cent reduction in mean absolute error.
 The two cost centers fall below the example’s ten-unit minimum, so the report blocks
-a conclusion about improvement. M26b still requires an independent reader to reproduce
-the result, record elapsed time and report any errors.
+a conclusion about improvement.
+
+## M26b · Independent ledger check
+
+On December 19, 2026 UTC an independent AI reader wrote a separate calculation from the specification and CSV.
+The expected totals were visible. Python 3.12.16 ran in isolated mode with the two
+0.1.2.dev0 engine and contract wheels. Delivery was absent. From opening the protocol
+to the first result took 46 seconds, including 0.141 seconds to run the script in an
+existing installation. All four rows matched, with no exclusions or unexpected errors.
+
+Subtract actual expense from each prediction. The four budget errors were +600 cents
+each. Forecast errors were −300 and +200 cents in each center. Mean signed error
+moved from +600 to −50 cents. Absolute error fell by 350 cents with equal center
+weights. Reversing the rows preserved the result. The reader rejected nine changes
+covering a missing month, duplicate row, currency, basis, revision, late correction,
+late forecast, changed budget date and missing actual.
+
+A second automated check rebuilt the minimal environment from `e314f69` and used exact
+fractions to check the fixture. The first build command supplied two package flags and
+failed. Building one wheel per command succeeded in a 2.249-second run including
+installation and comparison. Both checks found the same sample-size blocker.
+This synthetic reconciliation provides no finance sign-off or independent evidence
+of training history. Two centers observed in the same months may share shocks.
 
 ## M27a · What changes when one unit has more observations?
 

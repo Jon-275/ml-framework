@@ -34,9 +34,10 @@ To see a milestone's full scope, filter the task register by its three-character
 1. **Qualify 0.1.2.** The [local candidate](0.1.2.md) addresses scheduler conflicts,
    validation across snapshots and comparison performance. Check the package and consumer
    rehearsals before publication. Keep the current consumer version until its own review.
-2. **Define the 0.2 API.** Use the [consumer inventory](interfaces.md) and
-   [three reference studies](pilots.md) to check the proposed boundaries. Reproduce the
-   budget comparison independently before changing the public interfaces.
+2. **Check the 0.2 API.** The [independent budget replay](pilots.md) and
+   [consumer upgrade rehearsal](upgrade.md) passed locally. GTM needs a separate
+   dependency update. Check the [supported interfaces](interfaces.md) and
+   [workspace access policy](trust.md) before using the development packages.
 3. **Revisit infrastructure choices.** M19d compares [storage options](storage.md) before
    the storage interface is fixed. For other design decisions, record the workload, compare
    alternatives on the same inputs and document what evidence would change the choice.

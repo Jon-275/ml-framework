@@ -34,6 +34,25 @@ at the source and freeze under new identities. Preserve original records.
 The calculation accepts scores from any model or rule, writes nothing and issues
 no audit seal. Keep reserved outcomes out of this repeatable workflow.
 
+## Check a development result again
+
+On the 0.2 development branch, keep the result digest separately from the inputs.
+For the synthetic example above, use the value recorded by the earlier release.
+
+```python
+from ml_framework.assessment import inspect_report
+
+expected = "eca989ae037fd44be17a0d73303b9ceb09d41d6003d2e1fe3ddbd644ec35e482"
+checked = inspect_report(plan, panel, expected)
+print(checked.gain, checked.blockers)
+```
+
+Expect `0.2275 ()`. The engine revalidates the plan and complete panel and recomputes
+the report, including the uncertainty bound and blockers. A changed digest raises
+`ValueError`. Check the original inputs, versions and saved digest before proceeding.
+This same-engine replay checks consistency. It cannot establish the origin of the inputs,
+verify a seal or grant release authority.
+
 ## Seal a reserved panel once
 
 With delivery installed, start with the synthetic classification example.
@@ -61,6 +80,11 @@ per frozen observation. Use `mae` with the measurement unit for numeric targets 
 ml-delivery --workspace trial evaluate --plan "$plan_digest" --panel panel.json
 ml-delivery --workspace trial inspect --candidate "$result_digest"
 ```
+
+The delivery command calls `ml_delivery.assessment.inspect_result(workspace, digest)`.
+It reads the saved report and plan and checks the exact observation claims for that pair.
+It does not rerun the calculation. A missing or incomplete seal stops inspection.
+Keep the evidence for review and follow the [local access policy](roadmap/trust.md).
 
 The example has 12 observations but only six independent entities. Each entity
 gets equal weight. Gain is the reference loss minus candidate loss. The lower

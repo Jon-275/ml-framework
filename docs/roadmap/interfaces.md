@@ -1,4 +1,4 @@
-# Consumer compatibility before 0.2
+# Consumer compatibility for 0.2
 
 M04a records what callers use today. Keep these paths working while extracting smaller
 modules. A change to a path needs an old-to-new example, a supported transition period
@@ -45,7 +45,18 @@ uv run --locked python scripts/export_schemas.py --check
 ```
 
 A missing name, command or changed JSON expectation needs an explanation before migration.
-Run against the existing and proposed versions in separate environments. GTM packages
-currently require ML versions below 0.2. Keep the GTM pin unchanged until M04c verifies
-the proposed version range, upgrade and rollback. A passing source test cannot establish
-that a package resolver will accept 0.2.
+Run against the existing and proposed versions in separate environments. The
+[upgrade rehearsal](upgrade.md) covers GTM's version limit and rollback. The original
+consumer remains pinned.
+
+## Which inspection to use
+
+Use [development replay](../comparison.md) with the two base engine and contract
+wheels. The new `inspect_report` function needs the original plan, predictions and
+a separately retained digest. It has no access to a workspace. For a reserved panel
+use the existing delivery CLI or `inspect_result` with the workspace and result digest.
+
+On December 19, 2026 UTC an automated check of `f48dd0c` added one deliberate import
+at a time to a temporary engine module and ran `lint-imports --no-cache`. The rules
+rejected delivery assessment, adapters, HTTP, the SQLite helper and the contracts CLI.
+The clean engine passed. These rules check static imports between the named modules.
