@@ -1,6 +1,7 @@
 # Three reference studies
 
-These specifications use synthetic inputs. Before a field trial, a consumer owner must
+The original specifications use synthetic inputs. See the
+[public extracts and five weekly decisions](public-inputs.md) for M25b. Before a field trial, a consumer owner must
 approve the population, data access and decision thresholds. Keep customer and ledger data
 in the consumer’s environment.
 
@@ -189,4 +190,4 @@ uv run --locked python -m pytest -q tests/test_reference_protocols.py tests/test
 ```
 
 The tests cover the synthetic ledger, a rejected revision, the existing one-cutoff ranking
-example and unequal histories. Multiweek ranking and independent field trials remain open.
+example and unequal histories. Independent field trials remain open.
