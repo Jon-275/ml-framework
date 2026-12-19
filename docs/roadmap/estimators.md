@@ -117,3 +117,82 @@ name and failed the version check as expected.
 Both examples remain unchanged. This inventory checks resolution and
 version compatibility. It makes no prediction parity or plugin approval
 claim.
+
+## Inspect installed estimator providers
+
+Use the same Python 3.12 environment as above. This read-only check lists
+installed declarations without importing their target classes. It does
+not change the model catalog or delivery choices.
+
+```sh
+uv run --locked python - <<'PY'
+from ml_framework.estimator_providers import inspect_providers
+
+offers = inspect_providers()
+print(len(offers), "declarations")
+for offer in offers:
+    print(offer.provider, offer.reason or "available for review")
+PY
+```
+
+An empty environment for this entry point group prints `0 declarations`.
+An incomplete read raises an error. Each invalid declaration has a reason.
+A duplicate ID and task blocks both entries, even if one target is invalid.
+Conflicting owners of an ID block all its tasks. Other IDs remain available.
+
+### Register a reviewed class
+
+Only use a [reviewed, isolated environment](trust.md). Registration imports
+code and adds the estimator class to the process's artifact allowlist.
+Inspecting metadata cannot authenticate a wheel or its dependencies.
+Keep the installed environment fixed while the process runs.
+
+The wheel declares a class under `ml_framework.estimators`. For example,
+a hypothetical distribution named `example-models` could include this
+entry in its package metadata.
+
+```toml
+[project.entry-points."ml_framework.estimators"]
+"regression.local-ridge" = "example_models:Ridge"
+```
+
+The name combines a tabular task and a lowercase, hyphenated ID starting
+with a letter. Use a direct `module:Class` target. Forecasts, factory
+callbacks, aliases and entry point extras fall outside this interface.
+Keep the selection in reviewed startup code, independent of discovery.
+For that example, the reviewed declaration for version 1.0 would be
+
+```python
+from ml_framework.estimator_providers import Provider, register_provider
+
+approved = Provider("local-ridge", "regression", "example-models", "1.0", "example_models:Ridge")
+register_provider(approved)
+```
+
+Register once before starting workers. Registration rereads the entries,
+checks the normalized distribution name, version, target and task, and
+requires scikit-learn, joblib and threadpoolctl metadata. Construction still
+uses the [existing model registry](../../packages/ml_framework/src/ml_framework/model_registry.py).
+Use `unregister_algorithm("local-ridge")` from that registry to remove the
+example registration. Removal cannot undo code executed during import.
+
+- **Conflict** — Check the task, spelling, built-in aliases and previous
+  registrations. Remove the conflict in the isolated environment.
+- **Changed or missing package** — Restore the reviewed wheel versions
+  and tabular dependencies. Never substitute another provider silently.
+- **Discovery or registration failure** — Withhold the model, restore
+  the prior environment, restart and inspect again. Treat class import
+  errors as potentially sensitive.
+
+### Verify the provider checks
+
+```sh
+uv run --locked python -m pytest -q tests/test_estimator_providers.py tests/test_estimator_inventory.py tests/test_training_transforms.py tests/test_forecasting_catalog.py tests/test_consumer_interfaces.py tests/test_roadmap.py
+```
+
+On December 19, 2026 UTC, the local engineering review passed all 100 tests
+at `553ab0e`. Synthetic conflicts in both orders failed before provider
+import. The healthy peer registered and constructed a regression estimator.
+A failed import left no new registration. The locked checkout reported
+zero declarations. These checks cover discovery and registration. M13c
+covers independent wheel installation, prediction parity and model reuse.
