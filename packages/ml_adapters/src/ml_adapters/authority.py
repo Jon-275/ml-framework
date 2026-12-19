@@ -177,15 +177,17 @@ def revoke(root: Path, operation: str) -> None:
     """Withdraw an unspent operation even when artifacts are unavailable."""
     with RunJournal(root / "control.sqlite")._connect() as db:
         db.execute("BEGIN IMMEDIATE")
-        if (
-            db.execute(
-                "UPDATE release_approvals SET state='revoked' "
-                "WHERE operation=? AND state='approved'",
-                (operation,),
-            ).rowcount
-            != 1
-        ):
-            raise ValueError("Approval missing, revoked or already spent")
+        _transition(db, operation, "revoked")
+
+
+def _transition(db: sqlite3.Connection, operation: str, state: Literal["spent", "revoked"]) -> None:
+    """Only unused approvals can be withdrawn or consumed."""
+    result = db.execute(
+        "UPDATE release_approvals SET state=? WHERE operation=? AND state='approved'",
+        (state, operation),
+    )
+    if result.rowcount != 1:
+        raise ValueError("Approval missing, revoked or already spent")
 
 
 def check(
@@ -207,14 +209,7 @@ def check(
     ):
         raise ValueError("Release withheld. Review this operation and the current generation.")
     if spend:
-        if (
-            db.execute(
-                "UPDATE release_approvals SET state='spent' WHERE operation=? AND state='approved'",
-                (change.operation,),
-            ).rowcount
-            != 1
-        ):
-            raise ValueError("Approval unavailable")
+        _transition(db, change.operation, "spent")
 
 
 def spent(db: sqlite3.Connection, key: str, operation: str) -> Change:
