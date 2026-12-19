@@ -108,3 +108,30 @@ On December 19, 2026 UTC an automated check of `f48dd0c` added one deliberate im
 at a time to a temporary engine module and ran `lint-imports --no-cache`. The rules
 rejected delivery assessment, adapters, HTTP, the SQLite helper and the contracts CLI.
 The clean engine passed. These rules check static imports between the named modules.
+
+## Find the test for a changed call
+
+Use these checks for the 1.1.0rc1 guides and the code behind them. Run
+`.venv/bin/python -m pytest -q` with the linked test file from the locked
+checkout. The [support policy](stable.md) still defines which calls are
+public. This list also names helpers so a maintainer can trace a failure.
+
+| Action and calls | Tests |
+| --- | --- |
+| Compare predictions with `example`, `compare` and `inspect_report`. Reopen a `frozen_panel`. | [Examples](../../tests/test_onboarding.py), [panel identity](../../tests/test_assessment_engine.py) |
+| Check `describe_panel`, `describe_promotion` and `EvidenceDescriptor.require_match`. | [Evidence descriptions](../../tests/test_evidence_descriptor.py) |
+| Compare `forecast_gain` with `review_forecast` under a `ForecastSupportPlan`. Read `ForecastReview.status`. | [Original calculation](../../tests/test_promotion_evidence.py), [support and withholding](../../tests/test_forecast_support.py) |
+| Check `describe_groups`, `GroupLoss`, `GroupReport`, `GroupPolicy`, `review_groups`, `GroupReview` and `group_brief`. | [Group assessment](../../tests/test_group_assessment.py) |
+| Replay `Fact` and `Query` with `build_history`, `HistoryRecipe` and `build_recipe_history`. | [Correction and revision refusal](../../tests/test_onboarding.py) |
+| Seal a delivery `example` with `freeze` and `evaluate`. Check `inspect_result` and `recover`. | [Interrupted writes and recovery](../../tests/test_audit_recovery.py), [installed commands](../../scripts/check_guides.py) |
+| Check `SnapshotStore`, `keys`, `synthetic_dataset`, `prepare_demo` and `score_active`. | [Snapshots](../../tests/test_m2_data_roundtrip.py), [row identity](../../tests/test_reconciliation.py), [inputs and scoring](../../tests/test_release_authority.py), [demo](../../tests/test_m1_activation_and_install.py) |
+| Check `prepare_forecast_demo`, `forecast_model`, `BacktestPlan`, `Forecaster.fit` and `Forecaster.predict`. | [Forecasts](../../tests/test_forecasting.py), [commands and replay](../../tests/test_forecast_cli_ux.py) |
+| Record `RuntimeInventory` and `AttemptInventory` with `reviewed_lock` and `capture_inventory`. | [Capture](../../tests/test_run_inventory.py), [metadata](../../tests/test_inventory_metadata.py) |
+| Check `Execution.finish`, `RunJournal.finish`, `saved_run` and `saved_inventory`. | [Commit and retry](../../tests/test_inventory_commit.py) |
+| Check `Grant`, `review`, `InventoryGrant`, `review_inventory`, `InventoryReview`, `inspect_inventory`, `compare_inventory` and `inspect_run`. | [Access](../../tests/test_review_access.py), [inventory review](../../tests/test_inventory_review.py), [saved run](../../tests/test_run_evidence.py) |
+| Follow `AlgorithmSpec.fit_copy`, `ModelContract.submitted_copy`, `contract_overrides`, `make_model`, `make_forecaster` and `build_with_factory` into `run_experiment`, `run_tabular` and `run_forecast`. | [Parameter copies](../../tests/test_configuration_snapshot.py), [submitted models](../../tests/test_submission_identity.py) |
+| Plan a `Schedule` with `due_on`, `first_due`, `next_due` and `occurrence_id`. Check `discover_job_runners` and `job_providers.inventory`. | [Calendar](../../tests/test_scheduler_planning.py), [job providers](../../tests/test_job_providers.py) |
+| Check `code_digest`, `is_library`, `library_class` and `source_digest` through `factory_fingerprint` and `registered_fingerprint`. Repeat `register_algorithm`, `resolve` and `unregister_algorithm`. | [Provider identity](../../tests/test_provider_baseline.py), [registration](../../tests/test_estimator_providers.py), [factory runs](../../tests/test_factory_plugin_runs.py) |
+
+Run the [installed guide checks](enhancements/install.md#exercise-the-installed-guides)
+to check the commands against both builds.

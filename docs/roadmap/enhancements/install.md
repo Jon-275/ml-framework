@@ -39,3 +39,36 @@ For initial candidate preparation only, use `--record` instead of
 measurement. Have a separate reviewer reproduce it before retaining the
 manifest for verification. No release, activation or consumer update follows
 from a local match.
+
+## Exercise the installed guides
+
+After the inventory check above, reuse the same `build` directory. Run from
+the matching checkout. No second build or network access is needed.
+
+```sh
+UV_OFFLINE=1 .venv/bin/python -m scripts.check_guides "$build"
+```
+
+The [runner](../../../scripts/check_guides.py) starts each workflow in an
+empty temporary directory. It uses the installed Python and `ml-delivery`
+executables in place of the checkout launchers. Each build runs the
+[five walkthroughs](../../onboarding.md), the expense comparison and the
+first classifier. The runner checks reviewed shell blocks for changes and
+executes fixed commands. Review any changed block against the runner and
+repeat both builds' walkthroughs before accepting a new checksum.
+
+Expect `All installed guide checks passed`. Confirm both `direct` and
+`rebuilt` show two engine tests, one profiling test and both completion
+lines. A failed check leaves the rehearsal incomplete. Check the input
+revision and the failing example before retrying. Never remove files
+from an operator's workspace to reproduce the recovery test.
+
+With packages from `c116a53`, both local runs rejected the wrong digest,
+revision, numeric grouping and 96-row forecast. Each corrected example
+passed. The expense example withheld a recommendation despite a gain of
+3 USD. The first classifier was eligible. AutoARIMA recorded six fit
+warnings per horizon on each build. The day-ahead AutoETS run retained
+the baseline and replayed exactly. After a missing export stopped inspection,
+two recovery attempts returned the original sealed bytes. See the
+[verification record](evidence.md) for task revisions. This exercise
+checks the examples and does not replace independent package verification.
