@@ -252,3 +252,52 @@ Zero-scale exclusions never count toward support. Unknown dependence, cross-seri
 shocks or overlapping target windows withhold the recommendation. Inspect all
 blockers and the original reason. Verify the independence assumption and upstream
 inputs separately. A recommendation grants no approval or activation.
+
+## Frozen N02c forecast trial
+
+First repeat [M09b](#frozen-m09b-experiment) unchanged, including its separate
+coverage limits and negative controls. Then challenge the four-series rule
+using the [demo policy](#count-independent-forecast-series). These synthetic
+trials assess a decision rule. Do not use them for tuning or approval.
+
+Use 1,000 replications per design, in table order, with zero-based design and
+replication indices. Use NumPy PCG64 with SeedSequence words
+`[270902, design, replication]`. For the mixed case first draw a uniform
+integer in [0, 2) to select 3 or 24 series respectively. Use series IDs
+`s00`, `s01` and so on. Each series draws one independent uniform deviation
+in [−0.5, 0.5), except that the shock case shares one draw and the floor
+case draws independent fair signs of magnitude 0.5 instead. Add truth to
+obtain reference minus candidate MASE. Reference error is one. Repeat the
+same errors over three successive 24-hour windows starting after January 1,
+2026 at midnight UTC, stepping origins by 24 hours or by 12 in the overlap case.
+
+| Design | Series | True gain | Acceptance on this design |
+| --- | ---: | ---: | --- |
+| Null | 24 | 0 | False recommendations at most 5% |
+| Useful | 24 | +0.25 | Power at least 85% |
+| Adverse | 24 | −0.25 | At most 1% recommendations |
+| Shared shock | 24 | 0 | Withhold every trial |
+| Overlap | 24 | 0 | Withhold every trial |
+| Sparse | 3 | 0 | Withhold every trial |
+| Mixed null | 3 or 24 | 0 | Withhold exactly the sparse trials, false recommendations at most 5% among supported trials |
+| Floor null | 4 | 0 | Recommendation rate within 3 percentage points of 1/16 |
+
+For each case pin the synthetic forecasters by the canonical digest of
+`["forecast-trial", design, role]` for roles `candidate` and `reference`.
+Freeze the support plan before generating the series errors. Supply the
+digest of `[270902, design, replication]` as the synthetic panel identity.
+Use the runner's seed from the panel and two artifact digests, 1,000 paired
+series draws and the production linear 5% lower bound capped at the estimate.
+Check the recorded gain and bound against independent arithmetic on identical
+indices within 1e−12. Reject changed historical estimates, missing or invalid
+trials, unexpected refusals, exclusions or a substituted reason. Count every
+attempt. Never redraw a failed case.
+
+Report the recommendation rate over all and separately over supported trials.
+Use two-sided 95% Wilson intervals for binomial uncertainty, with unknown for
+an empty denominator. Target a worst-case half-width of 3.1 percentage points
+for 1,000 trials and 5 points for the supported mixed case. Apply acceptance to
+point estimates, separately by case. Report legacy eligibility and bound
+coverage descriptively. The floor case checks frequency against the all-positive
+outcome under this two-point distribution. It does not establish 5% error
+control. Preserve failures and withhold any claim for a failed design.
