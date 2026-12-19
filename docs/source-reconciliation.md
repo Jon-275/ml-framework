@@ -1,7 +1,8 @@
 # Reconcile a local table with its owner’s records
 
 Use this Python workflow for a CSV file or a trusted local DuckDB table.
-Choose [batch freezing](#freeze-a-table-in-batches) for larger sources. You need the producer’s version, preparation revision and units.
+Choose [batch freezing](#freeze-a-table-in-batches) for larger sources.
+You need the producer’s version, preparation revision and units.
 Obtain the expected values, row count and control totals independently from the
 data owner. Reconciliation checks those statements against each other and the
 table. It cannot verify how a value was measured.
@@ -179,6 +180,42 @@ Review found that four virtual field names passed the first check and then
 failed in the existing reader. At `7699a77`, all four failed before publication.
 The batch test also verifies output groups of two rows and one row, then
 reads the saved data in three one-row batches on retry.
+
+## Qualify a consumer adapter
+
+Use [the expense example](../examples/expense_source.py) to connect a new
+application. It runs outside the installed framework. The application supplies
+an immutable tuple of records from a closed ledger. Each record contains a cost
+center, zoned close timestamp, actual expense in integer US cents, invoice ID
+and memo, in that order. Use text for populated fields and `None` for missing
+values. This example holds its source in memory.
+
+Implement `batches(spec, *, batch_size)` in the consumer. Yield nonempty frames
+of at most that many rows and close any open resources when the generator ends.
+Preserve raw cells until reconciliation. Reject an invalid layout before a
+table library can fill missing fields. Keep credentials and extraction policy
+in the consumer. Give the adapter to `reconcile` or `freeze_batches` in place
+of `FileSource(path)`.
+
+Run the [shared tests](../tests/test_consumer_source.py) from the synced
+repository. They use synthetic expenses and temporary snapshots.
+
+```sh
+uv run --locked python -m pytest -q tests/test_consumer_source.py
+```
+
+On December 19, 2026 UTC, the local automated check at `b23adec` passed for
+both CSV and the expense adapter. Four records totaled 50,000 cents. At batch
+sizes 1, 2 and 10, both readers returned the same UTC instants, ordered keys,
+values and missing cells. A reversed read through the other adapter returned
+the original manifest. Rejected inputs exposed no test marker in the checked
+errors and left the prior snapshot intact. Compensating edits passed the total
+check and failed the pinned digest check.
+
+For a failure, discard provisional batches and verify the closed extract and
+approved controls before repeating the whole read. This check covers the
+synthetic adapter. A live ledger still needs access approval and independent
+[finance review](roadmap/pilots.md).
 
 ## Input and compatibility limits
 
