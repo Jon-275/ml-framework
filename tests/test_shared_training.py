@@ -150,6 +150,7 @@ def test_reference(name: str) -> None:
 
 
 def test_reference_rejects_drift() -> None:
+    """Reject misaligned rows and numeric changes outside the declared tolerance."""
     ref = REFERENCE["ridge"]
     rows = pd.DataFrame(ref["rows"], columns=ref["columns"])
     check_rows(rows, ref)
@@ -164,9 +165,26 @@ def test_reference_rejects_drift() -> None:
 def test_one_training_path(name: str) -> None:
     """Verify every task fits its pipeline once and scores without fitting again."""
     from ml_framework import training_steps
+    from sklearn.pipeline import Pipeline
+    from threadpoolctl import threadpool_info, threadpool_limits
+
+    fits: list[pd.DataFrame] = []
+    original = Pipeline.fit
+
+    def track(pipeline: Pipeline, rows: pd.DataFrame, *args: Any, **kwargs: Any) -> Pipeline:
+        """Count the actual candidate fits and check their thread limits."""
+        if "estimator" in pipeline.named_steps:
+            assert all(pool["num_threads"] == 1 for pool in threadpool_info())
+            fits.append(rows.copy())
+        return original(pipeline, rows, *args, **kwargs)
 
     contract, frame = sample(name)
     with (
+        threadpool_limits(limits=2),
+        patch.object(Pipeline, "fit", track),
+        patch.object(
+            training_steps, "feature_pipeline", wraps=training_steps.feature_pipeline
+        ) as build,
         patch.object(training_steps, "fit_features", wraps=training_steps.fit_features) as fit,
         patch.object(
             training_steps, "scoring_inputs", wraps=training_steps.scoring_inputs
@@ -178,11 +196,14 @@ def test_one_training_path(name: str) -> None:
             score_regression(fit_regression(frame, contract).model, frame, contract)
         else:
             score_binary(fit_binary(frame, contract).model, frame, contract)
+        build.assert_called_once()
         fit.assert_called_once()
         score.assert_called_once()
         features = fit.call_args.args[0]
         assert features.columns.tolist() == ["segment", "amount"]
         assert len(features) == 36
+        assert len(fits) == 1
+        pd.testing.assert_frame_equal(fits[0], features)
 
 
 @pytest.mark.parametrize("name", ALGORITHMS)
@@ -220,9 +241,11 @@ def test_fit_failure_stops_following_steps() -> None:
     from ml_framework import training_steps
 
     def fail(frame: pd.DataFrame) -> None:
+        """Simulate a failed estimator fit."""
         raise ValueError("training failed")
 
     def unexpected(frame: pd.DataFrame) -> None:
+        """Expose any attempt to continue training."""
         pytest.fail("continued after failure")
 
     with pytest.raises(ValueError, match="training failed"):
@@ -233,11 +256,13 @@ class BareClusterer:
     """A plain clusterer that accepts no labels and returns nothing from fit."""
 
     def fit(self, frame: pd.DataFrame) -> None:
+        """Check that only the projected training frame reaches the fit."""
         assert frame.columns.tolist() == ["segment", "amount"]
         assert len(frame) == 36
         self.inertia_ = 0.0
 
     def predict(self, frame: pd.DataFrame) -> np.ndarray[Any, Any]:
+        """Assign every row to the same cluster so silhouette is undefined."""
         return np.zeros(len(frame), dtype=np.int64)
 
 
@@ -251,6 +276,7 @@ def custom_clusters(spec: Any, dataset: DatasetSpec) -> object:
         return BareClusterer()
 
     def transform(frame: pd.DataFrame) -> pd.DataFrame:
+        """Use a nondefault index to make position and label indexing distinct."""
         assert frame.columns.tolist() == ["segment", "amount"]
         result = frame[["amount"]].fillna(0.0)
         result.index = 100 + 2 * np.arange(len(frame))
@@ -266,6 +292,7 @@ def custom_clusters(spec: Any, dataset: DatasetSpec) -> object:
 
 @pytest.mark.parametrize("name", ["bare", "custom"])
 def test_factory_controls_its_own_transforms(name: str) -> None:
+    """Exercise a plain estimator and positional diagnostics on a custom pipeline."""
     from ml_framework.model_registry import (
         AlgorithmRegistration,
         register_algorithm,
@@ -294,6 +321,7 @@ def test_factory_controls_its_own_transforms(name: str) -> None:
 
 
 def test_training_change_moves_predictions() -> None:
+    """Confirm the fixed scoring panel detects a change to the training targets."""
     contract, frame = sample("ridge")
     changed = frame.copy()
     changed.loc[changed.id < 36, "outcome"] += 10
