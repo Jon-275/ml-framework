@@ -1,6 +1,6 @@
 [project]
 name = "ml-framework-workspace"
-version = "0.2.0.dev0"
+version = "1.0.0"
 requires-python = ">=3.12,<3.13"
 license = "Apache-2.0"
 dependencies = ["ml-delivery[forecast]", "ml-adapters[requests]"]
