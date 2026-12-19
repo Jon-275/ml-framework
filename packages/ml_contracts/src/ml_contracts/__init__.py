@@ -20,6 +20,7 @@ from .features import (
 )
 from .forecast_evidence import ForecastEvaluationRecord, ForecastFold, SeriesForecastMetric
 from .history import HistoryRecipe
+from .manifest import Expectations, SnapshotManifest, SourceDeclaration
 from .model import AlgorithmSpec, ForecastSpec, ModelContract
 from .prediction import PredictionReason, PredictionRecord
 from .promotion import (
@@ -40,6 +41,7 @@ __all__ = [
     "DataSnapshotRef",
     "DatasetSpec",
     "ErrorEnvelope",
+    "Expectations",
     "FeatureIssue",
     "FeatureSchema",
     "FeatureSpec",
@@ -61,6 +63,8 @@ __all__ = [
     "RetrainingNotice",
     "RetrainingNotifier",
     "SafeValueError",
+    "SnapshotManifest",
+    "SourceDeclaration",
     "SplitSpec",
     "ValidatedFrame",
     "assess_candidate",

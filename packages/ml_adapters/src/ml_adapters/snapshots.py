@@ -12,13 +12,12 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import batched
 from pathlib import Path
-from typing import Literal
 
 import duckdb
 import pandas as pd
 import pyarrow as pa
-from ml_contracts import Contract, DatasetSpec, DataSnapshotRef
-from ml_contracts.base import Digest
+from ml_contracts import DatasetSpec, DataSnapshotRef, Expectations, load_contract
+from ml_contracts import SnapshotManifest as SnapshotManifest
 from ml_contracts.cli_convention import make_envelope
 from ml_contracts.csv_format import iter_csv, parse_csv
 from ml_contracts.errors import ErrorEnvelope
@@ -180,13 +179,6 @@ def replace_source(database: Path, table: str, frame: pd.DataFrame, spec: Datase
         connection.execute(f"CREATE OR REPLACE TABLE {table_sql} AS SELECT * FROM _source_frame")  # nosec B608 - validated by identifier()
 
 
-class SnapshotManifest(Contract):
-    kind: Literal["snapshot-manifest"] = "snapshot-manifest"
-    spec: DatasetSpec
-    reference: DataSnapshotRef
-    logical_digest: Digest
-
-
 class SnapshotStore:
     def __init__(self, root: Path):
         self.root = root.resolve()
@@ -240,12 +232,12 @@ class SnapshotStore:
             raw = (directory / "manifest.json").read_bytes()
         except FileNotFoundError:
             raise SnapshotNotFoundError(snapshot_id, self.root, self.snapshot_ids()) from None
-        manifest = SnapshotManifest.model_validate_json(raw)
+        manifest = load_contract("snapshot-manifest", raw)
+        if not isinstance(manifest, SnapshotManifest):
+            raise ValueError("unexpected manifest type")
         reference = manifest.reference
-        if reference.snapshot_id != snapshot_id or reference.artifact_ref != "data.parquet":
+        if reference.snapshot_id != snapshot_id:
             raise ValueError("snapshot manifest identity mismatch")
-        if reference.dataset_digest != manifest.spec.digest():
-            raise ValueError("snapshot schema digest mismatch")
         path = directory / "data.parquet"
         if sha256_file(path) != reference.content_sha256:
             raise ValueError("snapshot bytes do not match manifest")
@@ -271,12 +263,13 @@ class SnapshotStore:
         if destination.exists():
             previous, _ = self.load(snapshot_id)
             if (
+                previous.expectations,
                 previous.logical_digest,
                 previous.spec.digest(),
                 previous.reference.source_version,
                 previous.reference.preparation_revision,
                 previous.reference.as_of,
-            ) != (logical, spec.digest(), source_version, preparation_revision, as_of):
+            ) != (None, logical, spec.digest(), source_version, preparation_revision, as_of):
                 raise ValueError("snapshot ID already binds different data or lineage")
             return previous
         with tempfile.TemporaryDirectory(prefix=".snapshot-", dir=self.root) as scratch:
@@ -304,6 +297,7 @@ class SnapshotStore:
         source_version: str,
         preparation_revision: str,
         as_of: datetime,
+        expectations: Expectations | None = None,
     ) -> SnapshotManifest:
         """Publish only the finished pair. Even older catalogs cannot see nested stages."""
         destination = self._directory(snapshot_id)
@@ -319,7 +313,16 @@ class SnapshotStore:
             extracted_at=datetime.now(UTC),
             row_count=count,
         )
-        manifest = SnapshotManifest(spec=spec, reference=reference, logical_digest=logical)
+        if expectations is None:
+            manifest = SnapshotManifest(spec=spec, reference=reference, logical_digest=logical)
+        else:
+            manifest = SnapshotManifest(
+                schema_version="0.2.0",
+                spec=spec,
+                reference=reference,
+                logical_digest=logical,
+                expectations=expectations,
+            )
         (stage / "manifest.json").write_text(manifest.model_dump_json(indent=2) + "\n")
         # Flush both files before publishing the directory in the same filesystem.
         for path in (parquet, stage / "manifest.json"):

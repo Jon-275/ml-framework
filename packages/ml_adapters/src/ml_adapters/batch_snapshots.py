@@ -123,7 +123,8 @@ def stage_snapshot(
     with suppress(Exception):
         cutoff = TypeAdapter(EvidenceTime).validate_python(as_of).astimezone(UTC)
         spec = expected.dataset
-        revision = f"batch-v1:{expected.digest()}"
+        revision = expected.batch_revision
+        evidence = expected if declared.close_revision is not None else None
         with (
             TemporaryDirectory(dir=store.root, prefix=".snapshot-") as folder,
             closing(connect_sqlite(Path(folder) / "index.db", wal=False)) as db,
@@ -143,6 +144,7 @@ def stage_snapshot(
                 prior = store._manifest(snapshot_id)
                 ref = prior.reference
                 if (
+                    prior.expectations,
                     prior.logical_digest,
                     ref.dataset_digest,
                     ref.row_count,
@@ -150,6 +152,7 @@ def stage_snapshot(
                     ref.preparation_revision,
                     ref.as_of,
                 ) != (
+                    evidence,
                     digest,
                     spec.digest(),
                     expected.expected_rows,
@@ -175,5 +178,6 @@ def stage_snapshot(
                 declared.source_version,
                 revision,
                 cutoff,
+                evidence,
             )
     raise ValueError(message)

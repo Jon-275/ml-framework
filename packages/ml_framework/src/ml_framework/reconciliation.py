@@ -8,14 +8,14 @@ from contextlib import closing, suppress
 from dataclasses import dataclass, field
 from decimal import Decimal
 from fractions import Fraction
-from typing import Annotated, Protocol, Self
+from typing import Protocol
 
 import numpy as np
 import pandas as pd
-from ml_contracts import Contract, DatasetSpec
-from ml_contracts.base import Digest, FrozenTextMap, Identifier, NonEmpty, PositiveInt, distinct
-from ml_contracts.intake import ControlTotal
-from pydantic import Field, TypeAdapter, model_validator
+from ml_contracts import DatasetSpec
+from ml_contracts import Expectations as Expectations
+from ml_contracts import SourceDeclaration as SourceDeclaration
+from pydantic import TypeAdapter
 
 from .data import normalize, table_digest
 from .timestamps import EvidenceTime
@@ -30,51 +30,6 @@ class BatchSource(Protocol):
     def batches(self, spec: DatasetSpec, *, batch_size: int) -> Generator[pd.DataFrame, None, None]:
         """Yield nonempty frames of at most batch_size rows. Release resources on close."""
         ...
-
-
-class SourceDeclaration(Contract):
-    """Producer statement supplied separately from the consumer's expectations."""
-
-    source_version: NonEmpty
-    preparation_revision: Identifier
-    units: FrozenTextMap
-
-    @model_validator(mode="after")
-    def meaningful(self) -> Self:
-        """Reject blank revision and unit labels."""
-        if not self.source_version.strip() or any(not unit.strip() for unit in self.units.values()):
-            raise ValueError("missing source version or unit")
-        return self
-
-
-class Expectations(Contract):
-    """Owner-approved controls, optionally including a retained logical table digest."""
-
-    dataset: DatasetSpec
-    declaration: SourceDeclaration
-    expected_rows: PositiveInt
-    controls: Annotated[tuple[ControlTotal, ...], Field(min_length=1)]
-    logical_digest: Digest | None = None
-
-    @model_validator(mode="after")
-    def coherent(self) -> Self:
-        """Check complete physical units and unique numeric controls."""
-        columns = {c.name: c.dtype for c in self.dataset.columns}
-        units = self.declaration.units
-        if units.keys() != columns.keys():
-            raise ValueError("declare a unit for each column")
-        if any(dtype == "datetime" and units[k] != "UTC" for k, dtype in columns.items()):
-            raise ValueError("use UTC for timestamps")
-        for feature in self.dataset.feature_specs():
-            if feature.unit is not None and units[feature.name] != feature.unit:
-                raise ValueError("unit differs from feature schema")
-        distinct(tuple(c.column for c in self.controls), "controls")
-        for control in self.controls:
-            if columns.get(control.column) not in ("integer", "float"):
-                raise ValueError("control requires a numeric column")
-            if len(control.expected) > 1024:
-                raise ValueError("control total is too long")
-        return self
 
 
 @dataclass(frozen=True)

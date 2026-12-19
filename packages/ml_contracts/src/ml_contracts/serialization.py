@@ -14,6 +14,7 @@ from .features import FeatureSchema
 from .forecast_evidence import ForecastEvaluationRecord
 from .history import HistoryRecipe
 from .intake import DecisionSpec, FieldMapping, OperationsSpec, OutputSpec
+from .manifest import SnapshotManifest
 from .model import ForecastSpec, ModelContract
 from .prediction import PredictionRecord
 from .promotion import EvaluationRecord, PromotionDecision, PromotionPolicy
@@ -27,6 +28,7 @@ CONTRACT_TYPES: dict[str, type[ContractBase]] = {
     "dataset": DatasetSpec,
     "forecast": ForecastSpec,
     "snapshot": DataSnapshotRef,
+    "snapshot-manifest": SnapshotManifest,
     "policy": PromotionPolicy,
     "evaluation": EvaluationRecord,
     "decision": PromotionDecision,
@@ -59,8 +61,16 @@ def load_contract(kind: str, payload: str | bytes) -> ContractBase:
     """
     if kind not in CONTRACT_TYPES:
         raise ValueError("unknown contract kind")
-    value = json.loads(payload, object_pairs_hook=_unique_object, parse_constant=_reject_constant)
-    return CONTRACT_TYPES[kind].model_validate_json(json.dumps(value, allow_nan=False))
+    try:
+        value = json.loads(
+            payload, object_pairs_hook=_unique_object, parse_constant=_reject_constant
+        )
+        return CONTRACT_TYPES[kind].model_validate_json(json.dumps(value, allow_nan=False))
+    except (ValueError, RecursionError, OverflowError):
+        if kind != "snapshot-manifest":
+            raise
+    # Extra field names and decoder errors can include private source values.
+    raise ValueError("invalid snapshot manifest")
 
 
 def schema_document(name: str, version: str | None = None) -> str:

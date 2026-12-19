@@ -474,6 +474,26 @@
         "training-transforms"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "snapshot-manifests",
+      "title": "Bind reconciled source controls and preserve earlier snapshot identities",
+      "tier": 1,
+      "files": [
+        "packages/ml_contracts/src/ml_contracts/**",
+        "packages/ml_framework/src/ml_framework/reconciliation.py",
+        "packages/ml_adapters/src/ml_adapters/snapshots.py",
+        "packages/ml_adapters/src/ml_adapters/batch_snapshots.py",
+        "tests/test_snapshot_manifest.py",
+        "docs/**",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q tests/test_snapshot_manifest.py tests/test_staging.py tests/test_reconciliation.py tests/test_data_adapters.py tests/test_consumer_interfaces.py tests/test_roadmap.py packages/ml_contracts/tests/test_contracts.py",
+      "depends_on": [
+        "batch-snapshots",
+        "history-recipes"
+      ],
+      "timeout": 3600
     }
   ]
 }
