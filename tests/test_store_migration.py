@@ -41,13 +41,19 @@ def evidence(root: Path) -> tuple[object, ...]:
         successes = db.execute(
             "SELECT * FROM runs WHERE state='succeeded' ORDER BY run_id"
         ).fetchall()
+        attempts = db.execute(
+            "SELECT a.* FROM attempts a JOIN runs r ON a.run_id=r.run_id "
+            "WHERE r.state='succeeded' ORDER BY a.run_id,a.attempt"
+        ).fetchall()
+        for job in successes:
+            assert control.saved_run(root / "control.sqlite", job[0]).attempt == job[3]
     with closing(read_only(root / "assessments" / "audit.sqlite")) as db:
         claims = db.execute("SELECT * FROM claims ORDER BY member").fetchall()
     immutable = files(root)
     del immutable["control.sqlite"]
     assert len(active) == len(releases) == len(events) == 1 and len(claims) == 12
     assert len(successes) == 2 and sum(n.endswith("manifest.json") for n in immutable) == 2
-    return active, releases, events, successes, claims, immutable
+    return active, releases, events, successes, attempts, claims, immutable
 
 
 def legacy(root: Path) -> None:
@@ -168,9 +174,12 @@ def test_inventory_detects_substitutions(tmp_path: Path) -> None:
     initial = tmp_path / "source"
     legacy(initial)
     expected = evidence(initial)
-    for fault in ("pointer", "claim", "manifest"):
+    for fault in ("pointer", "claim", "manifest", "attempt"):
         root = shutil.copytree(initial, tmp_path / fault)
-        if fault == "manifest":
+        if fault == "attempt":
+            with closing(sqlite3.connect(root / "control.sqlite")) as db, db:
+                db.execute("UPDATE attempts SET started_at='changed' WHERE state='succeeded'")
+        elif fault == "manifest":
             next((root / "snapshots").glob("*/manifest.json")).write_text("{}")
         elif fault == "claim":
             with closing(sqlite3.connect(root / "assessments" / "audit.sqlite")) as db, db:
