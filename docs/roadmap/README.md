@@ -5,25 +5,29 @@ GTM must reproduce weekly rankings, finance must reconcile forecasts and scenari
 analyst must replicate a predeclared study. Source adapters, policy and business decisions belong
 in consumers. Keep the statistical core independent of scheduling, delivery and operational state.
 
-## Run a planning session
+## Where to start
 
-From the repository root with Python 3.12, use the following offline commands.
+| To understand | Use |
+| --- | --- |
+| What each milestone delivers, its risks and how to recover | [Milestones](milestones.csv) |
+| What to do next, who owns it and what proves completion | [Tasks](tasks.csv) |
+| Who decides to release, what they check and how to roll back | [Releases](releases.csv) |
+
+The [architecture review](../engine-review.md) and [test results](../engine-evidence.md)
+describe the starting point. Version 0.1.1 is the released baseline. M01 and M02 have local
+evidence. The assessment includes the engine changes, so the work sequence differs from commit order.
+
+From the repository root after `uv sync --locked`, use the project’s Python 3.12 environment.
 
 ```sh
-python3 scripts/roadmap.py
-python3 scripts/roadmap.py --ready
-python3 scripts/roadmap.py --task M03b
+uv run --locked python scripts/roadmap.py
+uv run --locked python scripts/roadmap.py --ready
+uv run --locked python scripts/roadmap.py --task M03b
 ```
 
-The summary shows each version's gate status, completed tasks, remaining person-days and holds.
+The summary shows each version’s status, completed task count, remaining person-days and holds.
 Use `--ready` to choose work, then `--task` for the acceptance test, scope and dependencies.
 To see a milestone's full scope, filter the task register by its three-character ID prefix.
-
-Start from the [review](../engine-review.md) and [evidence](../engine-evidence.md). The planning
-baseline is v0.1.1. M01 and M02 have local evidence on the architecture and engine branches.
-M01 records the assessment after the extraction as well as its baseline. The dependency order
-describes the work independently of Git ancestry. Preserve the [earlier M1–M7 plan](../implementation-plan.md)
-and [E-series evidence](../evidence-roadmap.md) under their original IDs.
 
 ## First two decisions
 
@@ -51,13 +55,29 @@ and [E-series evidence](../evidence-roadmap.md) under their original IDs.
 | 0.9.0 | Release candidate · M28c, M24c | Do supported installations survive upgrade and incident trials? |
 | 1.0.0 | Stable local engine · M28d | Are stable interfaces, support, restore and final artifacts signed off? |
 
+The [original milestones](../implementation-plan.md) and [evidence plan](../evidence-roadmap.md)
+retain their IDs. M25 covers the E5 field study. M06, M10, M17 and M21 cover E6 analyst adoption.
+M20, M23 and M24 assess E7 readiness. Enabling a managed service requires a separate decision.
+
+## What every change must include
+
+1. **A clear home.** Follow the [repository guide](../../README.md#repository-guide). Give each
+   module one responsibility. Keep calculations independent of storage and commands. Check
+   [import boundaries](../../pyproject.toml) and preserve supported imports when moving code.
+2. **A test.** Capture existing behavior before a refactor. For a fix, reproduce the failure
+   first. Cover the expected result, a rejected input and any compatibility or recovery risk.
+3. **A short explanation.** Update the relevant guide with the code. Use plain language,
+   define unfamiliar terms and give a runnable example for user-facing changes. Explain the
+   expected result, limitations and what to do if the check fails. Remove obsolete instructions.
+4. **Independent review.** Ask a reviewer to find the implementation and its tests from the
+   guide, run the example and explain the result. Resolve unclear names or missing steps before
+   marking the work Done.
+
 ## Maintain the registers
 
-- [Milestones](milestones.csv) hold baseline, desired outcome, primary risk, recovery and scope count.
-  [Tasks](tasks.csv) are the editable work queue. [Releases](releases.csv) name the accountable
-  role, acceptance gate, recovery action, receipt and actual remote usage. Edit as UTF-8 CSV in Git.
-  Keep IDs stable and ordered. Append the next letter within a milestone and increment its count
-  when splitting a task. Redistribute estimates, update dependencies and review scope changes together.
+- Edit UTF-8 CSV in Git. Keep IDs stable and ordered. Append the next letter within a milestone
+  and increment its count when splitting a task. Redistribute estimates, update dependencies and
+  review scope changes together.
 - Every planning cycle, review holds and the next release first. P0 is critical, P1 core work and
   P2 a lower-priority investigation or capability. Every row assigned to a release needs closure.
   A documented no-go closes only a decision that explicitly allows it. A failed test stays open.
@@ -77,7 +97,7 @@ and [E-series evidence](../evidence-roadmap.md) under their original IDs.
   Reference controlled records without copying private data. The checker verifies format and
   consistency only. A person must inspect each reference. Before publication, reopen invalid work
   and reset affected descendants together. After publication preserve receipts and plan a correction.
-- Run `python3 scripts/roadmap.py --check` and `uv run --locked python -m pytest -q tests/test_roadmap.py`.
+- Run `uv run --locked python scripts/roadmap.py --check` and `uv run --locked python -m pytest -q tests/test_roadmap.py`.
   Review the diff for changed scope, sign-offs and estimates. Commit the updated registers.
 
 ## Review and release
@@ -93,5 +113,5 @@ Work can overlap across releases. A release enters Review only after all its wor
 earlier publications have receipts. Held flags a direct hold. Waiting covers other unfinished gates.
 The release owner checks the gate and rollback against the exact revision, then records
 `v0.1.2@abcdef1` (substitute the actual version and published Git revision) only after verifying
-the remote tag, release and artifacts. Recorded is a manual assertion. Nothing here authorizes
+the remote tag, release and downloaded artifacts against their checksums. Recorded is a manual assertion. Nothing here authorizes
 publication, live writes, automatic promotion, managed deployment or a consumer upgrade.

@@ -36,21 +36,36 @@ review before anyone uses it to change a decision.
 - [Explore the model and policy examples](models/)
 - [Call the framework from Python](examples/binary_demo.py)
 
-For maintainers, the [engine architecture review](docs/engine-review.md) covers use cases,
-quality, measured limits and a staged refactor across the five distributions.
+## Repository guide
 
-## Package ownership
+Start with the package that owns the behavior you want to change.
 
-| Package | Responsibility |
+| Package and source | What belongs here |
 | --- | --- |
-| ml-contracts | Versioned inputs, outputs and validation |
-| ml-framework | Algorithms, preprocessing, fitting and evaluation |
-| ml-adapters | Storage and model artifacts |
-| ml-http | HTTP transport |
-| ml-delivery | Commands, jobs, scoring and release management |
+| [ml-contracts](packages/ml_contracts/src/ml_contracts/) | Shared input and output types, validation and schema versions |
+| [ml-framework](packages/ml_framework/src/ml_framework/) | Data preparation, training, forecasting and evaluation |
+| [ml-adapters](packages/ml_adapters/src/ml_adapters/) | Storage, snapshots and model files |
+| [ml-http](packages/ml_http/src/ml_http/) | HTTP requests, retries and connection limits |
+| [ml-delivery](packages/ml_delivery/src/ml_delivery/) | Commands, jobs, scoring and release management |
 
-Keep application-specific decisions in the consuming repository. The framework
-operates on local files and databases. Budget for one modeling job at a time.
+Keep business rules in the application that uses the framework. The framework runs
+on local files and databases. Plan for one modeling job at a time.
+
+- Put runnable examples in [examples](examples/) and sample configurations in [models](models/).
+- Keep package tests next to their source package. Use [tests](tests/) for workflows across
+  packages, compatibility checks and [repository scripts](scripts/).
+- Use [the execution roadmap](docs/roadmap/README.md) to plan changes. The
+  [architecture review](docs/engine-review.md) explains the design and its
+  [measured limits](docs/engine-evidence.md). Follow [AGENTS.md](AGENTS.md) for local checks.
+
+## Evaluate a result
+
+- [Inspect a CSV file and export scores](docs/import-and-export.md)
+- [Reconstruct historical features](docs/history.md)
+- [Interpret repeated accounts and uncertainty](docs/entity-evidence.md)
+- [Compare a business rule at fixed capacity](docs/business-baseline.md)
+- [Backtest electricity demand](docs/demand-pilot.md)
+- [Review the evidence behind a decision](docs/review-workflow.md)
 
 ## Verify and distribute
 
@@ -90,19 +105,9 @@ Run `uv sync --locked` and `.venv/bin/python scripts/verify_install.py` to verif
 direct and source-archive builds. The report under `work/` records wheel hashes,
 package inventories, import time and peak memory on the current machine.
 
-## Review a decision
+## Operate a model
 
-- [Manage engine milestones, dependencies and release decisions](docs/roadmap/README.md)
-- [Follow the rollout plan](docs/evidence-roadmap.md)
-- [Reconstruct historical features](docs/history.md)
-- [Interpret repeated accounts and uncertainty](docs/entity-evidence.md)
-- [Compare a business rule at fixed capacity](docs/business-baseline.md)
-- [Require a reserved tabular comparison for active contracts](docs/holdout.md)
+- [Check reserved outcomes before activation](docs/holdout.md)
 - [Check score drift and mature outcomes](docs/monitoring.md)
-- [Read the 0.1.1 upgrade notes](docs/release-0.1.1.md)
-
-- [Inspect CSV data and export classification scores](docs/import-and-export.md)
-- [Evaluate a frozen panel](docs/comparison.md)
-- [Read the evidence and compare results](docs/review-workflow.md)
-- [Backtest electricity demand](docs/demand-pilot.md)
 - [Simulate delivery and recovery](docs/staging-rehearsal.md)
+- [Read the 0.1.1 upgrade notes](docs/release-0.1.1.md)

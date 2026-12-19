@@ -1,6 +1,7 @@
 """Run the actual offline interface against isolated, editable registers."""
 
 import csv
+import re
 import shutil
 import subprocess
 import sys
@@ -73,6 +74,8 @@ def test_actual_plan() -> None:
         (1, {"high": "0"}),
         (1, {"owner": "  "}),
         (1, {"version": "0.1.1"}),
+        (2, {"status": "Active", "assignee": "owner"}),
+        (2, {"status": "Review", "assignee": "owner"}),
         (2, {"status": "Done", "evidence": "local@abcdef1"}),
     ],
 )
@@ -120,8 +123,29 @@ def test_release_receipts_are_sequential(plan: Path) -> None:
     for task in tasks:
         task.update(status="Done", evidence=task["proof"] + "@abcdef1")
     save(plan, "tasks", tasks)
-    assert "Recorded" in run(plan).stdout
+    lines = run(plan).stdout.splitlines()
+    assert lines[1].split()[:2] == ["0.1.2", "Recorded"]
+    assert lines[2].split()[:2] == ["0.2.0", "Review"]
+    releases[0]["receipt"] = "v0.2.0@abcdef1"
+    save(plan, "releases", releases)
+    assert run(plan).returncode
     releases[0]["receipt"] = ""
+    save(plan, "releases", releases)
+    lines = run(plan).stdout.splitlines()
+    assert lines[1].split()[:2] == ["0.1.2", "Review"]
+    assert lines[2].split()[:2] == ["0.2.0", "Waiting"]
     releases[1]["receipt"] = "v0.2.0@abcdef1"
     save(plan, "releases", releases)
     assert run(plan).returncode
+
+
+def test_guide_navigation() -> None:
+    for page in (ROOT / "README.md", ROOT / "docs/roadmap/README.md"):
+        links = re.findall(r"\]\(([^)#]+)", page.read_text())
+        assert links
+        for link in links:
+            if "://" not in link:
+                assert (page.parent / link).exists(), link
+    assert "docs/roadmap/README.md" in (ROOT / "README.md").read_text()
+    for package in (ROOT / "packages").glob("ml_*"):
+        assert f"packages/{package.name}/src/{package.name}/" in (ROOT / "README.md").read_text()

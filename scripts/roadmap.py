@@ -75,7 +75,7 @@ def summarize(rows: list[Row]) -> Row:
     }
 
 
-def load() -> dict[str, list[Row]]:
+def load() -> tuple[list[Row], list[Row]]:
     """Verify scope and derive task readiness and release sequencing independently."""
     milestones = read("milestones", "id phase title baseline outcome risk recovery count")
     releases = read("releases", "version title owner gate rollback", "receipt ci_seconds rounds")
@@ -86,11 +86,23 @@ def load() -> dict[str, list[Row]]:
     )
     require([m["id"] for m in milestones] == [f"M{i:02}" for i in range(1, 29)], "milestones IDs")
     require([r["version"] for r in releases] == VERSIONS, "releases order")
+    validate_scope(milestones, tasks)
+    resolve_dependencies(tasks)
+    resolve_releases(releases, tasks)
+    return tasks, releases
+
+
+def validate_scope(milestones: list[Row], tasks: list[Row]) -> None:
+    """Match task IDs to the declared number of items in each milestone."""
     expected: list[str] = []
     for m in milestones:
         require(re.fullmatch("[1-9]|1[0-9]|2[0-6]", m["count"]), "milestones count")
         expected.extend(m["id"] + chr(97 + n) for n in range(int(m["count"])))
     require([t["id"] for t in tasks] == expected, "tasks IDs or scope")
+
+
+def resolve_dependencies(tasks: list[Row]) -> None:
+    """Mark prerequisites and readiness only for valid, acyclic plans."""
     index = {t["id"]: t for t in tasks}
     for task in tasks:
         validate_task(task, "tasks " + task["id"])
@@ -118,6 +130,10 @@ def load() -> dict[str, list[Row]]:
         TopologicalSorter(graph).prepare()
     except CycleError:
         raise ValueError("tasks cycle") from None
+
+
+def resolve_releases(releases: list[Row], tasks: list[Row]) -> None:
+    """Require closed work and sequential receipts before recording publication."""
     previous = True
     for r in releases:
         version = r["version"]
@@ -138,11 +154,6 @@ def load() -> dict[str, list[Row]]:
         for key in ("ci_seconds", "rounds"):
             require(not r[key] or re.fullmatch("[0-9]+", r[key]), "releases " + key)
         previous = bool(r["receipt"])
-    return {
-        "releases": releases,
-        "tasks": tasks,
-        "total": [summarize(tasks)],
-    }
 
 
 def main() -> None:
@@ -153,9 +164,7 @@ def main() -> None:
         modes.add_argument("--" + mode, action="store_true")
     modes.add_argument("--task", metavar="ID")
     args = parser.parse_args()
-    data = load()
-    tasks = data["tasks"]
-    total = data["total"][0]
+    tasks, releases = load()
     if args.task is not None:
         selected = [t for t in tasks if t["id"] == args.task]
         require(selected, "unknown task")
@@ -168,8 +177,9 @@ def main() -> None:
     elif args.check:
         print("Roadmap records consistent.")
     else:
+        total = summarize(tasks)
         print(f"{total['progress']} done · {total['effort']} person-days open")
-        for r in data["releases"]:
+        for r in releases:
             print(f"{r['version']:7} {r['state']:9} {r['progress']:6} {r['effort']:8} {r['title']}")
         for task in tasks:
             if task["hold"]:
