@@ -6,6 +6,7 @@ from types import TracebackType
 from typing import Self
 
 from ml_adapters.control import RunJournal
+from ml_adapters.run_inventory import AttemptInventory, capture_inventory
 from ml_contracts import Contract, canonical_digest
 from ml_contracts.base import Identifier
 from ml_contracts.errors import withheld_error
@@ -39,11 +40,25 @@ class Execution:
     def __enter__(self) -> Self:
         return self
 
-    def finish(self, result: str) -> None:
+    def finish(self, result: str | Contract) -> None:
         """Commit only the current attempt."""
         if self._finished:
             raise RuntimeError("completed attempt is immutable")
-        self.journal.finish(self.run_id, self.start.attempt, result)
+        if isinstance(result, str):
+            self.journal.finish(self.run_id, self.start.attempt, result)
+        else:
+            if result.model_dump().get("run_id") != self.run_id:
+                raise ValueError("result belongs to another run")
+            inventory = AttemptInventory(
+                run_id=self.run_id,
+                attempt=self.start.attempt,
+                binding=self.binding,
+                result_digest=result.digest(),
+                inventory=capture_inventory(),
+            )
+            self.journal.finish(
+                self.run_id, self.start.attempt, result.model_dump_json(), inventory=inventory
+            )
         self._finished = True
 
     def __exit__(

@@ -263,7 +263,7 @@ def run_tabular(
                 selection_status="disabled" if task == "clustering" else "compared",
                 not_reusable=not_reusable,
             )
-            execution.finish(result.model_dump_json())
+            execution.finish(result)
             if not_reusable is not None:
                 record_fresh_factory_run(workspace, run_id, result.artifact_sha256)
             return result

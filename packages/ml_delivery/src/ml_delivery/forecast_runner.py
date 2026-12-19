@@ -357,5 +357,5 @@ def run_forecast(
                 algorithm_id=algorithm_id,
                 warnings=() if alias is None else (alias,),
             )
-            execution.finish(result.model_dump_json())
+            execution.finish(result)
             return result

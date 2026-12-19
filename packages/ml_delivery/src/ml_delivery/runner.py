@@ -368,7 +368,7 @@ def run_experiment(
                 not_reusable=not_reusable,
                 usable_resamples=draws[0] if draws else None,
             )
-            execution.finish(result.model_dump_json())
+            execution.finish(result)
             if not_reusable is not None:
                 record_fresh_factory_run(workspace, identity.run_id, model_digest)
             return result

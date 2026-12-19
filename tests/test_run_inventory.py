@@ -1,13 +1,16 @@
 """Characterize the gap between selected runtime identity and installed metadata."""
 
+import json
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from importlib import metadata
 from pathlib import Path
 from unittest.mock import patch
 
 from ml_adapters import SnapshotStore
 from ml_adapters.control import saved_run
+from ml_adapters.run_inventory import reviewed_lock
+from ml_contracts.sqlite import connect_sqlite
 from ml_delivery import demo, runner
 from ml_framework.training import fit_binary
 from packaging.utils import canonicalize_name
@@ -62,7 +65,7 @@ def test_transitive_drift_on_cache_hit_and_fresh_fit(
     inputs = (root, demo.demo_model(manifest.spec), demo.demo_policy(min_events=10), snapshot)
     journal = root / "control.sqlite"
 
-    with _inventory(root / "before", ORIGINAL):
+    with _inventory(root / "before", ORIGINAL), reviewed_lock("a" * 64):
         original = runner.run_experiment(*inputs, "original")
         receipt = saved_run(journal, "original")
 
@@ -83,3 +86,20 @@ def test_transitive_drift_on_cache_hit_and_fresh_fit(
         assert fresh.prediction_digest == original.prediction_digest
         assert fresh.candidate.score == original.candidate.score
         assert fresh.baseline.score == original.baseline.score
+
+    fresh_receipt = saved_run(journal, fresh.run_id)
+    with closing(connect_sqlite(journal, read_only=True)) as db:
+        records = {
+            key: json.loads(payload)
+            for key, payload in db.execute("SELECT run_id, payload FROM run_inventories")
+        }
+    assert set(records) == {"original", "fresh"}
+    assert records["original"]["inventory"]["lock_sha256"] == "a" * 64
+    assert records["fresh"]["inventory"]["lock_sha256"] is None
+    for run, saved, expected in ((original, receipt, ORIGINAL), (fresh, fresh_receipt, DRIFTED)):
+        record = records[run.run_id]
+        assert record["result_digest"] == run.digest()
+        assert record["binding"] == saved.binding
+        assert run.model_dump_json() == saved.result_json
+        packages = dict(record["inventory"]["distributions"])
+        assert {k: packages[k] for k in packages.keys() & DRIFTED.keys()} == expected

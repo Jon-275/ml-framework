@@ -40,6 +40,30 @@ files while any run, comparison, release, rollback, backup or hold needs
 them. Owners must authorize disposal and account for downstream copies.
 Never remove claims or seals to reuse evidence.
 
+### Retain the training environment
+
+In the development checkout, a successful classification, regression, clustering
+or forecasting attempt writes a [dependency inventory](../../packages/ml_adapters/src/ml_adapters/run_inventory.py)
+to `run_inventories` in the same transaction as the result. Keep the environment
+fixed throughout training. Each record binds the run ID, attempt, input binding
+and result digest to sorted distribution names and versions, interpreter, OS
+and architecture. Keep this information private with the workspace.
+
+If the operator independently verified the installation against a lock, wrap
+the training call in `with reviewed_lock(sha256):` from
+`ml_adapters.run_inventory`. Supply the reviewed lock's lowercase SHA-256.
+Otherwise its identity stays unknown. A cache hit retains the original record.
+Older successes without a record remain unknown. Never backfill them from
+today's environment.
+
+An empty inventory, duplicate normalized name, missing field or unrecognized
+version prevents completion. Preserve the failed attempt, restore the reviewed
+installation and retry. A changed runtime binding needs a new run ID.
+To rehearse this with disposable metadata and no downloads, run
+`.venv/bin/python -m pytest -q tests/test_run_inventory.py tests/test_inventory_metadata.py`.
+Expect cache reuse and a separate fresh fit with matching predictions despite
+three changed versions and one additional distribution.
+
 ### Inspect a consistent copy
 
 Stop writers. Restore a complete generation to a private, isolated
