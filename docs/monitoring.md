@@ -35,3 +35,26 @@ For each current score, wait until its outcome window closes even if a label arr
 Compare mean score with observed positive rate in each band. The Brier score averages squared prediction errors over all matched, mature rows. Empty estimates are null. Interpret these as calibration diagnostics only for scores intended as probabilities. Repeated accounts receive one vote per observation. Missing outcomes and sparse bands can distort comparisons.
 
 Check the model, timestamps, completeness and source data independently. Keep even aggregate reports private where small counts could identify individuals. This historical summary sets no thresholds and authorizes no release or customer action.
+
+## Review one scoring window
+
+The development engine includes [the monitoring calculations](../packages/ml_framework/src/ml_framework/monitoring.py).
+Existing delivery imports remain available. With the two development wheels installed,
+use `summarize` when no earlier score distribution is needed.
+
+```python
+from datetime import UTC, datetime, timedelta
+from ml_framework.monitoring import Observation, Outcome, summarize
+
+start = datetime(2026, 1, 1, tzinfo=UTC)
+end = start + timedelta(days=1)
+rows = (Observation(key="a", scored_at=start, score=0.2, mature_at=end),)
+labels = (Outcome(key="a", scored_at=start, recorded_at=end, actual=1),)
+report = summarize(rows, labels, as_of=end)
+print(report.matched, round(report.brier, 2), report.bands[1].observed_rate)
+```
+
+Expect `1 0.64 1.0`. The score of 0.2 belongs in the second band. Its squared
+error is (0.2 − 1)². A single outcome cannot establish calibration. If the join
+fails, check the full scoring instant and key on both sides. Preserve earlier
+results when reviewing a later cutoff.

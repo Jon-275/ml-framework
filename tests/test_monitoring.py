@@ -82,3 +82,52 @@ def test_reject_submicrosecond_score_and_label_times(
     )
     with pytest.raises(ValueError, match="six fractional digits"):
         type(row).model_validate_json(raw)
+
+
+def test_delivery_preserves_previous_types_and_digest() -> None:
+    from ml_delivery import monitoring as old
+    from ml_framework import monitoring as engine
+
+    for name in ("Observation", "Outcome", "Band", "Diagnostics", "monitor"):
+        assert getattr(old, name) is getattr(engine, name)
+    prior = old.monitor(REFERENCE, CURRENT, LABELS, as_of=T + 5 * DAY)
+    assert prior.digest() == "4ea64db9dca6515adaab542d7a1c4f5466ee0d19d3e6630c9f0842c08aed214b"
+    assert engine.Diagnostics.model_validate_json(prior.model_dump_json()) == prior
+
+
+def test_single_window_counts_at_band_boundaries() -> None:
+    from ml_framework.monitoring import summarize
+
+    rows = tuple(point(i, s) for i, s in enumerate((0.0, 0.2, 0.4, 0.6, 0.8, 1.0)))
+    actual = tuple(label(i, i + 1, n) for i, n in enumerate((0, 1, 0, 1, 1, 0)))
+    result = summarize(rows, actual[::-1], as_of=T + 7 * DAY)
+    assert result.brier == pytest.approx((0 + 0.64 + 0.16 + 0.16 + 0.04 + 1) / 6)
+    assert [b.matched for b in result.bands] == [1, 1, 1, 1, 2]
+    assert [b.observed_rate for b in result.bands] == [0, 1, 0, 1, 0.5]
+    assert result.bands[-1].mean_score == 0.9
+    assert "reference" not in result.model_dump() and "secret" not in result.model_dump_json()
+
+
+def test_summary_recovery_and_refusals() -> None:
+    from ml_framework.monitoring import summarize
+
+    cutoff = T + 4 * DAY
+    early = summarize(CURRENT, LABELS, as_of=cutoff)
+    assert (early.current, early.matched, early.missing, early.immature) == (4, 1, 2, 1)
+    assert early.brier == 0 and early.bands[1].observed_rate is None
+    for rows, labels in (
+        ((), LABELS),
+        (CURRENT * 2, LABELS),
+        (CURRENT, LABELS * 2),
+        (CURRENT, (label(8, 9, 1),)),
+        (CURRENT, (label(0, 0, 0),)),
+        ((point(5, 0.5),), ()),
+        ((CURRENT[0].model_copy(update={"score": float("nan")}),), ()),
+    ):
+        with pytest.raises(ValueError):
+            summarize(rows, labels, as_of=cutoff)
+    late = summarize(CURRENT, LABELS, as_of=cutoff + DAY)
+    assert (late.matched, late.missing, late.immature) == (3, 1, 0)
+    assert late.brier == pytest.approx(0.85 / 3)
+    assert early == summarize(CURRENT, LABELS, as_of=cutoff)
+    assert summarize(CURRENT, (), as_of=cutoff).brier is None
