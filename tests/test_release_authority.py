@@ -518,6 +518,8 @@ def test_commit_reconciles_operation_and_reserved_keys(tmp_path: Path) -> None:
             "UPDATE release_events SET operation_id='another'",
             "UPDATE release_events SET binding='changed'",
             "INSERT INTO reserved_claims VALUES('extra','submit','other')",
+            "INSERT INTO reserved_claims SELECT 'extra','another',evidence "
+            "FROM reserved_claims LIMIT 1",
         ):
             with registry.journal._connect() as db:
                 db.execute(

@@ -21,7 +21,15 @@ uv run --locked ml-delivery --workspace work/my-forecast forecast-demo --series 
 uv run --locked ml-delivery --workspace work/my-forecast status --run-id day-ahead-autoets
 ```
 
-`forecast-demo` saves each contract it builds as `WORKSPACE/contracts/PREFIX-ALGORITHM.model.json`, and the policy as `WORKSPACE/contracts/electricity-forecast-accuracy-v1.policy.json`, so you can run one with `forecast-run`. The policy is sized to the demo's own panel: it scores series x windows x horizon rows (216 at the defaults), the promotion test needs at least 100 events, and the minimum gain is 0.05 MASE, about one bootstrap standard error there. At the defaults AutoARIMA (MASE 0.6807, gain 0.3162, lower bound 0.2199) and the pooled random forest (0.3237, gain 0.6731, bound 0.6486) are `eligible` against seasonal naive (0.9969); AutoETS (0.9984) retains. A smaller panel, such as 2 series x 2 windows x 24 hours = 96 rows, is refused with `FORECAST_DEMO_TOO_SMALL` before anything is saved. The demo's audit period is its horizon, so pass the same `--audit-steps`:
+`forecast-demo` saves each contract it builds as `WORKSPACE/contracts/PREFIX-ALGORITHM.model.json`, and the policy as `WORKSPACE/contracts/electricity-forecast-accuracy-v1.policy.json`, so you can run one with `forecast-run`. The policy is sized to the demo's own panel: it scores series x windows x horizon rows (216 at the defaults), the promotion test needs at least 100 events, and the minimum gain is 0.05 MASE, about one bootstrap standard error there. At the defaults AutoARIMA (MASE 0.6807, gain 0.3162, lower bound 0.2199) and the pooled random forest (0.3237, gain 0.6731, bound 0.6486) are `eligible` against seasonal naive (0.9969); AutoETS (0.9984) retains. A smaller panel, such as 2 series x 2 windows x 24 hours = 96 rows, is refused with `FORECAST_DEMO_TOO_SMALL` before anything is saved. To retry the refused example, use the three series and three windows above.
+
+Both runs have just three independent series. Increasing the horizon raises
+the scored rows from 216 to 1,512 and the reserved rows from 72 to 504.
+It adds no series. Before using a recommendation, [check independent support](roadmap/sampling.md#withhold-a-recommendation-on-sparse-evidence)
+and read `fit_warnings` for each model. The synthetic demo keeps its original
+decision rule.
+
+To replay the day-ahead model, match the audit period to its 24-hour horizon.
 
 ```sh
 uv run --locked ml-delivery --workspace work/my-forecast forecast-run --snapshot synthetic-panel-v1-3-1008-7-db --model work/my-forecast/contracts/day-ahead-autoets.model.json --policy work/my-forecast/contracts/electricity-forecast-accuracy-v1.policy.json --run-id day-ahead-autoets --audit-steps 24

@@ -143,5 +143,40 @@ class ProfileExample(ReviewedGuide):
             self.assertEqual({p.name: p.read_bytes() for p in pair.iterdir()}, before)
 
 
+class GuideVerifier(unittest.TestCase):
+    """Exercise refusal paths without building packages or executing guide content."""
+
+    def test_changed_commands_require_review(self) -> None:
+        """Reject prose that introduces even one extra command in a shell block."""
+        from scripts.check_guides import GUIDES, reviewed
+
+        for path, digest in GUIDES.items():
+            text = path.read_text()
+            reviewed(text, digest)
+            with self.assertRaises(ValueError):
+                reviewed(text.replace("```sh\n", "```sh\necho unexpected\n", 1), digest)
+
+    def test_empty_or_partial_run_cannot_pass(self) -> None:
+        """A successful process without its expected test count proves nothing."""
+        from scripts.check_guides import check_count
+
+        check_count("..\nRan 2 tests in 0.012s\n\nOK\n", 2)
+        for text in ("", "Ran 1 test in 0.012s\n\nOK", "Ran 2 tests in 0.002s\n\nOK (skipped=1)"):
+            with self.assertRaises(ValueError):
+                check_count(text, 2)
+
+    def test_bad_build_rejected_before_any_installed_code(self) -> None:
+        """An empty or stale installation must not fall back to the checkout."""
+        from scripts.check_guides import check_build
+
+        with TemporaryDirectory() as folder:
+            path = Path(folder)
+            with self.assertRaises((ValueError, FileNotFoundError)):
+                check_build(path)
+            (path / "inspection.json").write_text('{"revision":"unverified"}')
+            with self.assertRaises(ValueError):
+                check_build(path)
+
+
 if __name__ == "__main__":
     unittest.main()

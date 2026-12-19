@@ -179,3 +179,41 @@ def test_group_limits_cannot_override_gaps(size: int, overlap: bool) -> None:
             assert review_groups(
                 plan, rows, policy, policy.digest(), result.digest(), looks=1
             ).blockers
+
+
+@pytest.mark.parametrize(("limit", "blocked"), [(0.0, True), (1.0, False)])
+def test_large_shared_loss_cannot_hide_harm(limit: float, blocked: bool) -> None:
+    """Subtract paired observations before rounding either displayed loss."""
+    from ml_framework.group_assessment import GroupPolicy, review_groups
+
+    plan, rows = example()
+    members = tuple(
+        m.model_copy(update={"group": "small" if i % 6 < 3 else "large"})
+        for i, m in enumerate(plan.population)
+    )
+    plan = plan.model_copy(
+        update={
+            "population": members,
+            "metric": "mae",
+            "unit": "usd",
+            "required_groups": ("small", "large"),
+        }
+    )
+    rows = tuple(
+        r.model_copy(
+            update={
+                "actual": 0.0,
+                "candidate": 1e18 if i < 3 else 2.0 if i % 6 < 3 else 0.0,
+                "reference": 1e18 if i < 3 else 0.0 if i % 6 < 3 else 100.0,
+            }
+        )
+        for i, r in enumerate(rows)
+    )
+    policy = GroupPolicy(
+        plan_digest=plan.digest(), independent=True, limits=(("small", limit), ("large", 0.0))
+    )
+    result = compare(plan, rows)
+    assert not result.blockers
+    review = review_groups(plan, rows, policy, policy.digest(), result.digest(), looks=1)
+    assert review.report.groups[-1].gain == -1.0
+    assert bool(review.blockers) == blocked

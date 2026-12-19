@@ -19,8 +19,9 @@ Use a reviewed development checkout with Python 3.12 and uv. On macOS,
 install the OpenMP runtime with `brew install libomp`. Use a private local
 directory without credentials. From the repository root, run
 `uv sync --locked`. Stop if setup fails. Run the blocks for your chosen
-task in the same shell. The first and third tasks work in memory. The
-second writes a temporary workspace that you retain for inspection.
+task in the same shell. The prediction comparison and correction replay
+work in memory. Profiling, forecasting and recovery write local workspaces.
+Start each in a fresh directory and keep its files private.
 
 ## Compare two sets of predictions
 
@@ -146,7 +147,12 @@ See [historical evidence and replay](history.md#check-a-replay).
 
 ## Check fresh installations
 
-For release rehearsals, reuse the `inspection.json` printed by
+For 1.1.0rc1, follow the [installation and guide checks](roadmap/enhancements/install.md#exercise-the-installed-guides)
+for all five paths. See [the verification record](roadmap/enhancements/evidence.md)
+for tested revisions and [the interface guide](roadmap/interfaces.md#find-the-test-for-a-changed-call)
+for the tests behind each call.
+
+For just the two engine examples and the profiling commands, reuse the `inspection.json` printed by
 `.venv/bin/python scripts/verify_install.py` for the same revision.
 Use its absolute parent directory as `build` below. Each test runs
 with the installed interpreter. Use the reviewed test file from this checkout.

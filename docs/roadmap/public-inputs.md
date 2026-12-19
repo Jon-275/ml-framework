@@ -105,8 +105,11 @@ See the [M25c decision](pilots.md#application-dependencies).
 With the three verified files above, run
 `.venv/bin/python -m scripts.check_opportunities`. The second calculation
 uses integer percentage points and exact fractions for account-level Brier
-differences. It checks exclusions, calibration bins, both rankings, tie
-order, capacity and maturity against the example. A mismatch stops the run.
+differences. It checks exclusions, calibration bins, capacity, maturity and
+both rankings' aggregate counts against the example. Separately it compares
+the ranking function's selected IDs against the specified tie rule in memory.
+The aggregate report alone cannot identify a swap between tied non-events.
+A mismatch stops the run.
 Keep the input pins and reconcile the date and account filters first.
 
 At 100 slots, the four mature lists above gained −1, 11, 15 and 34 recorded

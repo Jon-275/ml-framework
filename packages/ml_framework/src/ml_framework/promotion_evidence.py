@@ -481,8 +481,7 @@ def review_forecast(
     elif (
         estimate.units != len(included)
         or estimate.events != candidate.expected_rows
-        or estimate.resamples != policy.bootstrap_resamples
-        or estimate.alpha != policy.alpha
+        or (estimate.alpha, estimate.resamples) != _settings(policy)
     ):
         raise ValueError("forecast gain support mismatch")
     elif any(
