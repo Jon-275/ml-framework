@@ -182,3 +182,43 @@ times concern delivery. The nested notice describes the job. For new deliveries,
 returned successfully. Older versions could mark a notice sent after an abnormal
 thread exit. Upgrading leaves those records unchanged. Check with the receiver
 before retrying an uncertain delivery.
+
+## Reopen after a worker exits
+
+Reopen the same trusted workspace with the approved notifier settings.
+Check `schedule-status`. Reconcile destination receipts by occurrence ID
+and notice receipts by notice ID. A pending notice may already have
+reached the receiver. Wait for claim expiry and retry eligibility.
+
+Run `devloop tasks verify --task worker-recovery` in the locked Python
+3.12 checkout. The [drill](../../tests/test_worker_recovery.py) ends only
+its own disposable child process. A local fake accepts a scheduled
+outbox job and another accepts notices. Each records calls separately
+from unique receipts. There are no external destinations or model changes.
+
+On December 19, 2026 UTC, all 20 cases passed at `883fb40`. One job was
+due at 09:00 UTC on January 1, 2026. A process exited before or after
+each of five commits. Each case reopened with either the original worker
+name or a replacement. The table shows final lease generation and number
+of distinct notice receipts in that order.
+
+| Interrupted commit | Before | After |
+| --- | --- | --- |
+| Claim the occurrence | 1 / 1 | 2 / 2 |
+| Record the destination effect | 2 / 2 | 2 / 2 |
+| Complete the job and queue its notice | 2 / 2 | 1 / 1 |
+| Record the receiver receipt | 1 / 1 | 1 / 1 |
+| Settle the delivered notice | 1 / 1 | 1 / 1 |
+
+Each abandoned claim remained running at 899 seconds. At 901 seconds
+it had failed with an expiry notice. The retry 120 seconds later
+rejected the original generation. An abandoned notice claim remained
+unchanged at 34 seconds and was reclaimed at 35 seconds.
+
+A committed destination effect with an unfinished job led to two calls
+for one occurrence. A receiver receipt without local settlement led
+to two sends of the same notice. Each run ended with one destination
+receipt, one successful job attempt and zero pending or dead notices.
+A later poll left both databases unchanged. These results depend on
+receivers deduplicating requests. They cannot establish exactly-once
+remote delivery or recovery after a power failure.
