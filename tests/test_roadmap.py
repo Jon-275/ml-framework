@@ -298,7 +298,7 @@ def test_real_publication_record() -> None:
         assert not any(stage[k] for k in ("receipt", "ci_seconds", "rounds"))
     final = releases[-1]
     assert final["receipt"] == "v1.0.0@ef80989fa6c68e02eb1071ba31c87224e9641c9a"
-    assert not final["included_in"] and int(final["ci_seconds"]) > 0 and final["rounds"] == "1"
+    assert not final["included_in"] and final["ci_seconds"] == "714" and final["rounds"] == "1"
     result = run(ROOT)
     assert result.returncode == 0
     assert result.stdout.count("Included in 1.0.0") == 9
