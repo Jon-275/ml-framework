@@ -77,7 +77,7 @@ def score_active(
                     raise ValueError("batch ID already pins different scoring inputs")
                 active = ActiveModel.model_validate_json(pin[1])
             else:
-                current = registry.active_in(conn, model_id)
+                current = registry.active(model_id, connection=conn)
                 if current is None:
                     raise ValueError("model has no active release")
                 active = current
