@@ -980,6 +980,22 @@
         "inference-readback"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "final-selection",
+      "title": "Verify one synthetic final access under interruption and retry",
+      "tier": 2,
+      "files": [
+        "tests/test_final_selection.py",
+        "docs/roadmap/search.md",
+        "docs/roadmap/tasks.csv",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q -m \"not network\" tests/test_final_selection.py tests/test_search_resume.py tests/test_assessment_engine.py tests/test_roadmap.py",
+      "depends_on": [
+        "bounded-search"
+      ],
+      "timeout": 3600
     }
   ]
 }
