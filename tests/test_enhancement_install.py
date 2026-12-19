@@ -60,3 +60,13 @@ def test_profile_conflicts(tmp_path: Path) -> None:
             assert check.installed(tmp_path) == {"pandas": "0"}
     with pytest.raises(ValueError):
         check.installed(tmp_path)
+
+
+@pytest.mark.parametrize("duplicate", ["Version: 2", "Name: other", "Version: 1", "Name: example"])
+def test_multiple_headers_withhold_inventory(tmp_path: Path, duplicate: str) -> None:
+    """Conflicting or repeated headers cannot pass as one exact installed pin."""
+    folder = tmp_path / "example-1.dist-info"
+    folder.mkdir()
+    (folder / "METADATA").write_text(f"Name: example\nVersion: 1\n{duplicate}\n")
+    with pytest.raises(ValueError, match="Ambiguous"):
+        check.installed(tmp_path)
