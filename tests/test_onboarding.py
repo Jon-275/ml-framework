@@ -1,6 +1,8 @@
 """Run the analyst examples under the synced environment or matching installed wheels."""
 
+import hashlib
 import json
+import re
 import subprocess
 import sys
 import unittest
@@ -18,10 +20,24 @@ ASSESSMENT = "eca989ae037fd44be17a0d73303b9ceb09d41d6003d2e1fe3ddbd644ec35e482"
 PREPARATION = "36d7e58cff952973df1fcddeea8661e3dc0251083ae191d822b8ce75c33a075c"
 
 
-class EngineExamples(unittest.TestCase):
+class ReviewedGuide(unittest.TestCase):
+    """Flag guide changes without executing Markdown as shell input."""
+
+    def setUp(self) -> None:
+        """Update the fingerprint only after rerunning the edited commands on both builds."""
+        blocks = re.findall(r"^```sh\n(.*?)^```$", GUIDE.read_text(), re.MULTILINE | re.DOTALL)
+        self.assertEqual(
+            hashlib.sha256("\0".join(blocks).encode()).hexdigest(),
+            "2dd99c14c841b7e6f2a0781b919c6f9afd483248088209ff869829bf55c04667",
+            "Onboarding commands changed. Verify each example on both clean builds.",
+        )
+
+
+class EngineExamples(ReviewedGuide):
     """The two Python examples need only the base engine installation."""
 
     def test_comparison(self) -> None:
+        """Reject a mismatched digest and reproduce the retained report."""
         self.assertIn(ASSESSMENT, GUIDE.read_text())
         plan, panel = example()
         with self.assertRaisesRegex(ValueError, "assessment digest mismatch"):
@@ -33,6 +49,7 @@ class EngineExamples(unittest.TestCase):
         )
 
     def test_history(self) -> None:
+        """Reopen the matching source and verify the original selected values."""
         self.assertIn(PREPARATION, GUIDE.read_text())
         key = ("west", "0042")
         start = datetime(2025, 1, 1, tzinfo=UTC)
@@ -74,10 +91,11 @@ class EngineExamples(unittest.TestCase):
         )
 
 
-class ProfileExample(unittest.TestCase):
+class ProfileExample(ReviewedGuide):
     """Exercise the installed command outside the source checkout."""
 
     def test_cli(self) -> None:
+        """Remove an unsupported grouping and retain both snapshot files."""
         self.assertIn("--group-by usage", GUIDE.read_text())
         with TemporaryDirectory(prefix="private example ") as folder:
             tool = Path(sys.executable).with_name("ml-delivery")
