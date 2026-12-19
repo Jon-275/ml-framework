@@ -163,7 +163,7 @@ uv run --locked python -m pytest -q tests/test_repeated_measures.py tests/test_a
 ```
 
 The local engineering review on December 19, 2026 UTC used the inputs above
-at revision `ffa823c`. All 101 focused tests passed. All 110 pairs matched.
+at revision `fa86aae`. All 102 focused tests passed. All 110 pairs matched.
 Equal weighting gave a reference loss of 1/11 USD and candidate loss of
 20/11 USD. The gain was −19/11 USD per entity. The row gain was +80/110
 USD because the longest history accounts for 100 of 110 observations.
