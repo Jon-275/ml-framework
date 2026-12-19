@@ -85,6 +85,73 @@ the result. Under the proposed alternative a positive mean entity gain favors th
 The example checks arithmetic and direction only. A population claim still requires an
 independent sampling design and replication. See the [sampling plan](sampling.md).
 
+## M27b · Reproduce the unequal-history study
+
+Check the M27a arithmetic on the original synthetic population. The primary
+measure is mean gain per entity in USD. The row mean is descriptive. Preserve
+the weighting, horizon, panel and all blockers even when the signs disagree.
+
+### Frozen inputs
+
+Use the [assessment fixture](../../tests/test_assessment_engine.py) named
+`test_equal_entity_weight_can_reverse_the_sign`. For i from 0 through 109,
+pair key kᵢ with entity uₘ where m is the smaller of i and 10. Group every row
+under `all`. The decision and availability time is January 1, 2025 at 00:00 UTC.
+The outcome time is January 2 at 00:00 UTC plus i seconds. Maturity is January
+3 at 00:00 UTC. Use the entity split with training entity `previous`, a January 1
+training cutoff and a January 21 review at midnight UTC. Keep the example
+model, baseline and snapshot. Require at least 10 rows, 5 entities, 3 units
+per required group and a gain of 0.01 USD.
+
+Actuals are zero. On the first ten rows, candidate and reference predictions
+are 2 and 0. On the other 100 they are 0 and 1. Require 110 complete pairs,
+11 entities, 11 units in `all` and zero in the required group `absent`. Stop
+on changed identities, reassignment, missing or extra data, duplicates or
+a changed roster. Restore frozen order after checking each pair.
+
+### Independent calculations
+
+Subtract candidate absolute error from reference absolute error. The equal
+entity estimate is (10 × −2 + 1) / 11 = −19/11. Weighting rows instead gives
+(10 × −2 + 100) / 110 = +80/110. Keep both signs.
+
+Draw 11 entities with replacement, keeping each history together. If the long
+history appears k times, entity gain is (3k − 22) / 11 and row gain is
+(102k − 22) / (99k + 11). The lowest possible value is −2. Its probability
+is (10/11)¹¹, greater than 5%, so the exact fifth percentile is −2.
+Check the seeded, finite estimates separately. Each calculation uses 1,000
+draws and a one-sided 5% lower tail.
+
+| Calculation | Entity order and random stream | Lower bound |
+| --- | --- | --- |
+| Assessment | Lexical entity ID order, PCG64 seed 7 | 50th smallest draw |
+| Promotion | First appearance in the frozen roster, PCG64 with the study seed below | Linear interpolation between draws 50 and 51 in ascending order, capped at the point estimate |
+
+The promotion seed is the unsigned integer represented by the first 16 hex
+digits of the project digest of `{"bootstrap":{"study":"unequal-history"}}`.
+Use exact fractions and multiplicities in the reference calculation. Shared
+draw streams test arithmetic. They establish no coverage guarantee.
+
+### Acceptance and refusal
+
+Require finite estimates and bounds within absolute error 1e−12 of the
+reference, zero relative tolerance and exact counts. Require 1,000 usable
+promotion draws with no exclusions. Distinguish configured assessment draws
+from those counted independently. Preserve both assessment blockers
+`insufficient group absent` and `gain not established`.
+
+The experimental interval must refuse the 11-cluster panel with
+`insufficient clusters`, zero attempts and neither estimate. Check
+`unknown` and `common_shock` separately on a 30-cluster control for
+`unsupported dependence`. Keep the original panel unchanged.
+
+Removing k0 leaves 109 submitted and matched pairs out of 110. Replacing
+k0 with another k1 keeps 110 submissions but only 109 distinct matches.
+Report both the missing and repeated pair. Refuse reassignment of k0 to
+u10 and removal of k0 from both the plan and submissions. Never average
+a shortened panel. Also reject changes to values, dates or method. Retain discrepancies and investigate against the
+original design before replay. M27c requires separate independent review.
+
 ## Run the examples
 
 ```sh
