@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
@@ -30,6 +30,7 @@ from ml_contracts import (
     ForecastEvaluationRecord,
     GainEstimate,
     ModelContract,
+    PromotionDecision,
     PromotionPolicy,
     assess_candidate,
     canonical_digest,
@@ -326,7 +327,110 @@ def _seed_material(candidate: Evidence, reference: Evidence) -> JsonValue:
     }
 
 
-def _reserved_review(
+@dataclass(frozen=True)
+class _Comparison:
+    """A rescored pair and its uncertainty, without release or write authority."""
+
+    candidate: Evidence
+    reference: Evidence
+    gain: GainEstimate | None
+
+    def decide(self, policy: PromotionPolicy) -> PromotionDecision:
+        """Apply the shared policy only after both sides have been verified."""
+        return assess_candidate(
+            policy, self.candidate, self.reference, decided_at=datetime.now(UTC), gain=self.gain
+        )
+
+
+def _validation_evidence(
+    workspace: Path,
+    model: ModelContract,
+    policy: PromotionPolicy,
+    result: Result,
+    frame: pd.DataFrame,
+    incumbent: Release | None,
+) -> tuple[_Comparison, DatasetSplit | None]:
+    """Verify the frozen reference and reconstruct the pair on the validation panel."""
+    split: DatasetSplit | None = None
+    tested = policy.schema_version == "0.2.0" and policy.mode == "automatic"
+    if tested:
+        assert result.baseline is not None
+        expected = (
+            incumbent.model.activation_baseline() if incumbent else result.baseline.artifact_sha256
+        )
+        if model.activation_baseline() != expected:
+            raise FrozenReferenceMismatch(
+                "Activation blocked. Frozen baseline does not match the reference."
+            )
+    if incumbent and (
+        incumbent.model.dataset.digest() != model.dataset.digest()
+        or incumbent.model.algorithm.task != model.algorithm.task
+    ):
+        raise ValueError("incumbent schema/task does not match candidate")
+    assert result.candidate is not None and result.baseline is not None
+    candidate: Evidence
+    reference: Evidence
+    gain: GainEstimate | None = None
+    if isinstance(result, ForecastRunResult):
+        candidate, candidate_errors = _forecast_evidence(
+            workspace, result, model, result.candidate.artifact_sha256, result.candidate
+        )
+        source = incumbent.evaluation if incumbent else result.baseline
+        if not isinstance(source, ForecastEvaluationRecord):
+            raise ValueError("incumbent is not forecast evidence")
+        reference, reference_errors = _forecast_evidence(
+            workspace,
+            result,
+            model,
+            incumbent.artifact_sha256 if incumbent else result.baseline.artifact_sha256,
+            source,
+        )
+        if tested:
+            if list(candidate_errors.index) != list(reference_errors.index):
+                raise ValueError("candidate and incumbent forecast different series")
+            gain = forecast_gain(
+                policy,
+                candidate_errors.to_numpy(dtype=np.float64),
+                reference_errors.to_numpy(dtype=np.float64),
+                candidate.expected_rows,
+                _seed_material(candidate, reference),
+            )
+    else:
+        if not isinstance(result.candidate, EvaluationRecord) or not isinstance(
+            result.baseline, EvaluationRecord
+        ):
+            raise ValueError("invalid tabular evidence")
+        split = split_dataset(frame, model.dataset)
+        candidate, observed, candidate_values = _tabular_evidence(
+            workspace, model, result.candidate, split, result.candidate.artifact_sha256
+        )
+        reference, _, reference_values = _tabular_evidence(
+            workspace,
+            model,
+            result.candidate,
+            split,
+            incumbent.artifact_sha256 if incumbent else result.baseline.artifact_sha256,
+            incumbent,
+        )
+        if tested:
+            gain = tabular_gain(
+                policy,
+                observed,
+                candidate_values,
+                reference_values,
+                _seed_material(candidate, reference),
+                entities=entity_keys(split.validation, model.dataset.entity_columns),
+            )
+    if not np.isclose(candidate.score, result.candidate.score, rtol=1e-10, atol=1e-12):
+        raise ValueError("saved candidate metric does not match recomputed score")
+    if incumbent is None and not np.isclose(
+        reference.score, result.baseline.score, rtol=1e-10, atol=1e-12
+    ):
+        raise ValueError("saved baseline metric does not match recomputed score")
+    return _Comparison(candidate, reference, gain), split
+
+
+def _reserved_evidence(
     workspace: Path,
     model: ModelContract,
     policy: PromotionPolicy,
@@ -334,8 +438,8 @@ def _reserved_review(
     candidate: EvaluationRecord,
     reference: EvaluationRecord,
     incumbent: Release | None,
-) -> tuple[ReservedReview | UndefinedReview, tuple[str, ...]]:
-    """Test unchanged artifacts once on the reserved rows after validation succeeds."""
+) -> tuple[_Comparison | UndefinedReview, tuple[str, ...]]:
+    """Collect scores and membership without committing any reserved observations."""
     spec = model.dataset
     frame = split.test
     row_keys = keys(frame, spec)
@@ -401,15 +505,93 @@ def _reserved_review(
         _seed_material(challenger, baseline),
         entities=entity_keys(frame, spec.entity_columns),
     )
-    decision = assess_candidate(
-        policy, challenger, baseline, decided_at=datetime.now(UTC), gain=gain
+    return _Comparison(challenger, baseline, gain), claims
+
+
+def _reserved_review(
+    workspace: Path,
+    model: ModelContract,
+    policy: PromotionPolicy,
+    split: DatasetSplit,
+    candidate: EvaluationRecord,
+    reference: EvaluationRecord,
+    incumbent: Release | None,
+) -> tuple[ReservedReview | UndefinedReview, tuple[str, ...]]:
+    """Test unchanged artifacts once on the reserved rows after validation succeeds."""
+    comparison, claims = _reserved_evidence(
+        workspace, model, policy, split, candidate, reference, incumbent
     )
+    if isinstance(comparison, UndefinedReview):
+        return comparison, claims
+    assert isinstance(comparison.candidate, EvaluationRecord)
+    assert isinstance(comparison.reference, EvaluationRecord)
     return ReservedReview(
-        candidate=challenger,
-        reference=baseline,
-        decision=decision,
+        candidate=comparison.candidate,
+        reference=comparison.reference,
+        decision=comparison.decide(policy),
         membership=canonical_digest([*sorted(claims)]),
     ), claims
+
+
+def _review_promotion(
+    workspace: Path,
+    model: ModelContract,
+    policy: PromotionPolicy,
+    result: Result,
+    frame: pd.DataFrame,
+    operation_id: str,
+    active: ActiveModel | None,
+    incumbent: Release | None,
+) -> tuple[ReleaseReceipt, tuple[str, ...]]:
+    """Propose a receipt and claims under the caller's locks after authority checks.
+
+    Only promote_run submits this proposal to the registry. A positive decision
+    here cannot spend approval, consume a panel or change the active generation.
+    """
+    validation, split = _validation_evidence(workspace, model, policy, result, frame, incumbent)
+    candidate, reference = validation.candidate, validation.reference
+    decision = validation.decide(policy)
+    release_id = canonical_digest({"run": result.digest(), "evaluation": candidate.digest()})
+    release = Release(
+        release_id=release_id,
+        model=model,
+        snapshot_id=result.snapshot.snapshot_id,
+        artifact_sha256=candidate.artifact_sha256,
+        evaluation=candidate,
+        serving_mode="frozen-origin-selector-v1"
+        if model.algorithm.task == "forecasting"
+        else "frozen-tabular",
+    )
+    activated = decision.status == "eligible"
+    holdout = None
+    claims: tuple[str, ...] = ()
+    if activated and model.lifecycle == "active" and isinstance(candidate, EvaluationRecord):
+        assert isinstance(reference, EvaluationRecord) and split is not None
+        holdout, claims = _reserved_review(
+            workspace, model, policy, split, candidate, reference, incumbent
+        )
+        activated = holdout.decision.status == "eligible"
+    after = (
+        ActiveModel(
+            model_id=model.model_id,
+            generation=(active.generation if active else 0) + 1,
+            release_id=release_id,
+            predecessor_id=active.release_id if active else None,
+        )
+        if activated
+        else active
+    )
+    receipt = ReleaseReceipt(
+        operation_id=operation_id,
+        action="comparison",
+        decision=decision,
+        active=after,
+        activated=activated,
+        candidate=release,
+        reference_evaluation=reference,
+        holdout=holdout,
+    )
+    return receipt, claims
 
 
 def proposed_change(
@@ -551,125 +733,8 @@ def promote_run(
         incumbent = (
             registry.authorized_release(model.model_id, active.release_id) if active else None
         )
-        if policy.mode == "automatic" and policy.schema_version == "0.2.0":
-            assert result.baseline is not None
-            expected = (
-                incumbent.model.activation_baseline()
-                if incumbent
-                else result.baseline.artifact_sha256
-            )
-            if model.activation_baseline() != expected:
-                raise FrozenReferenceMismatch(
-                    "Activation blocked. Frozen baseline does not match the reference."
-                )
-        if incumbent and (
-            incumbent.model.dataset.digest() != model.dataset.digest()
-            or incumbent.model.algorithm.task != model.algorithm.task
-        ):
-            raise ValueError("incumbent schema/task does not match candidate")
-        assert result.candidate is not None and result.baseline is not None
-        candidate: Evidence
-        reference: Evidence
-        tested = policy.schema_version == "0.2.0" and policy.mode == "automatic"
-        gain: GainEstimate | None = None
-        if isinstance(result, ForecastRunResult):
-            candidate, candidate_errors = _forecast_evidence(
-                workspace, result, model, result.candidate.artifact_sha256, result.candidate
-            )
-            source = incumbent.evaluation if incumbent else result.baseline
-            if not isinstance(source, ForecastEvaluationRecord):
-                raise ValueError("incumbent is not forecast evidence")
-            reference, reference_errors = _forecast_evidence(
-                workspace,
-                result,
-                model,
-                incumbent.artifact_sha256 if incumbent else result.baseline.artifact_sha256,
-                source,
-            )
-            if tested:
-                if list(candidate_errors.index) != list(reference_errors.index):
-                    raise ValueError("candidate and incumbent forecast different series")
-                gain = forecast_gain(
-                    policy,
-                    candidate_errors.to_numpy(dtype=np.float64),
-                    reference_errors.to_numpy(dtype=np.float64),
-                    candidate.expected_rows,
-                    _seed_material(candidate, reference),
-                )
-        else:
-            if not isinstance(result.candidate, EvaluationRecord) or not isinstance(
-                result.baseline, EvaluationRecord
-            ):
-                raise ValueError("invalid tabular evidence")
-            split = split_dataset(frame, model.dataset)
-            candidate, observed, candidate_values = _tabular_evidence(
-                workspace, model, result.candidate, split, result.candidate.artifact_sha256
-            )
-            reference, _, reference_values = _tabular_evidence(
-                workspace,
-                model,
-                result.candidate,
-                split,
-                incumbent.artifact_sha256 if incumbent else result.baseline.artifact_sha256,
-                incumbent,
-            )
-            if tested:
-                gain = tabular_gain(
-                    policy,
-                    observed,
-                    candidate_values,
-                    reference_values,
-                    _seed_material(candidate, reference),
-                    entities=entity_keys(split.validation, model.dataset.entity_columns),
-                )
-        if not np.isclose(candidate.score, result.candidate.score, rtol=1e-10, atol=1e-12):
-            raise ValueError("saved candidate metric does not match recomputed score")
-        if incumbent is None and not np.isclose(
-            reference.score, result.baseline.score, rtol=1e-10, atol=1e-12
-        ):
-            raise ValueError("saved baseline metric does not match recomputed score")
-        decision = assess_candidate(
-            policy, candidate, reference, decided_at=datetime.now(UTC), gain=gain
-        )
-        release_id = canonical_digest({"run": result.digest(), "evaluation": candidate.digest()})
-        release = Release(
-            release_id=release_id,
-            model=model,
-            snapshot_id=result.snapshot.snapshot_id,
-            artifact_sha256=candidate.artifact_sha256,
-            evaluation=candidate,
-            serving_mode="frozen-origin-selector-v1"
-            if model.algorithm.task == "forecasting"
-            else "frozen-tabular",
-        )
-        activated = decision.status == "eligible"
-        holdout = None
-        claims: tuple[str, ...] = ()
-        if activated and model.lifecycle == "active" and isinstance(candidate, EvaluationRecord):
-            assert isinstance(reference, EvaluationRecord)
-            holdout, claims = _reserved_review(
-                workspace, model, policy, split, candidate, reference, incumbent
-            )
-            activated = holdout.decision.status == "eligible"
-        after = (
-            ActiveModel(
-                model_id=model.model_id,
-                generation=(active.generation if active else 0) + 1,
-                release_id=release_id,
-                predecessor_id=active.release_id if active else None,
-            )
-            if activated
-            else active
-        )
-        receipt = ReleaseReceipt(
-            operation_id=operation_id,
-            action="comparison",
-            decision=decision,
-            active=after,
-            activated=activated,
-            candidate=release,
-            reference_evaluation=reference,
-            holdout=holdout,
+        receipt, claims = _review_promotion(
+            workspace, model, policy, result, frame, operation_id, active, incumbent
         )
         return registry._commit(
             receipt,
