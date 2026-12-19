@@ -1463,13 +1463,19 @@ def build_with_factory(algorithm_id: str, task: str, spec: Any, dataset: Any) ->
     binary training does) needs ``predict_proba`` too.
 
     Raises:
-        ValueError: No factory is registered for that id and task.
+        ValueError: No factory is registered for that id and task, or the
+            supplied tabular dataset fails contract validation.
         TypeError: The factory returned something the task cannot use.
     """
     algorithm, resolved = resolve(algorithm_id, task)
     factory = algorithm.factories.get(resolved)
     if factory is None:
         raise ValueError(f"{algorithm.id} {resolved} has no registered factory")
+    if resolved in TABULAR_TASKS and dataset is not None:
+        # A custom factory can bypass the built-in preprocessor entirely.
+        from .preprocessing import validated_training_dataset
+
+        dataset = validated_training_dataset(dataset)
     model = factory(spec, dataset)
     needed = list(_TASK_METHODS[resolved])
     for capability in getattr(spec, "capabilities", ()):
