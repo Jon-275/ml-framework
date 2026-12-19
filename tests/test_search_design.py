@@ -93,6 +93,8 @@ def prepare(source: Development, folds: tuple[Fold, ...] = FOLDS) -> Trial:
     panel = pd.DataFrame(
         [source.read(int(i)) for i in outer.train.period], columns=["at", "x", "y"]
     )
+    if panel["at"].tolist() != outer.train["at"].tolist():
+        raise ValueError("changed development keys or order")
     if (
         table_digest(panel, DATA)
         != "a0ff4edd4efa1d257c831d5d529578b669a709380b60361e37c13823280ec574"
@@ -197,6 +199,14 @@ def test_frozen_search() -> None:
     score = Pipeline.predict
     observations: list[tuple[tuple[int, ...], list[float]]] = []
 
+    trial = prepare(source)
+    by_candidate: dict[int, Errors] = {}
+
+    def recorded(ordinal: int, remaining: Clock) -> Errors:
+        errors = trial(ordinal, remaining)
+        by_candidate[ordinal] = errors.copy()
+        return errors
+
     def observe_predictions(model: Pipeline, rows: pd.DataFrame) -> object:
         assert rows.columns.tolist() == ["x"]
         values = score(model, rows)
@@ -215,7 +225,7 @@ def test_frozen_search() -> None:
         patch.object(Pipeline, "fit", observe),
         patch.object(Pipeline, "predict", observe_predictions),
     ):
-        attempts = dispatch(prepare(source), monotonic)
+        attempts = dispatch(recorded, monotonic)
     assert source.reads == list(range(11))
     assert trace == [train for _ in ALPHAS for train, _ in FOLDS]
     assert [a.state for a in attempts] == ["completed"] * 3
@@ -224,6 +234,9 @@ def test_frozen_search() -> None:
     assert sum(baseline) / 6 == 5.25
     for attempt, alpha in zip(attempts, ALPHAS, strict=True):
         expected = []
+        errors = by_candidate[attempt.ordinal]
+        assert tuple(key for key, _ in errors) == SCORED
+        keyed = dict(errors)
         for fold_index, (train, valid) in enumerate(FOLDS):
             observed = observations[2 * attempt.ordinal + fold_index][1]
             n = len(train)
@@ -231,7 +244,7 @@ def test_frozen_search() -> None:
             for i, actual in zip(valid, observed, strict=True):
                 prediction = mean + (i - mean) * n / (n + alpha)
                 assert actual == pytest.approx(prediction, abs=1e-12, rel=0)
-                assert abs(i - actual) == pytest.approx(abs(i - prediction), abs=1e-12, rel=0)
+                assert keyed[i] == pytest.approx(abs(i - prediction), abs=1e-12, rel=0)
                 expected.append(abs(i - prediction))
         assert attempt.score == pytest.approx(sum(expected) / 6, abs=1e-12, rel=0)
     assert select(attempts) == 1
@@ -331,3 +344,14 @@ def test_elapsed_budget_refuses_later_folds_and_candidates() -> None:
     assert attempts == [Attempt(0, "timed out")]
     assert score.call_count == 0 and select(attempts) is None
     assert source.reads == list(range(11))
+
+
+def test_swapped_source_rows_cannot_move_the_fold_boundary() -> None:
+    """The content digest sorts by key. Selection by position also requires exact order."""
+
+    class Swapped(Development):
+        def read(self, period: int) -> tuple[datetime, float, float]:
+            return super().read({0: 10, 10: 0}.get(period, period))
+
+    with pytest.raises(ValueError, match="development keys"):
+        prepare(Swapped())
