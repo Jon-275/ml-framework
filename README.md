@@ -36,6 +36,9 @@ review before anyone uses it to change a decision.
 - [Explore the model and policy examples](models/)
 - [Call the framework from Python](examples/binary_demo.py)
 
+For maintainers, the [engine architecture review](docs/engine-review.md) covers use cases,
+quality, measured limits and a staged refactor across the five distributions.
+
 ## Package ownership
 
 | Package | Responsibility |
