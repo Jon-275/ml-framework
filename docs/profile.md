@@ -121,3 +121,60 @@ exception now counts all 1,003 detected problems. Failed freezes retain the
 `SNAPSHOT_NOT_FOUND` and `MISSING_DEPENDENCY` codes without revealing paths.
 
 Continue with [the offline model and export](import-and-export.md). Keep final outcomes sealed until the release review.
+
+## Facilitate a first run
+
+This draft protocol is for the facilitator. M06c still needs an analyst
+unfamiliar with the fixtures. Agree on the permitted guides, help, time
+limit, stopping rule and private record before the session. Confirm prior
+exposure and use a fresh exercise for each participant.
+
+In a trusted, private checkout with the locked environment, choose an
+unused directory under an existing parent.
+
+```sh
+mkdir -p work
+uv run --locked python examples/prepare_analyst_review.py work/analyst-trial
+```
+
+If setup fails, withhold the entire folder and retry at a new path. Keep
+the template, setup code, tests and `key.json` with the facilitator. The
+key records the seed, blocked filename and SHA-256 of each participant
+file. Check all eight hashes against a separate copy of `participant`
+before handing it over. Withhold the copy on any difference or extra file.
+
+Give the analyst only that copy, the agreed aids and this brief.
+
+> In a new private workspace, inspect A.csv and B.csv against
+> renewal-review/fields.json. Record whether each can be used and why.
+> Report any problems to the facilitator. Keep both extracts intact.
+> If a file passes, freeze it, profile the training data for classification,
+> run the supplied renewal model and policy, then export the scores for
+> local review. Verify the keys, split and files. Explain the limits on use.
+> Stop if you cannot proceed safely.
+
+For command examples, see [CSV intake and export](import-and-export.md).
+Use the supplied decision directory for `d`, skip `init` and specify each
+actual CSV with `--input`. Use the profile command above after freezing.
+
+Start the clock at the first inspection. Record each decision and reason
+before feedback. Stop at verified export or the agreed stopping point.
+Log the date, participant code, revision, aids, elapsed time, mistakes,
+help, corrections, retries and unresolved issues, including failed attempts.
+Keep the original record and the supporting reports with the facilitator.
+
+### Check the result privately
+
+Both inspections return success. One file exceeds the session control by
+one. Its `total_mismatch` at row 0 blocks the whole file despite zero rejected
+rows. Verify the analyst identified that file independently. The other
+file should produce 1,600 distinct keys, 960 training rows, 320 validation
+rows, 320 audit rows and no purged rows. Compare the split digest across
+profile, run and export. Match every exported key to its input and verify
+both file hashes in the manifest. The export grants no authority to act.
+
+On December 19, 2026 UTC, the [automated rehearsal](../tests/test_analyst_exercise.py)
+at `26e70b5` verified both assignments through export, refusal of a blocked
+freeze, interrupted setup and retries. Repeat with
+`devloop tasks verify --task analyst-exercise`. No human timing or independent
+readback has been recorded.
