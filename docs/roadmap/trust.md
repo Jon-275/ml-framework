@@ -109,7 +109,7 @@ A new worker delivered the same notice ID after the simulated retry delay.
 
 Keep dependency names private. An `inspect` or `export` grant still releases
 only cohort counts. An authenticated reader needs a separate `inventory`
-request and matching operator grant for the same stopped copy, reader,
+request and matching `InventoryGrant` from `ml_delivery.review_access` for the same stopped copy, reader,
 purpose, receipt and deadlines. Use the
 [training inventory procedure](storage.md#retain-the-training-environment)
 to retain the original evidence.

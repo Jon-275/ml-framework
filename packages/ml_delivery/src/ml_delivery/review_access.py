@@ -26,6 +26,12 @@ class Grant:
     allowed: Request
     expires: datetime
     retain_until: datetime
+
+
+@dataclass(frozen=True)
+class InventoryGrant(Grant):
+    """Separate inventory review permission with optional independent pins."""
+
     attempt_inventory_digest: str | None = field(default=None, kw_only=True)
     qualified_inventory_digest: str | None = field(default=None, kw_only=True)
 
@@ -56,7 +62,7 @@ def _valid(request: Request) -> bool:
 def _authorize(grant: Grant, request: Request, now: datetime, actions: tuple[str, ...]) -> Path:
     """Check the grant and action before opening the copy or inspecting this environment."""
     if not (
-        type(grant) is Grant
+        type(grant) in (Grant, InventoryGrant)
         and _valid(request)
         and _valid(grant.allowed)
         and grant.allowed == request
@@ -68,7 +74,9 @@ def _authorize(grant: Grant, request: Request, now: datetime, actions: tuple[str
         and now < min(grant.expires, grant.retain_until)
     ):
         raise PermissionError("Access denied. Check the reader, purpose, receipt and deadlines.")
-    if request.action == "inventory":
+    if type(grant) is InventoryGrant:
+        if request.action != "inventory":
+            raise PermissionError("An inventory grant is limited to inventory review.")
         for digest in (grant.attempt_inventory_digest, grant.qualified_inventory_digest):
             if digest is not None and (
                 type(digest) is not str or not re.fullmatch("[0-9a-f]{64}", digest)
@@ -105,6 +113,8 @@ def review(grant: Grant, request: Request, now: datetime) -> dict[str, int]:
 
 def review_inventory(grant: Grant, request: Request, now: datetime) -> InventoryReview:
     """Disclose dependency changes only for an independent, current inventory grant."""
+    if type(grant) is not InventoryGrant:
+        raise PermissionError("An inventory grant is required.")
     root = _authorize(grant, request, now, ("inventory",))
     return inspect_inventory(
         root,
