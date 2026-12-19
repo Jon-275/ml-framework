@@ -83,6 +83,7 @@ def run_tabular(
     run_id: str,
     policy: PromotionPolicy | None = None,
 ) -> TabularRunResult:
+    """Fit or reuse a tabular model and return the recorded validation evidence."""
     identity = RunIdentity(run_id=run_id, snapshot_id=snapshot_id)
     contract = contract.submitted_copy()
     task = contract.algorithm.task

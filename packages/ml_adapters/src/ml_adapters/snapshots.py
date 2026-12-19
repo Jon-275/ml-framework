@@ -180,6 +180,8 @@ def replace_source(database: Path, table: str, frame: pd.DataFrame, spec: Datase
 
 
 class SnapshotStore:
+    """Freeze and read immutable input snapshots under a local directory."""
+
     def __init__(self, root: Path):
         self.root = root.resolve()
         self.root.mkdir(parents=True, exist_ok=True)
