@@ -406,6 +406,27 @@ class SchedulerStatus(TypedDict):
     notices: dict[str, object]
 
 
+@dataclass(frozen=True, repr=False)
+class PlannedOccurrence:
+    """One candidate at its observed attempt count. The journal owns its definition."""
+
+    occurrence_id: str
+    schedule_id: str
+    due: datetime
+    attempts: int
+    config_digest: str
+
+
+@dataclass(frozen=True, repr=False)
+class SchedulePlan:
+    """An in-memory selection scoped to a local workspace, without leases or job config."""
+
+    workspace: Path
+    at: datetime
+    schedule_id: str | None
+    items: tuple[PlannedOccurrence, ...]
+
+
 class Scheduler:
     """Run due schedule occurrences as leased, backed-off, gated jobs with durable notices."""
 
@@ -691,6 +712,7 @@ class Scheduler:
         notice_id: str | None = None,
         *,
         queue: bool = True,
+        batch: list[str] | None = None,
     ) -> str:
         """Store ``notice`` as pending in the caller's transaction; queue it for sending.
 
@@ -706,7 +728,7 @@ class Scheduler:
             [key, _stamp(self._now()), stored.model_dump_json()],
         ).rowcount
         if inserted and queue:
-            self._queued.append(key)
+            (self._queued if batch is None else batch).append(key)
         return key
 
     def _publish(self, notice: RetrainingNotice, notice_id: str | None = None) -> str | None:
@@ -834,7 +856,7 @@ class Scheduler:
 
     # -- planning ----------------------------------------------------------
 
-    def _sweep_lapsed(self, conn: sqlite3.Connection, now: datetime) -> None:
+    def _sweep_lapsed(self, conn: sqlite3.Connection, now: datetime, batch: list[str]) -> None:
         """Fail every running occurrence whose lease has lapsed, with backoff, and record notices.
 
         A row with no lease (written before leases existed) counts as lapsed.
@@ -890,9 +912,10 @@ class Scheduler:
                         + ("no attempts left" if exhausted else "another worker may take over")
                     ),
                 ),
+                batch=batch,
             )
 
-    def _plan(self, at: datetime, selected_id: str | None = None) -> None:
+    def _plan(self, at: datetime, selected_id: str | None = None) -> list[str]:
         """Record each occurrence due by ``at``, coalescing missed ones; sweep lapsed leases.
 
         Each schedule plans inside its own savepoint: one whose stored config
@@ -902,9 +925,10 @@ class Scheduler:
         """
         now = self._now()
         wall = _stamp(now)
+        batch: list[str] = []
         with self.journal._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            self._sweep_lapsed(conn, now)
+            self._sweep_lapsed(conn, now, batch)
             for schedule_id, config, config_digest, next_text in conn.execute(
                 (
                     "SELECT schedule_id,config,config_digest,next_due FROM schedules "
@@ -915,6 +939,8 @@ class Scheduler:
                 conn.execute("SAVEPOINT plan_schedule")
                 try:
                     self._plan_one(conn, schedule_id, config, next_text, at, wall)
+                except sqlite3.Error:
+                    raise
                 except Exception as error:  # one bad schedule must not stop the others
                     conn.execute("ROLLBACK TO plan_schedule")
                     text = safe_text(error)
@@ -930,13 +956,14 @@ class Scheduler:
                                 f"{text}; fix it and replace it with schedule-add --replace"
                             ),
                         ),
+                        batch=batch,
                         notice_id="ntc-invalid-"
                         + canonical_digest(
                             {"schedule": schedule_id, "config": config_digest, "error": text}
                         )[:32],
                     )
                 conn.execute("RELEASE plan_schedule")
-        self._send_queued()
+        return batch
 
     def _plan_one(
         self,
@@ -1004,26 +1031,40 @@ class Scheduler:
 
     # -- leases --------------------------------------------------------------
 
-    def _claim(self, key: str, spec: Schedule) -> Lease | None:
-        """Lease occurrence ``key`` for this worker, or ``None`` when it is not runnable now.
-
-        Not runnable: another worker holds it, it is finished or exhausted, or
-        its backoff has not elapsed. The claim is one write transaction that
-        compares and sets the attempt number, so two workers cannot both win,
-        and draws the lease's generation in that same transaction.
-        """
-        now = self._now()
-        seconds = spec.retraining.lease_seconds
+    def _claim(self, item: PlannedOccurrence, plan: SchedulePlan) -> tuple[Lease, Schedule] | None:
+        """Recheck authority, definition and retry eligibility before spending a generation."""
+        key = item.occurrence_id
         with self.journal._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
-                "SELECT schedule_id,state,attempts,next_attempt_at FROM occurrences "
-                "WHERE occurrence_id=?",
-                [key],
+                "SELECT o.schedule_id,o.state,o.attempts,o.next_attempt_at,o.config "
+                "FROM occurrences o JOIN schedules s USING(schedule_id) "
+                "WHERE o.occurrence_id=? AND o.schedule_id=? AND o.attempts=? "
+                "AND o.due_at=? AND o.due_at<=? AND (? IS NULL OR o.schedule_id=?) "
+                "AND s.enabled=1 AND s.config_digest=? AND o.config=s.config",
+                [
+                    key,
+                    item.schedule_id,
+                    item.attempts,
+                    _stamp(item.due),
+                    _stamp(plan.at),
+                    plan.schedule_id,
+                    plan.schedule_id,
+                    item.config_digest,
+                ],
             ).fetchone()
             if row is None:
                 return None
-            schedule_id, state, attempts, next_attempt = row
+            schedule_id, state, attempts, next_attempt, config = row
+            try:
+                spec = load_schedule(config)
+            except Exception as error:
+                logger.error("occurrence %s does not load: %s", key, safe_text(error))
+                return None
+            if spec.schedule_id != schedule_id:
+                raise ValueError("stored schedule identity mismatch")
+            now = self._now()
+            seconds = spec.retraining.lease_seconds
             if state not in ("pending", "failed") or attempts >= spec.retraining.max_attempts:
                 return None
             if next_attempt is not None and datetime.fromisoformat(next_attempt) > now:
@@ -1053,7 +1094,7 @@ class Scheduler:
                 "VALUES (?,?,?,'running',?)",
                 [key, number, _stamp(now), self.worker_id],
             )
-        return Lease(key, schedule_id, number, self.worker_id, seconds, generation, now)
+        return Lease(key, schedule_id, number, self.worker_id, seconds, generation, now), spec
 
     def _renew(self, lease: Lease) -> bool:
         """Extend ``lease`` by its length from now; false when it is no longer this worker's."""
@@ -1696,6 +1737,87 @@ class Scheduler:
             "release": receipt.model_dump(mode="json") if receipt else None,
         }
 
+    def _scope(self, at: datetime | None, schedule_id: str | None) -> datetime:
+        """Validate a request before any delivery or durable planning change."""
+        at = at or self._now()
+        if at.tzinfo is None or at.utcoffset() is None:
+            raise ValueError("scheduler time must be timezone-aware")
+        if schedule_id is not None:
+            with self.journal._connect() as conn:
+                if (
+                    conn.execute(
+                        "SELECT 1 FROM schedules WHERE schedule_id=?", [schedule_id]
+                    ).fetchone()
+                    is None
+                ):
+                    raise ValueError("unknown schedule")
+        return at.astimezone(UTC)
+
+    def _select(self, at: datetime, schedule_id: str | None) -> SchedulePlan:
+        """Capture a stable candidate order. Retry timing is checked at claim time."""
+        with self.journal._connect() as conn:
+            rows = conn.execute(
+                "SELECT o.occurrence_id,o.schedule_id,o.due_at,o.attempts,s.config_digest "
+                "FROM occurrences o JOIN schedules s USING(schedule_id) WHERE "
+                "s.enabled=1 AND o.state IN ('pending','failed') AND o.due_at<=? "
+                "AND (? IS NULL OR o.schedule_id=?) ORDER BY o.due_at,o.occurrence_id",
+                [_stamp(at), schedule_id, schedule_id],
+            ).fetchall()
+        items = tuple(
+            PlannedOccurrence(key, name, datetime.fromisoformat(due), attempt, digest)
+            for key, name, due, attempt, digest in rows
+        )
+        return SchedulePlan(self.workspace.resolve(), at, schedule_id, items)
+
+    def plan(self, at: datetime | None = None, schedule_id: str | None = None) -> SchedulePlan:
+        """Persist due work and recovery notices without running jobs or sending notices.
+
+        The ordered candidates can include failures still waiting for retry.
+        Replan after a restart or stale selection. Use an aware schedule time.
+        """
+        with model_job_lock(self.workspace), coordinator_lock(self.workspace / "scheduler"):
+            at = self._scope(at, schedule_id)
+            self._plan(at, schedule_id)
+            return self._select(at, schedule_id)
+
+    def run_plan(
+        self,
+        plan: SchedulePlan,
+        *,
+        stop_when_disabled: bool = False,
+        stop_requested: Callable[[], bool] | None = None,
+    ) -> list[dict[str, object]]:
+        """Deliver pending notices and execute still-eligible jobs in this workspace.
+
+        Return only outcomes of claimed work. Reject a plan from another workspace.
+        A changed, paused, retried or completed candidate cannot authorize execution.
+        """
+        if plan.workspace != self.workspace.resolve():
+            raise ValueError("plan belongs to another workspace")
+        with model_job_lock(self.workspace), coordinator_lock(self.workspace / "scheduler"):
+            self._scope(plan.at, plan.schedule_id)
+            self.deliver_notices()
+            return self._work(plan, stop_when_disabled, stop_requested)
+
+    def _work(
+        self,
+        plan: SchedulePlan,
+        stop_when_disabled: bool,
+        stop_requested: Callable[[], bool] | None,
+    ) -> list[dict[str, object]]:
+        """Run one locked pass. Check cooperative stops between attempts."""
+        outcomes = []
+        for item in plan.items:
+            if (stop_requested is not None and stop_requested()) or (
+                stop_when_disabled and not self.running()
+            ):
+                break
+            claimed = self._claim(item, plan)
+            if claimed is not None:
+                lease, spec = claimed
+                outcomes.append(self._run(lease, spec, item.due.astimezone(UTC)))
+        return outcomes
+
     def tick(
         self,
         at: datetime | None = None,
@@ -1721,67 +1843,13 @@ class Scheduler:
             LockBusyError: another job holds this workspace's job lock (a
                 ``RuntimeError``; nothing was run, so a later tick can retry).
         """
-        at = at or self._now()
-        if at.tzinfo is None or at.utcoffset() is None:
-            raise ValueError("scheduler time must be timezone-aware")
-        at = at.astimezone(UTC)
-        outcomes: list[dict[str, object]] = []
-        # Serializes complete scheduler jobs; task/activation stages also take the
-        # workspace data lock, so manual jobs cannot write DuckDB concurrently.
+        # Retain both locks across the CLI's complete serial tick.
         with model_job_lock(self.workspace), coordinator_lock(self.workspace / "scheduler"):
-            if schedule_id is not None:
-                with self.journal._connect() as conn:
-                    if (
-                        conn.execute(
-                            "SELECT 1 FROM schedules WHERE schedule_id=?", [schedule_id]
-                        ).fetchone()
-                        is None
-                    ):
-                        raise ValueError("unknown schedule")
+            at = self._scope(at, schedule_id)
             self.deliver_notices()
-            self._plan(at, schedule_id)
-            with self.journal._connect() as conn:
-                pending = conn.execute(
-                    (
-                        "SELECT o.occurrence_id,o.config,o.due_at,o.attempts,o.next_attempt_at "
-                        "FROM "
-                        "occurrences o JOIN schedules s USING(schedule_id) WHERE "
-                        "s.enabled=1 AND o.state IN ('pending','failed') AND o.due_at<=? "
-                        "AND (? IS NULL OR o.schedule_id=?) ORDER BY "
-                        "o.due_at,o.occurrence_id"
-                    ),
-                    [at.isoformat(), schedule_id, schedule_id],
-                ).fetchall()
-            for key, config, due_text, attempts, next_attempt in pending:
-                if (stop_requested is not None and stop_requested()) or (
-                    stop_when_disabled and not self.running()
-                ):
-                    break
-                try:
-                    spec = load_schedule(config)
-                except Exception as error:  # a stored occurrence that no longer loads
-                    logger.error("occurrence %s does not load: %s", key, safe_text(error))
-                    continue
-                # Cheap read-only filter; _claim re-checks both under its write lock.
-                if attempts >= spec.retraining.max_attempts or (
-                    next_attempt is not None and datetime.fromisoformat(next_attempt) > self._now()
-                ):
-                    continue
-                with self.journal._connect() as conn:
-                    enabled = conn.execute(
-                        (
-                            "SELECT enabled FROM schedules WHERE schedule_id=(SELECT "
-                            "schedule_id FROM occurrences WHERE occurrence_id=?)"
-                        ),
-                        [key],
-                    ).fetchone()
-                    if enabled is None or not enabled[0]:
-                        continue
-                lease = self._claim(key, spec)
-                if lease is None:
-                    continue
-                outcomes.append(self._run(lease, spec, datetime.fromisoformat(due_text)))
-        return outcomes
+            for key in self._plan(at, schedule_id):
+                self._send(key)
+            return self._work(self._select(at, schedule_id), stop_when_disabled, stop_requested)
 
     def _timeout_outcome(self, lease: Lease) -> dict[str, object]:
         """The outcome of an attempt the watchdog timed out (already recorded and notified)."""

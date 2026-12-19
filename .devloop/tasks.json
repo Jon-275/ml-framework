@@ -851,6 +851,23 @@
         "snapshot-recovery"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "scheduler-planning",
+      "title": "Reconcile scheduler planning, claim and execution against the CLI",
+      "tier": 1,
+      "files": [
+        "packages/ml_delivery/src/ml_delivery/scheduling.py",
+        "tests/test_scheduler_planning.py",
+        "docs/roadmap/execution.md",
+        "docs/roadmap/tasks.csv",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked python -m pytest -q -m \"not network\" tests/test_scheduler_planning.py tests/test_execution_states.py tests/test_automation.py tests/test_job_providers.py tests/test_consumer_interfaces.py tests/test_roadmap.py",
+      "depends_on": [
+        "execution"
+      ],
+      "timeout": 3600
     }
   ]
 }
