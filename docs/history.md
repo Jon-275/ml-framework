@@ -397,3 +397,7 @@ and immutable retry.
 Run `devloop tasks verify --task backfill-walkthrough` to repeat them.
 
 </details>
+
+The follow-up at `b2ad61e` also rejected Boolean and floating-point JSON
+number types for the version even when the test supplied a matching
+digest. Both installed checks still passed.
