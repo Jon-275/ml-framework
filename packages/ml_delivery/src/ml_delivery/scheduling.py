@@ -274,7 +274,15 @@ def _runner_inventory() -> tuple[dict[str, ScheduledJobRunner], set[str]]:
     counts = Counter(point.name for point in points)
     conflicts = {kind for kind, count in counts.items() if count > 1}
     if conflicts:
-        logger.error("Multiple scheduled job providers for %d job kinds", len(conflicts))
+        # Only disclose the kinds the job contract accepts, never arbitrary metadata.
+        affected = sorted(conflicts.intersection({"sla-check", "outbox-drain"}))
+        logger.error(
+            "Multiple scheduled job providers for %d job kinds. Affected jobs: %s. "
+            "Other names withheld: %d.",
+            len(conflicts),
+            ", ".join(affected) or "none",
+            len(conflicts) - len(affected),
+        )
     runners: dict[str, ScheduledJobRunner] = {}
     for point in points:
         if point.name in conflicts:
