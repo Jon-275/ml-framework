@@ -5,7 +5,7 @@ import hashlib
 import json
 import sys
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from statistics import fmean
@@ -263,7 +263,6 @@ def synthetic_panel(endpoint: str, week: int) -> tuple[int, tuple[Observation, .
     ):
         segment = "small" if key in "ABEF" else "large"
         event = key in "ACEG"
-        retained = not event if endpoint == "churn" else event
         rows.append(
             Observation(
                 key,
@@ -273,7 +272,7 @@ def synthetic_panel(endpoint: str, week: int) -> tuple[int, tuple[Observation, .
                 True,
                 0.55 if segment == "small" else 0.45,
                 prob,
-                not retained if endpoint == "churn" else retained,
+                event,
                 cents,
                 5000,
                 6500,
@@ -288,6 +287,18 @@ def synthetic_panel(endpoint: str, week: int) -> tuple[int, tuple[Observation, .
         rows.append(
             Observation("Z", "small", day - 2, day + 30, False, 0.55, 0.9, False, 4000, 0, 0)
         )
+    if endpoint == "churn":
+        rows = [
+            replace(
+                r,
+                event=not r.event,
+                reference=1 - r.reference,
+                candidate=None if r.candidate is None else 1 - r.candidate,
+                previous=r.cents - r.previous,
+                stage_bp=10000 - r.stage_bp,
+            )
+            for r in rows
+        ]
     return day, tuple(rows)
 
 

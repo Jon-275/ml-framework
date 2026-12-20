@@ -141,8 +141,9 @@ def test_segmented_windows_retain_unscored_and_repeat_controls() -> None:
         assert second["repeated"] == 2 and second["inactive"] == 1
         assert first["selection"]["segments"]["unmapped"]["unscored"] == 1
         assert late["selection"] is None and late["withheld"] == 4
-        assert first["signed_close"] == 30000
-        assert first["stage_weighted"] == 25000 and first["last_close"] == 26000
+        assert first["signed_close"] == (20000 if endpoint == "churn" else 30000)
+        assert first["stage_weighted"] == 25000
+        assert first["last_close"] == (24000 if endpoint == "churn" else 26000)
 
 
 @pytest.mark.parametrize("week", range(3))
