@@ -54,3 +54,21 @@ def test_probability_changes_at_equal_rank() -> None:
     for bad in (SCORES[1:], (*SCORES, SCORES[0])):
         with pytest.raises(ValueError):
             freeze(s, bad, slots=2)
+
+
+def test_unobserved_outcomes_and_unavailable_seller() -> None:
+    from examples.allocation.rebalance import perturb
+
+    s = scenario("S04")
+    inactive = perturb(
+        s,
+        "vacancy",
+        eligible={"Y": False},
+        control=s.part.control.model_copy(update={"capacity": 120, "scenario": "vacancy"}),
+    )
+    frozen = freeze(inactive, SCORES, slots=2)
+    assert frozen.inactive_sellers == ("Y",) and len(frozen.unresolved) == 2
+    missing = review(frozen, LABELS[1:], NOW + 40 * DAY)
+    assert missing["selection"] is None and missing["withheld"] == 1
+    with pytest.raises(ValueError):
+        review(frozen, (*LABELS, LABELS[1]), NOW + 40 * DAY)
