@@ -293,3 +293,45 @@ def test_later_predecessor_checked_after_inverse_approval(tmp_path: Path) -> Non
         client.apply("redo", "three", forward)
     with pytest.raises(ValueError):
         client.history()
+
+
+def test_approved_inverse_uses_exact_prior_draft(tmp_path: Path) -> None:
+    s = scenario("S04")
+    client = Receiver(tmp_path / "receiver")
+    client.initialize(s, "lead")
+    forward = export(s, search(s).joint)
+    client.approve(s, forward, "change", "lead")
+    client.publish("change")
+    first = client.apply("change", "one", forward)
+
+    # Inject a checked, same-owner draft at the approval boundary instead of the prior bytes.
+    other = replace(s, max_moves=0)
+    replacement = export(other, search(other).joint)
+    with (
+        pytest.raises(ValueError, match="inverse differs from predecessor"),
+        client._transaction() as db,
+    ):
+        client._approve(db, other, replacement, "undo", "lead", "one")
+
+    prior = client.prepare_inverse(s, "one", "undo", "lead")
+    assert prior != replacement
+    client.publish("undo")
+    second = client.apply("undo", "two", prior)
+    assert client.prepare_inverse(s, "two", "redo", "lead") == forward
+    client.publish("redo")
+    third = client.apply("redo", "three", forward)
+    assert client.history() == (first, second, third)
+    assert client.apply("undo", "two", prior) == second
+
+
+def test_pre_binding_receiver_requires_new_directory(tmp_path: Path) -> None:
+    from contextlib import closing
+
+    from ml_contracts.sqlite import connect_sqlite
+
+    client = Receiver(tmp_path / "receiver")
+    client.initialize(scenario("S15"), "lead")
+    with closing(connect_sqlite(client.file)) as db, db:
+        db.execute("DROP TABLE bindings")
+    with pytest.raises(ValueError, match="fresh simulation"):
+        client.current()
