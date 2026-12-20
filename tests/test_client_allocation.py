@@ -51,3 +51,34 @@ def test_stale_and_partial() -> None:
         read(replace(s, max_moves=0), data, "swap", 0)
     with pytest.raises(ValueError):
         pack(scenario("S03"), "incomplete", 0)
+
+
+def test_existing_or_unverified_receiver_stays_untouched(tmp_path: Path) -> None:
+    s = sample()
+    path = tmp_path / "old"
+    path.mkdir()
+    checkpoint = path / "simulation.sqlite"
+    checkpoint.write_bytes(b"preserved")
+    with pytest.raises(ValueError, match="fresh"):
+        rehearse(path, s, pack(s, "swap", 0), "swap")
+    assert checkpoint.read_bytes() == b"preserved"
+    changed = scenario("S02")
+    with pytest.raises(ValueError, match="prior"):
+        rehearse(tmp_path / "new", changed, pack(changed, "swap", 0), "swap")
+    assert not (tmp_path / "new").exists()
+
+
+def test_reissued_digest_does_not_replace_receiver_input() -> None:
+    from examples.allocation.client import _hash
+    from examples.allocation.plan import _serialize
+
+    s = sample()
+    body = json.loads(pack(s, "swap", 0))
+    altered = body["tables"]["balances"]["sellers"]["rows"][0]
+    altered["potential"] += 1
+    manifest = body["manifest"]
+    manifest["tables"]["balances"] = _hash(body["tables"]["balances"])
+    del manifest["digest"]
+    manifest["digest"] = _hash(manifest)
+    with pytest.raises(ValueError):
+        read(s, _serialize(body), "swap", 0)
