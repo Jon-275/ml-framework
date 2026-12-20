@@ -27,7 +27,12 @@ from ml_contracts import (
     canonical_digest,
 )
 from ml_contracts.base import Contract, Digest, NonEmpty, PositiveInt, distinct
-from ml_contracts.promotion import DEFAULT_ALPHA, DEFAULT_BOOTSTRAP_RESAMPLES, Metric
+from ml_contracts.promotion import (
+    DEFAULT_ALPHA,
+    DEFAULT_BOOTSTRAP_RESAMPLES,
+    ForecastDependence,
+    Metric,
+)
 from ml_contracts.timestamps import EvidenceTime
 from numpy.typing import NDArray
 from pydantic import Field, JsonValue, model_validator
@@ -332,7 +337,7 @@ class ForecastSupportPlan(Contract):
     ]
     horizon: PositiveInt
     min_series: Annotated[int, Field(ge=2)]
-    dependence: Literal["independent", "unknown", "common_shock", "cross_series"]
+    dependence: ForecastDependence
 
     @model_validator(mode="after")
     def check(self) -> Self:

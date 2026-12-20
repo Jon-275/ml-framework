@@ -22,7 +22,7 @@ from ml_contracts import (
 from ml_contracts.base import Digest, Identifier
 from pydantic import Field, model_validator
 
-from . import authority
+from . import authority, forecast_support
 from .artifacts import ArtifactStore
 from .control import LeaseFence, RunJournal
 
@@ -116,6 +116,9 @@ class ReleaseReceipt(Contract):
     activated: bool
     candidate: Release | None
     reference_evaluation: EvaluationRecord | ForecastEvaluationRecord | None
+    support: forecast_support.SupportEvidence | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     holdout: ReservedReview | UndefinedReview | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
@@ -251,6 +254,7 @@ def _read_operation(conn: sqlite3.Connection, operation: str, payload: str) -> R
     receipt = ReleaseReceipt.model_validate_json(payload)
     if receipt.operation_id != operation:
         raise ValueError("release operation identity mismatch")
+    forecast_support.verify(conn, receipt)
     return _read_reserved(conn, receipt)
 
 
@@ -540,6 +544,7 @@ class ReleaseRegistry:
         change: authority.Change | None = None,
         reviewer: str | None = None,
         recomputed: bool = False,
+        reviewed_support: str | None = None,
         claims: tuple[str, ...] = (),
         fence: LeaseFence | None = None,
         policy: PromotionPolicy | None = None,
@@ -619,6 +624,7 @@ class ReleaseRegistry:
                 authority.check(conn, fresh, reviewer, spend=True)
             elif change is not None:
                 raise ValueError("Missing enrollment")
+            forecast_support.record(conn, model_id, receipt, reviewed_support)
             guarded = _guarded_models(conn)
             if receipt.activated and model_id in guarded:
                 target = receipt.candidate
@@ -672,6 +678,7 @@ class ReleaseRegistry:
             ).fetchone()
             if event != (binding, payload):
                 raise ValueError("release operation readback failed")
+            forecast_support.verify(conn, receipt)
             _read_reserved(conn, receipt)
             if authority.enrolled(conn, model_id) != (change is not None):
                 raise ValueError("enrollment readback failed")
