@@ -3,6 +3,8 @@
 Plan work after 1.1 with the [next-generation roadmap](next-generation/README.md).
 The [enhancement roadmap](enhancements/README.md) records the 1.1 work.
 
+Read the [local integrity patch record](releases/1.1.1.md) for candidate checks and migration risks.
+
 ## Current installation
 
 [Install and verify ML Framework 1.1.0](enhancements/stable.md).
