@@ -25,11 +25,14 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sqlite3
 import subprocess  # nosec B404 - argv list, never a shell
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, NamedTuple
 
+from ml_adapters.control import RunJournal
 from ml_contracts import Contract, LogNotifier, RetrainingNotice, RetrainingNotifier
 from ml_contracts.base import NonEmpty, SafeValueError
 from ml_http import HTTPClient, RetryPolicy
@@ -37,7 +40,19 @@ from ml_http.transport import Response, Transport, UrllibTransport
 from ml_http.urls import require_secure_url
 from pydantic import Field
 
+from .leases import _stamp
+
 logger = logging.getLogger(__name__)
+
+#: Most delivery attempts of one notice before it is kept as ``dead``.
+MAX_NOTICE_ATTEMPTS = 50
+#: Delay before the first redelivery of a notice; it doubles per attempt.
+NOTICE_RETRY_INITIAL_SECONDS = 30.0
+#: Longest delay between redeliveries of a notice.
+NOTICE_RETRY_MAX_SECONDS = 3_600.0
+#: Most notices one delivery pass sends.
+NOTICE_BATCH = 100
+
 
 #: A JSON :class:`NotifierConfig` file.
 NOTIFY_CONFIG_ENV = "ML_DELIVERY_NOTIFY_CONFIG"
@@ -324,3 +339,149 @@ def delivery_timeout(config: NotifierConfig) -> float:
         command.timeout_seconds for command in config.commands
     )
     return max(DEFAULT_TIMEOUT_SECONDS, total + 5.0)
+
+
+class NoticeRecord(NamedTuple):
+    """Persisted delivery state, including the immutable message bytes."""
+
+    created_at: str
+    payload: str
+    state: str = "pending"
+    attempts: int = 0
+    next_attempt_at: str | None = None
+    claimed_until: str | None = None
+    last_error: str | None = None
+    sent_at: str | None = None
+
+    def verify(self, conn: sqlite3.Connection, notice_id: str) -> None:
+        """Reject dropped writes and changes made after the statement matched a row."""
+        if read_notice(conn, notice_id) != self:
+            raise sqlite3.IntegrityError("notice transition was not stored")
+
+
+def read_notice(conn: sqlite3.Connection, notice_id: str) -> NoticeRecord | None:
+    """Read the durable message and claim in the caller's transaction."""
+    row = conn.execute(
+        "SELECT created_at,payload,state,attempts,next_attempt_at,claimed_until,last_error,sent_at "
+        "FROM notices WHERE notice_id=?",
+        [notice_id],
+    ).fetchone()
+    return NoticeRecord(*row) if row is not None else None
+
+
+def dispatch_notice(
+    journal: RunJournal,
+    notice_id: str,
+    clock: Callable[[], datetime],
+    timeout: float,
+    send: Callable[[RetrainingNotice], str | None],
+) -> str | None:
+    """Claim a due notice and send outside the transaction. Settle only the same claim."""
+    if not timeout > 0:
+        raise ValueError("notification timeout must be positive")
+    claim = timedelta(seconds=timeout + 30)
+    with journal._connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        now = clock()
+        # The earlier scan may predate another sender's failure and backoff.
+        row = read_notice(conn, notice_id)
+        if (
+            row is None
+            or row.state != "pending"
+            or (row.next_attempt_at is not None and row.next_attempt_at > _stamp(now))
+            or (row.claimed_until is not None and row.claimed_until > _stamp(now))
+        ):
+            return None
+        notice = RetrainingNotice.model_validate_json(row.payload)
+        if notice.notice_id != notice_id:
+            raise ValueError("Invalid notice identity. Restore the original outbox.")
+        deadline = _stamp(now + claim)
+        claimed = row._replace(claimed_until=deadline)
+        conn.execute("UPDATE notices SET claimed_until=? WHERE notice_id=?", [deadline, notice_id])
+        claimed.verify(conn, notice_id)
+    error = send(notice)
+    number = row.attempts + 1
+    dead = error is not None and number >= MAX_NOTICE_ATTEMPTS
+    with journal._connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        settled = clock()
+        retry = None
+        if error is not None and not dead:
+            delay = min(
+                NOTICE_RETRY_MAX_SECONDS,
+                NOTICE_RETRY_INITIAL_SECONDS * 2.0 ** min(number - 1, 32),
+            )
+            retry = _stamp(settled + timedelta(seconds=delay))
+        # Reclaiming an abandoned send strictly advances its deadline.
+        # A settled retry increments attempts, even if the clock later moves back.
+        current = read_notice(conn, notice_id)
+        if current is None or current.payload != claimed.payload:
+            raise sqlite3.IntegrityError("claimed notice was lost or changed")
+        if (current.state, current.attempts, current.claimed_until) != (
+            "pending",
+            row.attempts,
+            deadline,
+        ):
+            return None
+        if current != claimed:
+            raise sqlite3.IntegrityError("notice changed during delivery")
+        state = "sent" if error is None else "dead" if dead else "pending"
+        sent = _stamp(settled) if error is None else None
+        recorded = conn.execute(
+            "UPDATE notices SET state=?,attempts=?,last_error=?,claimed_until=NULL,"
+            "next_attempt_at=?,sent_at=? WHERE notice_id=? AND state='pending' "
+            "AND attempts=? AND claimed_until=?",
+            [state, number, error, retry, sent, notice_id, row.attempts, deadline],
+        ).rowcount
+        if recorded != 1:
+            raise sqlite3.IntegrityError("notice settlement was not stored")
+        claimed._replace(
+            state=state,
+            attempts=number,
+            last_error=error,
+            next_attempt_at=retry,
+            sent_at=sent,
+            claimed_until=None,
+        ).verify(conn, notice_id)
+    if dead:
+        logger.error(
+            "notice %s for job %s was not delivered after %d attempts; it is kept as dead "
+            "in control.sqlite (schedule-status shows it)",
+            notice_id,
+            notice.job_id,
+            number,
+        )
+    return error
+
+
+def dispatch_due(
+    journal: RunJournal,
+    now: datetime,
+    limit: int,
+    send: Callable[[str], str | None],
+) -> dict[str, str]:
+    """Drain up to the requested count, stopping at the first settled failure."""
+    # A negative SQLite LIMIT silently selects the entire backlog.
+    if not isinstance(limit, int) or limit < 0:
+        raise ValueError("notice limit must be a nonnegative integer")
+    at = _stamp(now)
+    with journal._connect() as conn:
+        due = [
+            row[0]
+            for row in conn.execute(
+                "SELECT notice_id FROM notices WHERE state='pending' AND "
+                "(next_attempt_at IS NULL OR next_attempt_at<=?) AND "
+                "(claimed_until IS NULL OR claimed_until<=?) ORDER BY created_at,notice_id "
+                "LIMIT ?",
+                [at, at, limit],
+            )
+        ]
+    errors: dict[str, str] = {}
+    for key in due:
+        error = send(key)
+        if error is not None:
+            # The receiver is likely down: stop, rather than wait out the
+            # timeout once per queued notice. The rest wait for the next pass.
+            errors[key] = error
+            break
+    return errors

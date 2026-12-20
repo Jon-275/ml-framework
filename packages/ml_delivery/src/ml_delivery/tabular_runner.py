@@ -41,6 +41,8 @@ from .promotion_evidence import tabular_gain
 from .runner import (
     NotReusable,
     RunIdentity,
+    _cached_rows_match,
+    _verify_cached_artifacts,
     factory_built,
     promoted,
     record_fresh_factory_run,
@@ -126,13 +128,10 @@ def run_tabular(
         attempt = execution.start
         if attempt.cached_json is not None:
             previous = TabularRunResult.model_validate_json(attempt.cached_json)
-            artifacts.verify(previous.artifact_sha256)
-            if previous.baseline_sha256 is not None:
-                artifacts.verify(previous.baseline_sha256)
+            _verify_cached_artifacts(artifacts, previous.artifact_sha256, previous.baseline_sha256)
             saved = store.read(previous.model_id, previous.model_version, run_id)
-            if (
-                len(saved) != previous.prediction_rows
-                or tabular_digest(saved, task) != previous.prediction_digest
+            if not _cached_rows_match(
+                store, saved, previous.prediction_rows, previous.prediction_digest
             ):
                 raise ValueError("completed tabular output no longer matches evidence")
             return previous
