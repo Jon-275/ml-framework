@@ -25,21 +25,21 @@ def test_s10_avoidable_queue() -> None:
     case = load_case("S10")
     expected = enumerate_plans(case)[0]
     for rows in (case.rows, case.rows[::-1]):
-        f, l = sorted(
+        f, locked = sorted(
             [
                 site(k, owner, minutes).model_copy(update={"potential": value})
                 for k, minutes, value, _, owner in rows
             ],
             key=lambda a: a.key,
         )
-        graph = build_edges(market(l, f), (lock,))
+        graph = build_edges(market(locked, f), (lock,))
         assert assign(graph, method="retain").rows == (("F", "X"), ("L", None))
         for method in ("repair", "exact"):
             trial = assign(graph, method=method)
             assert trial.rows == expected.rows
             assert validate(case, trial.rows) == expected
             assert assign(graph, method=method, max_moves=0).rows == (("F", "X"), ("L", None))
-        fixed = build_edges(market(f.model_copy(update={"protected": True}), l), (lock,))
+        fixed = build_edges(market(f.model_copy(update={"protected": True}), locked), (lock,))
         assert assign(fixed).rows == (("F", "X"), ("L", None))
 
 
