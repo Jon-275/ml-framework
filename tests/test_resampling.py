@@ -326,8 +326,9 @@ def test_reconcile_every_undefined_auc_draw() -> None:
     from ml_contracts import canonical_digest
     from ml_delivery.demo import demo_policy
     from ml_framework.promotion_evidence import tabular_gain
+    from pydantic import JsonValue
 
-    seed = {"study": "two-entity-auc"}
+    seed: JsonValue = {"study": "two-entity-auc"}
     words = int(canonical_digest({"bootstrap": seed})[:16], 16)
     index = np.random.default_rng(words).integers(0, 2, size=(1000, 2))
     excluded = int(np.sum(index[:, 0] == index[:, 1]))
