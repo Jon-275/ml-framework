@@ -45,7 +45,9 @@ def _rank(
 ) -> tuple[object, ...] | None:
     """Reject overloads and minimize coverage gaps before exact rational imbalance."""
     accounts = {a.key: a for a in graph.part.accounts}
-    capacity = {s.key: s.capacity for s in graph.part.sellers if s.capacity}
+    capacity = {
+        s.key: s.capacity for s in graph.part.sellers if s.eligible and s.capacity is not None
+    }
     load = dict.fromkeys(capacity, 0)
     value = load.copy()
     unknown = any(a.potential is None for k, a in accounts.items() if k not in graph.excluded)
@@ -74,9 +76,9 @@ def _rank(
     penalties: Counter[int] = Counter()
     for priority, site, pool in graph.preferences:
         penalties[priority] += owners[site] not in pool
-    peak = max((Fraction(load[s], n) for s, n in capacity.items()), default=Fraction())
+    peak = max((Fraction(load[s], n) for s, n in capacity.items() if n), default=Fraction())
     gap = Fraction()
-    if not unknown and (total := sum(value.values())):
+    if not unknown and (total := sum(value.values())) and sum(capacity.values()):
         supply = sum(capacity.values())
         gap = max(abs(Fraction(value[s], total) - Fraction(n, supply)) for s, n in capacity.items())
     metrics = (exposed, moves, peak, gap) if continuity else (peak, gap, exposed, moves)

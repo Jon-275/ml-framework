@@ -14,7 +14,7 @@ class Status:
     termination: str
     validation: str
     coverage: Coverage | None
-    shortfall: int
+    shortfall: int | None
     queue_bound: int
     conflicts: tuple[str, ...]
 
@@ -26,8 +26,9 @@ def judge(graph: Market, trial: Trial) -> Status:
     by_key = {a.key: a for a in graph.part.accounts if a.key not in graph.excluded}
     known = sorted((a.minutes for a in by_key.values() if a.minutes is not None), reverse=True)
     capacity = sum(s.capacity or 0 for s in graph.part.sellers)
-    shortfall = max(0, sum(known) - capacity)
-    residual = shortfall
+    incomplete = len(known) != len(by_key) or any(s.capacity is None for s in graph.part.sellers)
+    shortfall = None if incomplete else max(0, sum(known) - capacity)
+    residual = shortfall or 0
     lower = 0
     for size in known:
         if residual <= 0:
