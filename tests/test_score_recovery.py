@@ -139,3 +139,34 @@ def test_restart_and_legacy_readback(tmp_path: Path, capsys: pytest.CaptureFixtu
             score_active(*args, run)
         with sqlite3.connect(db) as conn:
             assert not conn.execute("SELECT 1 FROM scoring_pins WHERE run_id=?", [run]).fetchall()
+
+
+@pytest.mark.parametrize("fault", ["skip", "result", "pin"])
+def test_silent_score_loss_rolls_back(tmp_path: Path, fault: str) -> None:
+    from contextlib import closing
+
+    from examples.score_batch import demonstrate
+
+    request = demonstrate(tmp_path)
+    args = (tmp_path, str(request["model"]), str(request["snapshot"]), "silent")
+    sql = {
+        "skip": """BEFORE INSERT ON scoring_pins WHEN NEW.run_id='silent'
+                BEGIN SELECT RAISE(IGNORE); END""",
+        "result": """AFTER UPDATE ON runs WHEN NEW.run_id='silent' AND NEW.state='succeeded'
+                  BEGIN UPDATE runs SET result_json=NULL WHERE run_id='silent'; END""",
+        "pin": """AFTER UPDATE ON attempts WHEN NEW.run_id='silent' AND NEW.state='succeeded'
+                  BEGIN DELETE FROM scoring_pins WHERE run_id='silent'; END""",
+    }
+    with closing(sqlite3.connect(tmp_path / "control.sqlite")) as db:
+        db.execute("CREATE TRIGGER fault " + sql[fault])
+        with pytest.raises(ValueError, match="scoring"):
+            score_with_detail(*args)
+        assert not db.execute(
+            "SELECT 1 FROM runs WHERE run_id='silent' AND state='succeeded'"
+        ).fetchone()
+        assert bool(db.execute("SELECT 1 FROM scoring_pins WHERE run_id='silent'").fetchone()) == (
+            fault != "skip"
+        )
+        db.execute("DROP TRIGGER fault")
+    clean = score_with_detail(*args)
+    assert clean.result.prediction_rows == 8 and clean == score_with_detail(*args)
