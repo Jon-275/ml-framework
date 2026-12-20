@@ -7,6 +7,8 @@ Read the [local integrity patch record](releases/1.1.1.md) for candidate checks 
 
 Review the [local 1.2.0 evidence](releases/1.2.0.md) before trying the candidate.
 
+Review the [local 1.3.0 evidence](releases/1.3.0.md) before trying the candidate.
+
 ## Current installation
 
 [Install and verify ML Framework 1.1.0](enhancements/stable.md).
