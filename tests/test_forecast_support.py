@@ -560,3 +560,115 @@ def test_support_cannot_grant_enrolled_authority(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="tabular"):
         promote_run(tmp_path, model, policy, "candidate")
     assert not ReleaseRegistry(tmp_path / "control.sqlite").active(model.model_id)
+
+
+def test_registry_reconstructs_actual_incumbent_losses(tmp_path: Path) -> None:
+    """A fresh digest and a consistent bootstrap cannot authenticate an invented loss."""
+    from ml_adapters import forecast_support
+
+    spec, frame = synthetic_panel(4, 480)
+    frame["load_kw"] = frame.groupby("series_id").cumcount().astype(float)
+    model = forecast_model(spec, "naive", windows=2)
+    policy = forecast_policy(min_events=10)
+    plan = BacktestPlan(audit_steps=24)
+    rule = require_forecast_support(
+        tmp_path,
+        model,
+        policy,
+        plan,
+        series=tuple(sorted(frame.series_id.unique())),
+        min_series=4,
+        dependence="independent",
+    )
+
+    def snapshot(i: int) -> str:
+        return freeze_public(
+            tmp_path, spec, frame, {"i": i}, frame.model_time.max().to_pydatetime()
+        )["database_snapshot"]
+
+    start = snapshot(1)
+    run_forecast(tmp_path, model, policy, start, "draft", plan)
+    model = freeze_reference(tmp_path, model, policy, "draft")
+    run_forecast(tmp_path, model, policy, start, "one", plan)
+    first = promote_run(tmp_path, model, policy, "one")
+    assert first.active and first.candidate
+    # The two bundles still predict the last observation of each training window.
+    # The first forecast changes from 407 to 507 while the second stays at 431.
+    frame.loc[frame.load_kw < 408, "load_kw"] += 100
+    run_forecast(tmp_path, model, policy, snapshot(2), "two", plan)
+    receipt = promote_run(tmp_path, model, policy, "two")
+    assert receipt.support and receipt.candidate and receipt.decision
+    assert receipt.support.status == "retain" and not receipt.activated
+    candidate = receipt.candidate.evaluation
+    reference = receipt.reference_evaluation
+    assert isinstance(candidate, ForecastEvaluationRecord)
+    assert isinstance(reference, ForecastEvaluationRecord)
+    assert reference.artifact_sha256 == first.candidate.artifact_sha256 != candidate.artifact_sha256
+    # The first fold has mean absolute errors 87.5 and 12.5 on scale 24.
+    # Both have mean 12.5 in fold two, with 24 lag differences across the jump.
+    scale = (384 * 24 + 24 * 76) / 408
+    assert candidate.score == pytest.approx((87.5 / 24 + 12.5 / scale) / 2)
+    assert reference.score == pytest.approx((12.5 / 24 + 12.5 / scale) / 2)
+    fabricated = candidate.score + 1.0
+    folds = tuple(
+        f.model_copy(
+            update={"series": tuple(m.model_copy(update={"mase": fabricated}) for m in f.series)}
+        )
+        for f in reference.folds
+    )
+    altered = reference.model_copy(update={"score": fabricated, "folds": folds})
+    gain = forecast_gain(
+        policy,
+        np.full(4, candidate.score),
+        np.full(4, fabricated),
+        candidate.expected_rows,
+        {
+            "panel": candidate.panel_digest,
+            "candidate": candidate.artifact_sha256,
+            "reference": reference.artifact_sha256,
+        },
+    )
+    decision = assess_candidate(
+        policy, candidate, altered, decided_at=receipt.decision.decided_at, gain=gain
+    )
+    evidence = forecast_support.assess(
+        rule,
+        receipt.support.plan,
+        receipt.support.run_digest,
+        candidate,
+        altered,
+        decision,
+        receipt.support.plan.digest(),
+        decision.digest(),
+    )
+    assert evidence.status == "recommend"
+    active = ActiveModel(
+        model_id=model.model_id,
+        generation=2,
+        release_id=receipt.candidate.release_id,
+        predecessor_id=first.active.release_id,
+    )
+    forged = receipt.model_copy(
+        update={
+            "operation_id": "substitute",
+            "activated": True,
+            "active": active,
+            "support": evidence,
+            "decision": decision,
+            "reference_evaluation": altered,
+        }
+    )
+    registry = ReleaseRegistry(tmp_path / "control.sqlite")
+    with pytest.raises(ValueError, match="forecast pair"):
+        registry._commit(
+            forged,
+            "bad",
+            first.active,
+            policy=policy,
+            recomputed=True,
+            reviewed_support=forged.digest(),
+        )
+    assert registry.active(model.model_id) == first.active
+    assert not registry.receipt("substitute", "bad")
+    with registry.journal._connect() as db:
+        assert not db.execute("SELECT 1 FROM forecast_pins WHERE operation='substitute'").fetchone()
