@@ -19,6 +19,7 @@ from ml_contracts import Contract, ForecastEvaluationRecord, canonical_digest
 from ml_contracts.base import Digest, Identifier
 from ml_contracts.errors import withheld_error
 from ml_framework.algorithms import Classifier
+from ml_framework.data import keys, scoring_spec
 from ml_framework.forecasting import ForecastArtifact, panel_from_dataset, validate_grid
 from ml_framework.frozen_forecast import ForecastGrid, frozen_forecast, serving_grid
 from ml_framework.outputs import prediction_digest
@@ -105,9 +106,12 @@ def score_active(
                 raise ValueError("batch ID already pins different scoring inputs")
             release = registry.authorized_release(model_id, active.release_id, conn=conn)
             model = release.model
-            if model.dataset.digest() != manifest.spec.digest():
-                raise ValueError("scoring snapshot schema does not match active model")
             task = model.algorithm.task
+            supervised = task in ("classification", "regression")
+            if manifest.spec.digest() != model.dataset.digest() and not (
+                supervised and manifest.spec.digest() == scoring_spec(model.dataset).digest()
+            ):
+                raise ValueError("scoring snapshot schema does not match active model")
             grid = None
             if task == "forecasting":
                 as_of = manifest.reference.as_of
@@ -142,13 +146,21 @@ def score_active(
                 else tabular_digest(rows, "regression")
             )
 
+        def verify_keys(output: pd.DataFrame) -> None:
+            """Compare the output with the complete input key set before use."""
+            if grid is not None:
+                grid.verify(output)
+            elif supervised and (
+                len(frame) != len(output) or set(output.row_key) != set(keys(frame, model.dataset))
+            ):
+                raise ValueError("scoring output keys differ from requested snapshot")
+
         if attempt.cached_json:
             cached = ActiveScoreResult.model_validate_json(attempt.cached_json)
             rows = store.read(model.model_id, model.model_version, run_id)
-            if grid is not None:
-                grid.verify(rows)
-                if cached.forecast_origin != grid.origin:
-                    raise ValueError("cached forecast origin does not match grid")
+            verify_keys(rows)
+            if grid is not None and cached.forecast_origin != grid.origin:
+                raise ValueError("cached forecast origin does not match grid")
             if len(rows) != cached.prediction_rows or digest(rows) != cached.prediction_digest:
                 raise ValueError("active batch output no longer matches evidence")
             return cached
@@ -170,13 +182,13 @@ def score_active(
                 rows["cutoff"] = origin
                 rows["horizon_step"] = rows.groupby("unique_id").cumcount() + 1
                 rows = rows[["unique_id", "cutoff", "ds", "horizon_step", "prediction"]]
-                grid.verify(rows)
             elif task == "classification":
                 rows = score_binary(cast(Classifier, loaded), frame, model)
             elif task == "regression":
                 rows = score_regression(cast(Regressor, loaded), frame, model)
             else:
                 raise ValueError("clustering has no active accuracy-selected release")
+            verify_keys(rows)
             output_digest = store.write(model.model_id, model.model_version, run_id, rows)
             result = ActiveScoreResult(
                 run_id=run_id,
