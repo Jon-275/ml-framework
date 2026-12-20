@@ -23,7 +23,10 @@ def test_exact_constraints() -> None:
             check.pins(line)
 
 
-def test_qualified_file_set(tmp_path: Path) -> None:
+@pytest.mark.parametrize("other", ["1.0.0", "1.1.0rc1"])
+def test_qualified_file_set(tmp_path: Path, other: str) -> None:
+    """Only a complete stable set and its independently retained revision qualify."""
+    assert check.VERSION == "1.1.0"
     for directory in ("direct", "rebuilt"):
         folder = tmp_path / directory
         folder.mkdir()
@@ -46,7 +49,7 @@ def test_qualified_file_set(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         check.artifacts(tmp_path)
     wheel.write_text(wheel.name)
-    wheel.rename(wheel.with_name(wheel.name.replace(check.VERSION, "1.0.0")))
+    wheel.rename(wheel.with_name(wheel.name.replace(check.VERSION, other)))
     with pytest.raises(ValueError):
         check.artifacts(tmp_path)
 
@@ -70,3 +73,15 @@ def test_multiple_headers_withhold_inventory(tmp_path: Path, duplicate: str) -> 
     (folder / "METADATA").write_text(f"Name: example\nVersion: 1\n{duplicate}\n")
     with pytest.raises(ValueError, match="Ambiguous"):
         check.installed(tmp_path)
+
+
+def test_stable_source_identity(tmp_path: Path) -> None:
+    """Equal file hashes cannot qualify a second commit or a pre-release manifest."""
+    manifest = tmp_path / "verified.json"
+    record = dict(version="1.1.0", revision="a" * 40, artifacts={"wheel": "b" * 64})
+    manifest.write_text(json.dumps(record))
+    pin = check.digest(manifest)
+    check.match(manifest, pin, record)
+    for mismatch in ({"revision": "c" * 40}, {"version": "1.1.0rc1"}):
+        with pytest.raises(ValueError):
+            check.match(manifest, pin, {**record, **mismatch})

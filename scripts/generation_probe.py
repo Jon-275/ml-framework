@@ -206,7 +206,7 @@ def main(mode: str) -> None:
     """Use only private trial paths in an isolated, assertion-enabled interpreter."""
     if not __debug__ or not sys.flags.isolated or not Path(".generation-trial").is_file():
         raise ValueError("Use scripts.check_generation")
-    assert __version__ == ("1.0.0" if mode in ("create", "restore") else "1.1.0rc1")
+    assert __version__ == ("1.0.0" if mode in ("create", "restore") else "1.1.0")
     root = Path(
         {"create": "backup", "upgrade": "current", "restore": "restored", "reopen": "current"}[mode]
     ).resolve()

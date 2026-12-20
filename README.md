@@ -75,8 +75,9 @@ on local files and databases. Plan for one modeling job at a time.
 
 ## Verify and distribute
 
-See the [local 1.0.0 package checks and support policy](docs/roadmap/stable.md)
-for verified files, upgrade guidance and recovery steps.
+[Install and verify ML Framework 1.1.0](docs/roadmap/enhancements/stable.md).
+Use the five packages together. The [1.x support and recovery policy](docs/roadmap/stable.md)
+covers one trusted local operator.
 
 ```sh
 uv run --locked python -m pytest -q -m 'not network'

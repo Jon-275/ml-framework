@@ -9,7 +9,7 @@
 | An interrupted evaluation | [Recover the report](comparison.md#recover-a-missing-audit-report) | Original plan digest and a complete seal |
 
 Use the [1.x interface guide](roadmap/interfaces.md) for supported calls.
-Recovery by plan ID is available in this development checkout. Keep the
+Version 1.1.0 adds recovery by plan ID. Keep the
 [1.0.0 packages and verification record](roadmap/stable.md) together when
 reading that release. Use a disposable copy for an [upgrade rehearsal](roadmap/upgrade.md).
 
@@ -147,7 +147,7 @@ See [historical evidence and replay](history.md#check-a-replay).
 
 ## Check fresh installations
 
-For 1.1.0rc1, follow the [installation and guide checks](roadmap/enhancements/install.md#exercise-the-installed-guides)
+For 1.1.0, follow the [installation and guide checks](roadmap/enhancements/stable.md)
 for all five paths. See [the verification record](roadmap/enhancements/evidence.md)
 for tested revisions and [the interface guide](roadmap/interfaces.md#find-the-test-for-a-changed-call)
 for the tests behind each call.

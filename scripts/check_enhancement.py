@@ -13,7 +13,7 @@ from packaging.utils import canonicalize_name
 
 from scripts.verify_install import PACKAGES, ROOT
 
-VERSION = "1.1.0rc1"
+VERSION = "1.1.0"
 PROFILES = {
     "contracts": "ml-contracts",
     "engine": "ml-framework",

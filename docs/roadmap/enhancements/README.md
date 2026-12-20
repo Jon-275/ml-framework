@@ -5,7 +5,10 @@ simplify maintenance without changing the meaning of past work. It starts from
 the 1.0.0 packages at `ef80989` and the publication record at `31461ca`.
 The [original register](../README.md) remains the history of that release.
 
-## Local result
+For the stable packages, use the [1.1.0 installation and recovery guide](stable.md).
+It covers the same one-operator scope and uses a separate version and manifest.
+
+## Local candidate result
 
 The [completed register](tasks.csv) covers 44 tasks across 14 milestones.
 The [local decision](evidence.md#local-disposition) records the conditions

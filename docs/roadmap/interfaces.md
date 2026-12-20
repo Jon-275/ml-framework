@@ -111,7 +111,7 @@ The clean engine passed. These rules check static imports between the named modu
 
 ## Find the test for a changed call
 
-Use these checks for the 1.1.0rc1 guides and the code behind them. Run
+Use these checks for the 1.1.0 guides and the code behind them. Run
 `.venv/bin/python -m pytest -q` with the linked test file from the locked
 checkout. The [support policy](stable.md) still defines which calls are
 public. This list also names helpers so a maintainer can trace a failure.
