@@ -160,3 +160,136 @@ def test_failed_override_keeps_earlier_approval(tmp_path: Path, point: str) -> N
         receiver.publish("fork")
     receiver.publish("original")
     assert receiver.apply("original", "op", data).version == 1
+
+
+@pytest.mark.parametrize(
+    "stage", ["initialized", "before-prepare", "after-approval", "after-publish", "after-commit"]
+)
+@pytest.mark.parametrize("change", ["policy", "assignment", "missing"])
+def test_initial_draft_identity_at_every_transition(
+    tmp_path: Path, stage: str, change: str
+) -> None:
+    from contextlib import closing
+
+    from examples.allocation.disruption import proposed
+    from ml_contracts.sqlite import connect_sqlite
+
+    s = scenario("S04")
+    data = export(s, search(s).joint)
+    client = Receiver(tmp_path / "receiver")
+    client.initialize(s, "manager")
+    initial = client.current()
+    other = replace(s, max_moves=0)
+    candidate = search(other).joint
+    same_owners = export(other, candidate)
+    assert proposed(candidate).rows == initial.owners
+    altered = {"policy": same_owners, "assignment": data, "missing": None}[change]
+    prior = None
+    if stage != "initialized":
+        client.approve(s, data, "forward", "manager")
+        client.publish("forward")
+        client.apply("forward", "one", data)
+    if stage in ("after-approval", "after-publish", "after-commit"):
+        prior = client.prepare_inverse(s, "one", "undo", "manager")
+    if stage in ("after-publish", "after-commit"):
+        client.publish("undo")
+    if stage == "after-commit":
+        assert prior is not None
+        client.apply("undo", "two", prior)
+    with closing(connect_sqlite(client.file)) as db, db:
+        original = db.execute("SELECT draft FROM ledger WHERE generation=0").fetchone()[0]
+        assert original and original != altered
+        db.execute("UPDATE ledger SET draft=? WHERE generation=0", (altered,))
+    reopened = Receiver(client.root)
+    with pytest.raises(ValueError):
+        if stage == "initialized":
+            reopened.approve(s, data, "forward", "manager")
+        elif stage == "before-prepare":
+            reopened.prepare_inverse(other if change == "policy" else s, "one", "undo", "manager")
+        elif stage == "after-approval":
+            reopened.publish("undo")
+        else:
+            assert prior is not None
+            reopened.apply("undo", "two", prior)
+    for call in (reopened.current, reopened.history, lambda: reopened.receipt("one")):
+        with pytest.raises(ValueError):
+            call()
+    with closing(connect_sqlite(client.file)) as db:
+        expected = 0 if stage == "initialized" else 2 if stage == "after-commit" else 1
+        assert db.execute("SELECT MAX(generation) FROM ledger").fetchone() == (expected,)
+
+
+def test_missing_initial_draft_cannot_be_backfilled(tmp_path: Path) -> None:
+    from contextlib import closing
+
+    from ml_contracts.sqlite import connect_sqlite
+
+    s = scenario("S04")
+    incompatible = replace(s, rules=(s.rules[0].model_copy(update={"allowed": ("Y",)}),))
+    client = Receiver(tmp_path / "receiver")
+    client.initialize(incompatible, "lead")
+    prior = replace(s, max_moves=0)
+    old = export(prior, search(prior).joint)
+    with closing(connect_sqlite(client.file)) as db, db:
+        assert db.execute("SELECT draft FROM ledger").fetchone() == (None,)
+        db.execute("UPDATE ledger SET draft=?", (old,))
+    with pytest.raises(ValueError):
+        client.current()
+
+
+def test_inverse_payload_cannot_be_substituted_by_equivalent_owners(tmp_path: Path) -> None:
+    from contextlib import closing
+
+    from ml_contracts.sqlite import connect_sqlite
+
+    s = scenario("S04")
+    client = Receiver(tmp_path / "receiver")
+    client.initialize(s, "lead")
+    forward = export(s, search(s).joint)
+    client.approve(s, forward, "change", "lead")
+    client.publish("change")
+    client.apply("change", "one", forward)
+    original = client.prepare_inverse(s, "one", "undo", "lead")
+    other = replace(s, max_moves=0)
+    replacement = export(other, search(other).joint)
+    assert original != replacement
+    published = client.publish("undo")
+    with closing(connect_sqlite(client.file)) as db, db:
+        db.execute("UPDATE approvals SET draft=? WHERE proposal='undo'", (replacement,))
+    published.write_bytes(replacement)
+    with pytest.raises(ValueError):
+        client.apply("undo", "two", replacement)
+    assert client.current().version == 1
+
+
+def test_later_predecessor_checked_after_inverse_approval(tmp_path: Path) -> None:
+    from contextlib import closing
+    from hashlib import sha256
+
+    from ml_contracts.sqlite import connect_sqlite
+
+    s = scenario("S04")
+    client = Receiver(tmp_path / "receiver")
+    client.initialize(s, "lead")
+    forward = export(s, search(s).joint)
+    client.approve(s, forward, "change", "lead")
+    client.publish("change")
+    client.apply("change", "one", forward)
+    old = client.prepare_inverse(s, "one", "undo", "lead")
+    client.publish("undo")
+    client.apply("undo", "two", old)
+    assert client.prepare_inverse(s, "two", "redo", "lead") == forward
+    client.publish("redo")
+    other = replace(s, max_moves=3)
+    replacement = export(other, search(other).joint)
+    assert replacement != forward
+    digest = sha256(replacement).hexdigest()
+    with closing(connect_sqlite(client.file)) as db, db:
+        db.execute("UPDATE ledger SET draft=? WHERE generation=1", (replacement,))
+        db.execute("UPDATE approvals SET draft=? WHERE proposal='change'", (replacement,))
+        db.execute("UPDATE receipts SET digest=? WHERE operation='one'", (digest,))
+        db.execute("UPDATE audit SET digest=? WHERE operation='one'", (digest,))
+    with pytest.raises(ValueError):
+        client.apply("redo", "three", forward)
+    with pytest.raises(ValueError):
+        client.history()

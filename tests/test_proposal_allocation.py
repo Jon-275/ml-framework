@@ -121,7 +121,10 @@ def test_changed_owner_without_a_new_version_stops_apply(tmp_path: Path) -> None
         db.execute("UPDATE ledger SET owners=? WHERE generation=0", (b"[]",))
     with pytest.raises(ValueError):
         client.apply("first", "op", data)
-    assert client.receipt("op") is None
+    with pytest.raises(ValueError, match="inconsistent history"):
+        client.receipt("op")
+    with closing(connect_sqlite(client.file)) as db:
+        assert db.execute("SELECT COUNT(*) FROM receipts").fetchone() == (0,)
 
 
 def test_inconsistent_audit_cannot_confirm_receipt(tmp_path: Path) -> None:
@@ -170,9 +173,13 @@ def test_approved_generation_is_insufficient(tmp_path: Path, change: str) -> Non
     receiver.publish("change")
     with closing(sqlite3.connect(receiver.file)) as db, db:
         db.execute(change)
-    with pytest.raises(ValueError, match="stale approval"):
+    with pytest.raises(ValueError, match="inconsistent history"):
         receiver.apply("change", "op", data)
-    assert receiver.receipt("op") is None and receiver.current().version == 0
+    with pytest.raises(ValueError, match="inconsistent history"):
+        receiver.current()
+    with closing(sqlite3.connect(receiver.file)) as db:
+        assert db.execute("SELECT COUNT(*) FROM receipts").fetchone() == (0,)
+        assert db.execute("SELECT MAX(generation) FROM ledger").fetchone() == (0,)
 
 
 def test_replay_checks_predecessor_revision(tmp_path: Path) -> None:
