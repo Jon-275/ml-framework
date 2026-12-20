@@ -1,0 +1,299 @@
+"""Trusted, disposable simulation. Authority labels are not external authentication."""
+
+import os
+import sqlite3
+from collections.abc import Callable, Iterator
+from contextlib import closing, contextmanager
+from dataclasses import dataclass
+from hashlib import sha256
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+from ml_contracts.sqlite import connect_sqlite
+from pydantic import TypeAdapter
+
+from .baseline import Row
+from .disruption import incumbent, proposed
+from .joint import Scenario, search
+from .plan import _serialize, export, readback
+from .scope import Key
+
+
+@dataclass(frozen=True)
+class State:
+    """The latest generation, including exact owner and territory assignments."""
+
+    version: int
+    revision: str | None
+    owners: tuple[Row, ...]
+
+
+@dataclass(frozen=True)
+class Receipt:
+    """One immutable audit link. A replay identifies this generation, not necessarily current."""
+
+    operation: str
+    proposal: str
+    digest: str
+    version: int
+    inverse_of: str | None
+
+
+def _key(value: str) -> str:
+    """Reject empty, non-text or ambiguous identifiers."""
+    return TypeAdapter(Key).validate_python(value, strict=True)
+
+
+def _digest(data: bytes) -> str:
+    """Bind exact bytes, without normalizing a changed payload."""
+    return sha256(data).hexdigest()
+
+
+def _boundary(s: Scenario) -> bytes:
+    """A receiver serves just one market, effective interval and amount unit."""
+    c = s.part.control
+    return _serialize((s.part.scope.market, c.start, c.end, c.currency, c.scale))
+
+
+def _state(db: sqlite3.Connection) -> State:
+    """Resolve ownership under the same lock as the next append."""
+    row = db.execute(
+        "SELECT generation,revision,owners FROM ledger ORDER BY generation DESC LIMIT 1"
+    ).fetchone()
+    if not row:
+        raise ValueError("missing current generation")
+    return State(row[0], row[1], TypeAdapter(tuple[Row, ...]).validate_json(row[2], strict=True))
+
+
+def _receipt(db: sqlite3.Connection, operation: str) -> Receipt | None:
+    """Do not count a missing or inconsistent audit link as a successful retry."""
+    row = db.execute(
+        """SELECT r.operation,r.proposal,r.digest,r.generation,r.inverse_of,
+        a.digest,l.draft,p.draft,l.owners,p.target FROM receipts r
+        LEFT JOIN audit a ON a.operation=r.operation
+        LEFT JOIN ledger l ON l.generation=r.generation
+        LEFT JOIN approvals p ON p.proposal=r.proposal WHERE r.operation=?""",
+        (operation,),
+    ).fetchone()
+    if row is None:
+        return None
+    if (
+        row[2] != row[5]
+        or row[6] != row[7]
+        or row[6] is None
+        or _digest(row[6]) != row[2]
+        or row[8] != row[9]
+    ):
+        raise ValueError("inconsistent history")
+    return Receipt(*row[:5])
+
+
+class Receiver:
+    """Open by private directory. Each call obtains a new local SQLite connection."""
+
+    def __init__(self, root: Path, fault: Callable[[str], None] = lambda _: None) -> None:
+        """Use a new private root on initialization, or an existing receiver on recovery."""
+        self.root = root
+        self.file = root / "simulation.sqlite"
+        self.fault = fault
+
+    @contextmanager
+    def _transaction(self) -> Iterator[sqlite3.Connection]:
+        """Serialize compare-and-append with replay in a single transaction."""
+        if self.root.is_symlink() or self.file.is_symlink() or not self.file.is_file():
+            raise ValueError("missing or unsafe receiver")
+        with closing(connect_sqlite(self.file, synchronous="FULL", isolation_level=None)) as db:
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                yield db
+
+    def initialize(
+        self, s: Scenario, authority: str, *, prior: tuple[Scenario, bytes] | None = None
+    ) -> None:
+        """Freeze the incumbent even when it is no longer eligible for reversal."""
+        _key(authority)
+        old = incumbent(s.part)
+        initial = None
+        if prior:
+            previous, initial = prior
+            historic = readback(previous, initial)
+            if (
+                not historic.complete
+                or _boundary(previous) != _boundary(s)
+                or proposed(historic).index() != old.index()
+            ):
+                raise ValueError("wrong prior draft")
+        else:
+            for r in search(s).alternatives:
+                if r.complete and proposed(r).index() == old.index():
+                    initial = export(s, r)
+                    break
+        self.root.mkdir(mode=0o700)
+        self.file.touch(mode=0o600, exist_ok=False)
+        with self._transaction() as db:
+            db.execute("CREATE TABLE policy (authority TEXT, boundary BLOB)")
+            db.execute("""CREATE TABLE ledger (generation INTEGER PRIMARY KEY,
+                       revision TEXT UNIQUE, owners BLOB, draft BLOB)""")
+            db.execute("""CREATE TABLE approvals(proposal TEXT PRIMARY KEY, expected INTEGER,
+                       before BLOB,target BLOB,draft BLOB,authority TEXT,inverse_of TEXT)""")
+            db.execute("""CREATE TABLE receipts(operation TEXT PRIMARY KEY,proposal TEXT UNIQUE,
+                       digest TEXT,generation INTEGER UNIQUE,inverse_of TEXT)""")
+            db.execute("""CREATE TABLE audit(operation TEXT PRIMARY KEY, digest TEXT,authority TEXT,
+                       prior_generation INTEGER)""")
+            db.execute("INSERT INTO policy VALUES (?,?)", (authority, _boundary(s)))
+            db.execute(
+                "INSERT INTO ledger VALUES (0,?,?,?)",
+                (s.part.scope.baseline, _serialize(old.rows), initial),
+            )
+
+    def current(self) -> State:
+        """Inspect the latest committed owners independently of an operation replay."""
+        with self._transaction() as db:
+            current = _state(db)
+            if current.version:
+                row = db.execute(
+                    "SELECT operation FROM receipts WHERE generation=?", (current.version,)
+                ).fetchone()
+                if not row or not _receipt(db, row[0]):
+                    raise ValueError("unverified generation")
+            return current
+
+    def history(self) -> tuple[Receipt, ...]:
+        """Read every operation, refusing gaps in the audit."""
+        with self._transaction() as db:
+            result: list[Receipt] = []
+            for (op,) in db.execute("SELECT operation FROM receipts ORDER BY generation"):
+                receipt = _receipt(db, op)
+                if not receipt or receipt.version != len(result) + 1:
+                    raise ValueError("missing history")
+                result.append(receipt)
+            if len(result) != _state(db).version:
+                raise ValueError("missing generation")
+            return tuple(result)
+
+    def receipt(self, operation: str) -> Receipt | None:
+        """Reopen a committed operation after a lost acknowledgement."""
+        with self._transaction() as db:
+            return _receipt(db, _key(operation))
+
+    def _approve(
+        self,
+        db: sqlite3.Connection,
+        s: Scenario,
+        data: bytes,
+        proposal: str,
+        authority: str,
+        inverse: str | None,
+    ) -> None:
+        """Bind immutable reviewed bytes, authority and observed ownership together."""
+        current = _state(db)
+        if db.execute("SELECT * FROM policy").fetchone() != (authority, _boundary(s)):
+            raise ValueError("unauthorized decision or mismatched market")
+        checked = readback(s, data)
+        if not checked.complete:
+            raise ValueError("cannot approve a partial draft")
+        if not inverse and (
+            s.part.scope.baseline != current.revision or incumbent(s.part).rows != current.owners
+        ):
+            raise ValueError("stale revision or owners")
+        if db.execute("SELECT 1 FROM ledger WHERE revision=?", (_key(proposal),)).fetchone():
+            raise ValueError("revision already used")
+        expected = (
+            proposal,
+            current.version,
+            _serialize(current.owners),
+            _serialize(proposed(checked).rows),
+            data,
+            authority,
+            inverse,
+        )
+        existing = db.execute("SELECT * FROM approvals WHERE proposal=?", (proposal,)).fetchone()
+        if existing and existing != expected:
+            raise ValueError("changed proposal requires new approval")
+        if not existing:
+            self.fault("before-approval")
+            db.execute("INSERT INTO approvals VALUES (?,?,?,?,?,?,?)", expected)
+            self.fault("after-approval")
+
+    def approve(self, s: Scenario, data: bytes, proposal: str, authority: str) -> None:
+        """Approve a complete, verified draft against this exact incumbent."""
+        with self._transaction() as db:
+            self._approve(db, s, data, proposal, authority, None)
+
+    def _path(self, proposal: str) -> Path:
+        """Derive an opaque export filename inside the receiver."""
+        return self.root / (_digest(_key(proposal).encode()) + ".json")
+
+    def publish(self, proposal: str) -> Path:
+        """Stage privately and link a complete file without replacing earlier exports."""
+        with self._transaction() as db:
+            row = db.execute(
+                "SELECT draft FROM approvals WHERE proposal=?", (_key(proposal),)
+            ).fetchone()
+            if not row:
+                raise ValueError("missing approval")
+            data = row[0]
+            final = self._path(proposal)
+            with NamedTemporaryFile(dir=self.root) as staged:
+                self.fault("before-stage")
+                staged.write(data)
+                staged.flush()
+                os.fsync(staged.fileno())
+                self.fault("after-stage")
+                if Path(staged.name).read_bytes() != data:
+                    raise ValueError("staging mismatch")
+                self.fault("before-publish")
+                try:
+                    os.link(staged.name, final)
+                except FileExistsError:
+                    if final.is_symlink() or not final.is_file() or final.read_bytes() != data:
+                        raise ValueError("mismatched export") from None
+                self.fault("after-publish")
+            return final
+
+    def apply(self, proposal: str, operation: str, data: bytes) -> Receipt:
+        """Replay first, otherwise compare and append the change, receipt and audit together."""
+        digest = _digest(data)
+        with self._transaction() as db:
+            old = _receipt(db, _key(operation))
+            if old:
+                if old.proposal != proposal or old.digest != digest:
+                    raise ValueError("operation payload changed")
+                return old
+            current = _state(db)
+            row = db.execute(
+                "SELECT * FROM approvals WHERE proposal=?", (_key(proposal),)
+            ).fetchone()
+            if not row:
+                raise ValueError("missing approval")
+            _, expected, before, target, draft, authority, inverse = row
+            if (
+                expected != current.version
+                or before != _serialize(current.owners)
+                or draft != data
+                or db.execute("SELECT authority FROM policy").fetchone() != (authority,)
+            ):
+                raise ValueError("stale approval or changed payload")
+            path = self._path(proposal)
+            if path.is_symlink() or not path.is_file() or path.read_bytes() != data:
+                raise ValueError("missing or changed publication")
+            version = current.version + 1
+            self.fault("before-generation")
+            db.execute("INSERT INTO ledger VALUES (?,?,?,?)", (version, proposal, target, data))
+            self.fault("after-generation")
+            self.fault("before-receipt")
+            db.execute(
+                "INSERT INTO receipts VALUES (?,?,?,?,?)",
+                (operation, proposal, digest, version, inverse),
+            )
+            self.fault("after-receipt")
+            self.fault("before-audit")
+            db.execute(
+                "INSERT INTO audit VALUES (?,?,?,?)", (operation, digest, authority, expected)
+            )
+            self.fault("after-audit")
+            receipt = _receipt(db, operation)
+            if receipt is None or _serialize(_state(db).owners) != target:
+                raise ValueError("failed receipt readback")
+        self.fault("after-commit")
+        return receipt
