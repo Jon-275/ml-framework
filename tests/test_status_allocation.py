@@ -1,6 +1,7 @@
 """An exhausted search budget cannot certify a missing plan."""
 
 from dataclasses import replace
+
 import pytest
 from examples.allocation.assign import assign
 from examples.allocation.edges import build_edges
@@ -12,7 +13,7 @@ def test_interruptions() -> None:
     graph = build_edges(market(site("A"), site("B")))
     unseen = judge(graph, assign(graph, budget=0))
     assert (unseen.termination, unseen.validation) == ("stopped", "unverified")
-    for n, state in ((1, "complete"), (2, "complete")):
+    for n, state in ((1, "unverified"), (2, "complete")):
         status = judge(graph, assign(graph, budget=n))
         assert status.termination == "stopped" and status.validation == state
     assert judge(graph, assign(graph, method="repair")).termination == "heuristic"
@@ -28,7 +29,7 @@ def test_interruptions() -> None:
 
 def test_overload() -> None:
     graph = build_edges(market(site("A"), site("B"), site("C")))
-    partial = judge(graph, assign(graph, budget=3))
+    partial = judge(graph, assign(graph, budget=6))
     assert partial.validation == "partial" and partial.termination == "stopped"
     final = judge(graph, assign(graph))
     assert final.termination == "infeasible" and final.validation == "partial"

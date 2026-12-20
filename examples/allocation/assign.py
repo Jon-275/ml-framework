@@ -99,7 +99,11 @@ def assign(
     """Compare retention, scarce-first repair and bounded complete enumeration."""
     if graph.membership is None and graph.part.scope.mode != "direct":
         raise ValueError("assignment requires a layout or direct pool")
-    if method not in ("exact", "repair", "retain") or type(budget) is not int or budget < 0:
+    if (
+        method not in ("exact", "repair", "retain")
+        or type(budget) is not int
+        or not 0 <= budget <= 100000
+    ):
         raise ValueError("invalid search")
     if max_moves is not None and (type(max_moves) is not int or max_moves < 0):
         raise ValueError("invalid movement budget")
