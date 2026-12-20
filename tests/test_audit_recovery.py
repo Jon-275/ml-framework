@@ -498,10 +498,20 @@ def test_lost_audit_across_monitoring_and_rollback(tmp_path: Path) -> None:
     with patch.object(assessment, "compare", side_effect=AssertionError("second look")):
         with pytest.raises(ValueError, match="consumed"):
             assessment.evaluate(tmp_path, plan_id, panel)
-        replacement = verify_reviewed_restore(tmp_path, model, policy, plan.evaluation_time + day)
-        changed = assessment.freeze(
-            tmp_path, plan.model_copy(update={"reference_digest": replacement})
-        )
+        with verify_reviewed_restore(
+            tmp_path, model, policy, plan.evaluation_time + day
+        ) as replacement:
+            assert check(tmp_path, model.model_id, 2, 120) == replacement
+            still_first = score_with_detail(tmp_path, model.model_id, snapshots["audit"], "audit")
+            assert still_first.model_dump_json() == jobs["audit"]
+            changed = assessment.freeze(
+                tmp_path, plan.model_copy(update={"reference_digest": replacement})
+            )
+            assert changed != plan_id
+            with pytest.raises(ValueError, match="consumed"):
+                assessment.evaluate(tmp_path, changed, panel)
+            assert not destination.exists()
+            verify_seal()
         prior = saved(tmp_path)
         assert not destination.exists()
         steps = ["inspect", "recover", "changed", "repeat", "score"] * 2
