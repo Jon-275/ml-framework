@@ -143,3 +143,20 @@ def test_segmented_windows_retain_unscored_and_repeat_controls() -> None:
         assert late["selection"] is None and late["withheld"] == 4
         assert first["signed_close"] == 30000
         assert first["stage_weighted"] == 25000 and first["last_close"] == 26000
+
+
+@pytest.mark.parametrize("week", range(3))
+def test_churn_is_the_complement_of_renewal(week: int) -> None:
+    from examples.replay_opportunities import synthetic_panel
+
+    day, renewal = synthetic_panel("renewal", week)
+    mirror, churn = synthetic_panel("churn", week)
+    assert day == mirror
+    for left, right in zip(renewal, churn, strict=True):
+        assert left.key == right.key and left.event != right.event
+        assert left.reference + right.reference == pytest.approx(1)
+        if left.candidate is None:
+            assert right.candidate is None
+        else:
+            assert right.candidate is not None
+            assert left.candidate + right.candidate == pytest.approx(1)
