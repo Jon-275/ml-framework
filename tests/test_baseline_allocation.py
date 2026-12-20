@@ -3,7 +3,8 @@
 import pytest
 from examples.allocation.baseline import compare
 from examples.allocation.inputs import Seller, freeze
-from tests.test_inputs_allocation import CONTROL, NOW, TICK, A, B, metadata, rows, scope
+from tests.test_inputs_allocation import CONTROL, TICK, A, B, metadata, rows
+from tests.test_scope_allocation import NOW, scope
 
 
 def test_ledger_replay() -> None:
