@@ -4,10 +4,13 @@ from collections.abc import Generator
 from datetime import UTC, datetime
 from decimal import localcontext
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from traceback import format_exception
 
 import pandas as pd
 import pytest
+from hypothesis import example, given, settings
+from hypothesis import strategies as st
 from ml_adapters import DuckDBSource, FileSource
 from ml_adapters.duckdb_store import connect_duckdb
 from ml_adapters.snapshots import SnapshotStore
@@ -545,3 +548,61 @@ def test_single_decimal_key_never_reuses_adjacent_snapshot(tmp_path: Path) -> No
         freeze(2**53)
     freeze(2**53 + 1)
     assert keys(store.load("prior")[1], LEDGER) == ["[9007199254740993]"]
+
+
+@pytest.mark.parametrize("count", [0, 65537])
+def test_direct_arrow_reads_reject_empty_and_cross_batch_duplicates(
+    tmp_path: Path, count: int
+) -> None:
+    sql = DuckDBSource(tmp_path / "ledger.db", "ledger")
+    parquet = FileSource(tmp_path / "ledger.parquet")
+    with connect_duckdb(sql.database) as db:
+        db.execute(
+            """CREATE TABLE ledger AS
+            SELECT (i % 65536)::DECIMAL(18,0) AS id, i AS cents FROM range(?) t(i)""",
+            [count],
+        )
+        db.execute("COPY ledger TO ? (FORMAT PARQUET)", [str(parquet.path)])
+    for adapter in (sql, parquet):
+        with pytest.raises(ValueError, match="duplicate primary key" if count else "empty dataset"):
+            adapter.read(LEDGER)
+
+
+@settings(max_examples=8, deadline=None)
+@given(st.lists(st.sampled_from(["good", "changed", "corrupt"]), max_size=5))
+@example(["corrupt", "good", "changed", "corrupt"])
+def test_parquet_retries_bind_exact_keys_after_read_failures(attempts: list[str]) -> None:
+    with TemporaryDirectory() as folder:
+        root = Path(folder)
+        csv, _, parquet = ledger_sources(root, (2**53 + 1,), 0)
+        expected = csv.read(LEDGER)
+        original = parquet.path.read_bytes()
+        changed = expected.copy()
+        changed.loc[0, "id"] = 2**53
+        changed.to_parquet(parquet.path, index=False)
+        payload = {"good": original, "corrupt": b"PRIVATE", "changed": parquet.path.read_bytes()}
+        store = SnapshotStore(root / "snapshots")
+        controls = Expectations(
+            dataset=LEDGER,
+            declaration=REVISION,
+            expected_rows=1,
+            controls=(ControlTotal(column="cents", expected=str(2**53 + 1)),),
+            logical_digest=table_digest(expected, LEDGER),
+        )
+        saved = None
+        for attempt in [*attempts, "good", "good"]:
+            parquet.path.write_bytes(payload[attempt])
+            if attempt == "good":
+                result = freeze_batches(root, parquet, REVISION, controls, "one", as_of=AS_OF)
+                if saved is None:
+                    saved = result
+                assert result == saved
+            else:
+                with pytest.raises(ValueError):
+                    freeze_batches(root, parquet, REVISION, controls, "one", as_of=AS_OF)
+            if saved is None:
+                assert store.snapshot_ids() == ()
+            else:
+                manifest, frame = store.load("one")
+                assert manifest == saved
+                pd.testing.assert_frame_equal(frame, expected)
