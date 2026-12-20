@@ -400,6 +400,7 @@ def scheduled_trial(root: Path) -> Trial:
 @pytest.mark.parametrize(
     "fault",
     [
+        "BEFORE UPDATE ON occurrences WHEN NEW.state='running' BEGIN SELECT RAISE(IGNORE); END",
         "BEFORE UPDATE OF lease_generation ON scheduler_state BEGIN SELECT RAISE(IGNORE); END",
         "BEFORE INSERT ON occurrence_attempts BEGIN SELECT RAISE(IGNORE); END",
         "AFTER INSERT ON occurrence_attempts BEGIN UPDATE occurrences SET lease_owner='other'; END",

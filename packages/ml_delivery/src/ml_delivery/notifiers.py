@@ -25,11 +25,12 @@ from __future__ import annotations
 import json
 import logging
 import os
+import sqlite3
 import subprocess  # nosec B404 - argv list, never a shell
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, NamedTuple
 
 from ml_adapters.control import RunJournal
 from ml_contracts import Contract, LogNotifier, RetrainingNotice, RetrainingNotifier
@@ -340,6 +341,34 @@ def delivery_timeout(config: NotifierConfig) -> float:
     return max(DEFAULT_TIMEOUT_SECONDS, total + 5.0)
 
 
+class NoticeRecord(NamedTuple):
+    """Persisted delivery state, including the immutable message bytes."""
+
+    created_at: str
+    payload: str
+    state: str = "pending"
+    attempts: int = 0
+    next_attempt_at: str | None = None
+    claimed_until: str | None = None
+    last_error: str | None = None
+    sent_at: str | None = None
+
+    def verify(self, conn: sqlite3.Connection, notice_id: str) -> None:
+        """Reject dropped writes and changes made after the statement matched a row."""
+        if read_notice(conn, notice_id) != self:
+            raise sqlite3.IntegrityError("notice transition was not stored")
+
+
+def read_notice(conn: sqlite3.Connection, notice_id: str) -> NoticeRecord | None:
+    """Read the durable message and claim in the caller's transaction."""
+    row = conn.execute(
+        "SELECT created_at,payload,state,attempts,next_attempt_at,claimed_until,last_error,sent_at "
+        "FROM notices WHERE notice_id=?",
+        [notice_id],
+    ).fetchone()
+    return NoticeRecord(*row) if row is not None else None
+
+
 def dispatch_notice(
     journal: RunJournal,
     notice_id: str,
@@ -355,22 +384,23 @@ def dispatch_notice(
         conn.execute("BEGIN IMMEDIATE")
         now = clock()
         # The earlier scan may predate another sender's failure and backoff.
-        row = conn.execute(
-            "SELECT payload,attempts FROM notices WHERE notice_id=? AND state='pending' "
-            "AND (next_attempt_at IS NULL OR next_attempt_at<=?) "
-            "AND (claimed_until IS NULL OR claimed_until<=?)",
-            [notice_id, _stamp(now), _stamp(now)],
-        ).fetchone()
-        if row is None:
+        row = read_notice(conn, notice_id)
+        if (
+            row is None
+            or row.state != "pending"
+            or (row.next_attempt_at is not None and row.next_attempt_at > _stamp(now))
+            or (row.claimed_until is not None and row.claimed_until > _stamp(now))
+        ):
             return None
-        payload, attempts = row
-        notice = RetrainingNotice.model_validate_json(payload)
+        notice = RetrainingNotice.model_validate_json(row.payload)
         if notice.notice_id != notice_id:
             raise ValueError("Invalid notice identity. Restore the original outbox.")
         deadline = _stamp(now + claim)
+        claimed = row._replace(claimed_until=deadline)
         conn.execute("UPDATE notices SET claimed_until=? WHERE notice_id=?", [deadline, notice_id])
+        claimed.verify(conn, notice_id)
     error = send(notice)
-    number = int(attempts) + 1
+    number = row.attempts + 1
     dead = error is not None and number >= MAX_NOTICE_ATTEMPTS
     with journal._connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -384,23 +414,35 @@ def dispatch_notice(
             retry = _stamp(settled + timedelta(seconds=delay))
         # Reclaiming an abandoned send strictly advances its deadline.
         # A settled retry increments attempts, even if the clock later moves back.
+        current = read_notice(conn, notice_id)
+        if current is None or current.payload != claimed.payload:
+            raise sqlite3.IntegrityError("claimed notice was lost or changed")
+        if (current.state, current.attempts, current.claimed_until) != (
+            "pending",
+            row.attempts,
+            deadline,
+        ):
+            return None
+        if current != claimed:
+            raise sqlite3.IntegrityError("notice changed during delivery")
+        state = "sent" if error is None else "dead" if dead else "pending"
+        sent = _stamp(settled) if error is None else None
         recorded = conn.execute(
             "UPDATE notices SET state=?,attempts=?,last_error=?,claimed_until=NULL,"
             "next_attempt_at=?,sent_at=? WHERE notice_id=? AND state='pending' "
             "AND attempts=? AND claimed_until=?",
-            [
-                "sent" if error is None else "dead" if dead else "pending",
-                number,
-                error,
-                retry,
-                _stamp(settled) if error is None else None,
-                notice_id,
-                attempts,
-                deadline,
-            ],
+            [state, number, error, retry, sent, notice_id, row.attempts, deadline],
         ).rowcount
         if recorded != 1:
-            return None
+            raise sqlite3.IntegrityError("notice settlement was not stored")
+        claimed._replace(
+            state=state,
+            attempts=number,
+            last_error=error,
+            next_attempt_at=retry,
+            sent_at=sent,
+            claimed_until=None,
+        ).verify(conn, notice_id)
     if dead:
         logger.error(
             "notice %s for job %s was not delivered after %d attempts; it is kept as dead "
