@@ -79,6 +79,13 @@ def declare(db: sqlite3.Connection, rule: ForecastSupportRule) -> None:
             json_extract(NEW.payload,'$.active.model_id')))
         AND NOT EXISTS(SELECT 1 FROM forecast_pins WHERE operation=NEW.operation_id)
         BEGIN SELECT RAISE(ABORT,'Missing forecast support'); END""")
+    # Only operations that actually predate the opt-in can omit support.
+    db.execute(
+        """INSERT INTO forecast_pins SELECT operation_id,'legacy' FROM release_events
+        WHERE coalesce(json_extract(payload,'$.candidate.model.model_id'),
+            json_extract(payload,'$.active.model_id'))=?""",
+        [model],
+    )
     record = Declaration(rule=rule, declared_at=datetime.now(UTC))
     db.execute("INSERT INTO forecast_rules VALUES(?,?)", (model, record.model_dump_json()))
     db.execute("INSERT INTO forecast_pins VALUES(?,?)", ("rule:" + model, record.digest()))
@@ -207,9 +214,13 @@ def record(
 def verify(db: sqlite3.Connection, receipt: ReleaseReceipt) -> None:
     """Read old receipts unchanged. A reviewed decision must retain its original pin."""
     release = receipt.candidate
-    if not release:
-        return
-    saved = declaration(db, release.model.model_id)
+    if release:
+        model = release.model.model_id
+    elif receipt.active:
+        model = receipt.active.model_id
+    else:
+        raise ValueError("Missing release identity")
+    saved = declaration(db, model)
     if not saved:
         if receipt.support:
             raise ValueError("Missing forecast support controls")
@@ -217,7 +228,9 @@ def verify(db: sqlite3.Connection, receipt: ReleaseReceipt) -> None:
     pin = db.execute(
         "SELECT digest FROM forecast_pins WHERE operation=?", [receipt.operation_id]
     ).fetchone()
-    if pin or receipt.support:
-        if not pin or pin[0] != receipt.digest():
-            raise ValueError("Incomplete forecast support evidence")
+    if pin == ("legacy",) and not receipt.support:
+        return
+    if not pin or pin[0] != receipt.digest():
+        raise ValueError("Incomplete forecast support evidence")
+    if receipt.action == "comparison":
         _recheck(db, saved, receipt)
