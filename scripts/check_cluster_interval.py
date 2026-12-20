@@ -67,11 +67,13 @@ def weighted_draws(means: np.ndarray, indices: np.ndarray) -> np.ndarray:
     return np.asarray((counts * means).sum(axis=1) / size, dtype=float)
 
 
-def audit(reductions: np.ndarray, seed: tuple[int, ...]) -> Trial:
+def audit(reductions: np.ndarray, seed: tuple[int, ...], *, common_shock: bool = False) -> Trial:
     """Compare engine calculations with separate arithmetic from the raw reductions."""
     clusters, length = reductions.shape
     roster = tuple(Member(f"p{i:04d}", f"c{i // length:03d}") for i in range(reductions.size))
-    plan = ClusterPlan(roster, "cluster", "independent", "loss", seed)
+    plan = ClusterPlan(
+        roster, "cluster", "common_shock" if common_shock else "independent", "loss", seed
+    )
     pairs = tuple(
         PairedLoss(member, max(float(delta), 0.0), max(-float(delta), 0.0))
         for member, delta in zip(roster, reductions.flat, strict=True)
