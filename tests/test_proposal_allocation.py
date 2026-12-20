@@ -190,3 +190,77 @@ def test_replay_checks_predecessor_revision(tmp_path: Path) -> None:
         db.execute("UPDATE ledger SET revision='other' WHERE generation=0")
     with pytest.raises(ValueError, match="inconsistent history"):
         receiver.receipt("op")
+
+
+def test_approved_target_must_match_draft(tmp_path: Path) -> None:
+    from contextlib import closing
+
+    from ml_contracts.sqlite import connect_sqlite
+
+    s = scenario("S04")
+    data = export(s, search(s).joint)
+    receiver = Receiver(tmp_path / "sandbox")
+    receiver.initialize(s, "manager")
+    initial = receiver.current()
+    receiver.approve(s, data, "change", "manager")
+    receiver.publish("change")
+    with closing(connect_sqlite(receiver.file)) as db, db:
+        db.execute("UPDATE approvals SET target=before")
+    with pytest.raises(ValueError, match="stale approval"):
+        receiver.apply("change", "op", data)
+    assert receiver.current() == initial and receiver.history() == ()
+    assert receiver.receipt("op") is None
+
+
+def test_matching_wrong_owner_copies_cannot_confirm_a_replay(tmp_path: Path) -> None:
+    from contextlib import closing
+
+    from ml_contracts.sqlite import connect_sqlite
+
+    s = scenario("S04")
+    data = export(s, search(s).joint)
+    receiver = Receiver(tmp_path / "sandbox")
+    receiver.initialize(s, "manager")
+    receiver.approve(s, data, "change", "manager")
+    receiver.publish("change")
+    receiver.apply("change", "op", data)
+    with closing(connect_sqlite(receiver.file)) as db, db:
+        db.execute("UPDATE approvals SET target=before")
+        db.execute("UPDATE ledger SET owners=(SELECT before FROM approvals) WHERE generation=1")
+    for call in (receiver.history, receiver.current, lambda: receiver.apply("change", "op", data)):
+        with pytest.raises(ValueError, match="inconsistent history"):
+            call()
+
+
+@pytest.mark.parametrize("table", ["approvals", "superseded", "ledger", "receipts", "audit"])
+def test_silent_loss_aborts(tmp_path: Path, table: str) -> None:
+    from contextlib import closing
+
+    from ml_contracts.sqlite import connect_sqlite
+
+    s = scenario("S15")
+    data = export(s, search(s).joint)
+    receiver = Receiver(tmp_path / "sandbox")
+    receiver.initialize(s, "manager")
+    initial = receiver.current()
+    if table != "approvals":
+        receiver.approve(s, data, "change", "manager")
+        receiver.publish("change")
+    with closing(connect_sqlite(receiver.file)) as db, db:
+        db.execute(
+            f"CREATE TRIGGER dropped BEFORE INSERT ON {table} BEGIN SELECT RAISE(IGNORE); END"
+        )
+    with pytest.raises(ValueError):
+        if table == "approvals":
+            receiver.approve(s, data, "change", "manager")
+        elif table == "superseded":
+            receiver.override(s, data, "change", "new", "manager")
+        else:
+            receiver.apply("change", "op", data)
+    assert receiver.current() == initial and receiver.history() == ()
+    with closing(connect_sqlite(receiver.file)) as db, db:
+        assert db.execute("SELECT COUNT(*) FROM audit").fetchone() == (0,)
+        assert db.execute("SELECT COUNT(*) FROM receipts").fetchone() == (0,)
+        assert db.execute("SELECT COUNT(*) FROM approvals").fetchone() == (
+            int(table != "approvals"),
+        )
