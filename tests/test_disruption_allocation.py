@@ -28,7 +28,7 @@ def test_actual_move() -> None:
     after = Book(part, (("A", "T0", "X"), ("B", "T1", "Y"), ("C", "T1", "Y"), ("D", "T1", "Y")))
     diff = compare(before, after)
     assert diff.moves == diff.boundary_changes == diff.exposed == ("B",)
-    assert (diff.hours, diff.moved_potential, diff.installed, diff.cost) == (1, 20, 2, 7)
+    assert (diff.hours, diff.moved_potential, diff.installed, diff.cost) == (Fraction(1), 20, 2, 7)
     assert diff.retained == Fraction(3, 4)
     assert diff.transfers == (("X", "Y", 60),)
     assert proposed(search(s).joint).rows == after.rows
