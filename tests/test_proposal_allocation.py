@@ -264,3 +264,61 @@ def test_silent_loss_aborts(tmp_path: Path, table: str) -> None:
         assert db.execute("SELECT COUNT(*) FROM approvals").fetchone() == (
             int(table != "approvals"),
         )
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "DELETE FROM ledger WHERE generation=1",
+        "DELETE FROM audit WHERE operation='one'",
+        "DELETE FROM receipts WHERE operation='one'",
+        "INSERT INTO audit VALUES ('orphan','bad','manager',1)",
+    ],
+)
+def test_contiguous_history_required_for_inverse(tmp_path: Path, damage: str) -> None:
+    from contextlib import closing
+
+    from ml_contracts.sqlite import connect_sqlite
+
+    s = scenario("S04")
+    data = export(s, search(s).joint)
+    receiver = Receiver(tmp_path / "sandbox")
+    receiver.initialize(s, "manager")
+    receiver.approve(s, data, "change", "manager")
+    receiver.publish("change")
+    receiver.apply("change", "one", data)
+    prior = receiver.prepare_inverse(s, "one", "undo", "manager")
+    receiver.publish("undo")
+    with closing(connect_sqlite(receiver.file)) as db, db:
+        db.execute(damage)
+    with pytest.raises(ValueError):
+        receiver.current()
+    with pytest.raises(ValueError):
+        receiver.history()
+    with pytest.raises(ValueError):
+        receiver.apply("undo", "two", prior)
+    with closing(connect_sqlite(receiver.file)) as db, db:
+        assert db.execute("SELECT 1 FROM ledger WHERE generation=2").fetchone() is None
+
+
+def test_verify_prior_generation_even_after_new_commit(tmp_path: Path) -> None:
+    from contextlib import closing
+
+    from ml_contracts.sqlite import connect_sqlite
+
+    s = scenario("S04")
+    data = export(s, search(s).joint)
+    receiver = Receiver(tmp_path / "sandbox")
+    receiver.initialize(s, "manager")
+    receiver.approve(s, data, "change", "manager")
+    receiver.publish("change")
+    receiver.apply("change", "one", data)
+    prior = receiver.prepare_inverse(s, "one", "undo", "manager")
+    receiver.publish("undo")
+    receiver.apply("undo", "two", prior)
+    with closing(connect_sqlite(receiver.file)) as db, db:
+        db.execute("DELETE FROM audit WHERE operation='one'")
+    with pytest.raises(ValueError):
+        receiver.current()
+    with pytest.raises(ValueError):
+        receiver.apply("undo", "two", prior)
