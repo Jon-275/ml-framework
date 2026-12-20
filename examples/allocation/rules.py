@@ -55,6 +55,7 @@ def evaluate(
     part: Slice, rules: tuple[Rule, ...] = (), grants: tuple[ExceptionGrant, ...] = ()
 ) -> dict[str, Options]:
     """Validate active rules for the entire slice. Preserve conflicts even on excluded sites."""
+    part = Slice.model_validate(part)
     accounts = set(part.control.accounts)
     sellers = set(part.control.sellers)
     active: dict[str, Rule] = {}

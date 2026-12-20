@@ -133,3 +133,22 @@ def test_private_refusal() -> None:
             (CONTROL,),
         )
     assert "private marker" not in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [{"prior_owner": None}, {"available": NOW + TICK}, {"start": MID}, {"installed": 18}],
+)
+def test_reloaded_controls(mutation: dict[str, object]) -> None:
+    from examples.allocation.inputs import Slice
+    from examples.allocation.rules import evaluate
+
+    first, *rest = rows()
+    (part,) = freeze(scope(), (first.model_copy(update={"protected": True}), *rest), (CONTROL,))
+    changed = part.model_copy(
+        update={"accounts": (part.accounts[0].model_copy(update=mutation), part.accounts[1])}
+    )
+    with pytest.raises(ValueError):
+        Slice.model_validate_json(changed.model_dump_json())
+    with pytest.raises(ValueError):
+        evaluate(changed)
