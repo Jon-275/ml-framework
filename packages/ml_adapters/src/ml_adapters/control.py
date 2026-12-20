@@ -671,12 +671,16 @@ class RunJournal:
         result_json: str | Contract,
         *,
         inventory: AttemptInventory | None = None,
+        scoring: tuple[str, str, str] | None = None,
     ) -> None:
         """Commit a training contract and matching inventory, or a legacy string alone.
 
+        For scoring, pass the run binding, input binding and original serialized pin.
         Pass the contract itself for training. A string lacks the type needed to
         check its digest. A mismatched pair raises ValueError before any write.
         """
+        if scoring is not None and inventory is not None:
+            raise ValueError("choose training inventory or scoring binding")
         if inventory is None:
             if not isinstance(result_json, str):
                 raise ValueError("typed result requires an inventory")
@@ -693,7 +697,7 @@ class RunJournal:
                 raise ValueError("result belongs to another run")
             if checked.digest() != inventory.result_digest:
                 raise ValueError("inventory result digest does not match")
-        self._finish(run_id, attempt, "succeeded", payload, None, inventory)
+        self._finish(run_id, attempt, "succeeded", payload, None, inventory, scoring)
 
     def fail(self, run_id: str, attempt: int, error: str) -> None:
         """Record ``attempt`` of ``run_id`` as failed with ``error`` (truncated)."""
@@ -707,6 +711,7 @@ class RunJournal:
         result: str | None,
         error: str | None,
         inventory: AttemptInventory | None = None,
+        scoring: tuple[str, str, str] | None = None,
     ) -> None:
         """Close the current running ``attempt`` of ``run_id`` with ``state``.
 
@@ -732,6 +737,16 @@ class RunJournal:
             )
             if detail.rowcount != 1:
                 raise ValueError("missing or inconsistent running attempt")
+            if scoring is not None:
+                expected_binding, input_binding, active = scoring
+                pins = connection.execute(
+                    "SELECT input_binding,active_json FROM scoring_pins WHERE run_id=?", [run_id]
+                ).fetchmany(2)
+                saved = connection.execute(SAVED_RUN, [run_id]).fetchmany(2)
+                if pins != [(input_binding, active)] or saved != [
+                    (run_id, expected_binding, attempt, result)
+                ]:
+                    raise ValueError("inconsistent scoring pin or completed attempt")
             if inventory is not None:
                 # Only new training completions supply this record. Opening an older
                 # workspace never fills its history from the current installation.
