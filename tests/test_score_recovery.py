@@ -130,3 +130,12 @@ def test_restart_and_legacy_readback(tmp_path: Path, capsys: pytest.CaptureFixtu
         assert conn.execute("SELECT result_json FROM runs WHERE run_id='complete'").fetchone() == (
             current.model_dump_json(),
         )
+
+    # Losing a pin or colliding with a training ID cannot grant the new generation that ID.
+    with sqlite3.connect(db) as conn:
+        conn.execute("DELETE FROM scoring_pins WHERE run_id='after-finish'")
+    for run in ("after-finish", "first"):
+        with pytest.raises(ValueError, match="lost its scoring pin"):
+            score_active(*args, run)
+        with sqlite3.connect(db) as conn:
+            assert not conn.execute("SELECT 1 FROM scoring_pins WHERE run_id=?", [run]).fetchall()
