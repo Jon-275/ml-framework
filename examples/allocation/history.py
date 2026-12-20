@@ -129,11 +129,12 @@ def review(window: Window, events: tuple[Outcome, ...], through: datetime) -> di
         or any(row.reported < close for row in outcomes.values())
     ):
         raise ValueError("mismatched or premature outcome report")
-    eligible = [r for r in scores if r.active and r.candidate_bp is not None]
-    withheld = sum(r.key not in outcomes for r in eligible)
+    eligible = [r for r in scores if r.active]
+    scored = [r for r in eligible if r.candidate_bp is not None]
+    withheld = sum(r.key not in outcomes for r in scored)
     selection = None
-    if eligible and not withheld:
-        # Only matched, mature events enter score_window. Financial totals are out of scope.
+    if scored and not withheld:
+        # Keep unscored accounts in the denominator. Their labels are never evaluated.
         rows = tuple(
             Observation(
                 r.key,
@@ -143,7 +144,7 @@ def review(window: Window, events: tuple[Outcome, ...], through: datetime) -> di
                 True,
                 r.reference_bp / 10000,
                 r.candidate_bp / 10000 if r.candidate_bp is not None else None,
-                outcomes[r.key].event,
+                outcomes[r.key].event if r.candidate_bp is not None else False,
                 0,
                 0,
                 0,
@@ -161,6 +162,7 @@ def review(window: Window, events: tuple[Outcome, ...], through: datetime) -> di
         source="synthetic",
         authorized=False,
         eligible=len(eligible),
+        scored=len(scored),
         withheld=withheld,
         inactive=sum(not r.active for r in scores),
         unscored=sum(r.active and r.candidate_bp is None for r in scores),

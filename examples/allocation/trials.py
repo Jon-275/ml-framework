@@ -249,13 +249,23 @@ def main(args: list[str]) -> int:
         elif args == ["--matrix"]:
             records: list[Record] = []
             for idx in range(len(schedule())):
-                child = subprocess.run(
-                    [sys.executable, "-m", "examples.allocation.trials", "--case", str(idx)],
-                    text=True,
-                    stdout=subprocess.PIPE,
-                    timeout=2 * MAX_SECONDS + 15,
-                    check=False,
-                )
+                try:
+                    child = subprocess.run(
+                        [sys.executable, "-m", "examples.allocation.trials", "--case", str(idx)],
+                        text=True,
+                        stdout=subprocess.PIPE,
+                        timeout=2 * MAX_SECONDS + 15,
+                        check=False,
+                    )
+                except subprocess.TimeoutExpired as error:
+                    # A timeout may cut a line in the middle of a UTF-8 sequence.
+                    output = error.stdout or b""
+                    if isinstance(output, str):
+                        output = output.encode()
+                    for line in output.split(b"\n")[:-1]:
+                        print(line.decode(), flush=True)
+                    print(json.dumps(dict(case=idx, failed=True, timeout=error.timeout)))
+                    return 2
                 print(child.stdout, end="", flush=True)
                 if child.returncode:
                     print(json.dumps(dict(case=idx, failed=True)))
