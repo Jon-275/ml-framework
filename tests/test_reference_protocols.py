@@ -181,3 +181,32 @@ def test_unchanged_revision_cannot_mask_new_inputs(field: str, value: str) -> No
     rows[0][field] = value
     with pytest.raises(ValueError, match="first close"):
         check_close(rows)
+
+
+def test_direction_can_disagree_with_mean_on_mature_pairs() -> None:
+    """Use the predeclared 30-day Brier comparison, with all other errors descriptive."""
+    plan, rows, excluded = mature_classification()
+    assert excluded == ("E9",)
+    assert len(plan.population) == len(rows) == 8
+    primary = verify_primary(plan, rows[::-1])
+    assert primary.rows == primary.units == 8
+    assert primary.reference_loss == 1 / 4
+    assert primary.candidate_loss == 67 / 256
+    assert primary.gain == -3 / 256
+    assert "gain not established" in primary.blockers
+    assert directions(plan, rows, independent=True) == (6, 1, 1, Fraction(1, 16))
+    assert directions(plan, rows, independent=False) == (6, 1, 1, None)
+    assert directions(
+        plan, tuple(r.model_copy(update={"candidate": r.reference}) for r in rows), independent=True
+    ) == (0, 0, 8, None)
+
+
+def test_refuse_post_hoc_endpoint_and_denominator_changes() -> None:
+    plan, rows, _ = mature_classification()
+    original = verify_primary(plan, rows)
+    for endpoint in (("mae", "entity"), ("brier", "row"), ("sign", "entity")):
+        with pytest.raises(ValueError, match="one primary"):
+            verify_primary(plan, rows, endpoint)
+    with pytest.raises(ValueError, match="exactly once"):
+        verify_primary(plan, rows[:-1])
+    assert verify_primary(plan, rows) == original

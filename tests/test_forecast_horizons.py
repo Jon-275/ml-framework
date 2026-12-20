@@ -296,3 +296,30 @@ def test_exact_match_bands_are_distinct_from_masks() -> None:
         for stat in (metrics.naive, metrics.seasonal, metrics.drift):
             assert stat.hits == stat.count == count
             assert stat.coverage == 1 and stat.mae == stat.bias == 0
+
+
+def test_rolling_choice_is_fixed_before_the_last_window() -> None:
+    development, final = temporal_review(HISTORY)
+    assert [x.target for x in development.periods] == ["P6", "P8"]
+    assert [x.target for x in final.periods] == ["P10", "P11"]
+    check_group(development.total, [0, 2], (5, 10))
+    check_group(final.total, [4, 5], (5, 10))
+    changed = fp.CloseHistory(
+        source_revision="perturbed",
+        closes=tuple(
+            c.model_copy(
+                update={
+                    "amounts": tuple(
+                        a.model_copy(update={"value": a.value + 500}) for a in c.amounts
+                    )
+                }
+            )
+            if c.period in ("P10", "P11")
+            else c
+            for c in HISTORY.closes
+        ),
+    )
+    earlier, later = temporal_review(changed)
+    assert earlier == development
+    assert later.total != final.total
+    assert later.identities[0].forecast_digest == final.identities[0].forecast_digest
