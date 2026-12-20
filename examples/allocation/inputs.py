@@ -227,7 +227,7 @@ def _check(part: Slice) -> None:
         raise ValueError("amount or minute control mismatch")
 
 
-def _sources(scope: Scope, checked: tuple[Fact, ...]) -> None:
+def _sources(scope: Scope, checked: tuple[Source, ...]) -> None:
     """Reject collisions and facts not available when the decision was made."""
     sources: dict[tuple[str, str, str], str] = {}
     for f in checked:
