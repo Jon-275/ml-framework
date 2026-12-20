@@ -667,3 +667,97 @@ def test_schedule_reports_blocked_reserved_cohort(tmp_path: Path) -> None:
     [row] = worker.tick(spec.starts_at)
     assert row["state"] == "failed" and "insufficient_rows" in str(row["error"])
     assert ReleaseRegistry(tmp_path / "control.sqlite").active(spec.model.model_id) is None
+
+
+@pytest.mark.parametrize("persistent", [True, False])
+def test_second_receiver_loses_ack(tmp_path: Path, persistent: bool) -> None:
+    """A lost reply replays the same notice, even at the last retry boundary."""
+    from contextlib import closing
+
+    from ml_delivery.notifiers import FanoutNotifier
+    from ml_delivery.scheduling import MAX_NOTICE_ATTEMPTS
+
+    clock = FakeClock()
+    target = tmp_path / "receivers.sqlite"
+    with closing(sqlite3.connect(target)) as db, db:
+        db.execute("CREATE TABLE effects(receiver,id,payload,PRIMARY KEY(receiver,id))")
+        db.execute("CREATE TABLE calls(receiver,id,payload)")
+
+    class Receiver:
+        def __init__(self, receiver: int) -> None:
+            self.receiver = receiver
+
+        def notify(self, notice: RetrainingNotice) -> None:
+            assert notice.notice_id
+            with closing(sqlite3.connect(target)) as db, db:
+                fields = (self.receiver, notice.notice_id, notice.model_dump_json())
+                db.execute("INSERT INTO calls VALUES(?,?,?)", fields)
+                db.execute("INSERT OR IGNORE INTO effects VALUES(?,?,?)", fields)
+                delivered = db.execute(
+                    "SELECT count(*) FROM calls WHERE receiver=? AND id=?", fields[:2]
+                ).fetchone()[0]
+            if self.receiver == 2 and (persistent or delivered == 1):
+                raise OSError("PRIVATE receiver detail")
+
+    def restart() -> Scheduler:
+        return Scheduler(tmp_path, clock=clock, notifier=FanoutNotifier([Receiver(1), Receiver(2)]))
+
+    first = restart()
+    key = "durable"
+    notice = RetrainingNotice(event="completed", job_id="batch", message="ready")
+    expected = notice.model_copy(update={"notice_id": key}).model_dump_json()
+    assert first.notify(notice, key)
+    attempts = MAX_NOTICE_ATTEMPTS if persistent else 2
+    for number in range(1, attempts):
+        retry = restart()
+        status = retry.status()["notices"]
+        assert status["pending"] == 1 and not status["dead"] and not status["sent"]
+        assert "PRIVATE" not in repr(status) and "receiver 2 failed" in repr(status)
+        with retry.journal._connect() as db:
+            assert db.execute("SELECT notice_id,payload,attempts FROM notices").fetchall() == [
+                (key, expected, number)
+            ]
+        clock.advance(min(3600, 30 * 2 ** (number - 1)) - 1)
+        assert retry.deliver_notices() == {}
+        clock.advance(1)
+        assert retry.deliver_notices(limit=0) == {}
+        assert bool(retry.deliver_notices(limit=1)) == persistent
+    clock.advance(86400)
+    final = restart()
+    assert final.deliver_notices() == {} and final.notify(notice, key) is None
+    status = final.status()["notices"]
+    assert status["pending"] == 0 and status["dead"] == int(persistent)
+    assert status["sent"] == int(not persistent)
+    with final.journal._connect() as db:
+        assert db.execute(
+            "SELECT notice_id,payload,attempts,next_attempt_at,claimed_until FROM notices"
+        ).fetchall() == [(key, expected, attempts, None, None)]
+    with closing(sqlite3.connect(target)) as db:
+        assert db.execute("SELECT * FROM effects ORDER BY receiver").fetchall() == [
+            (1, key, expected),
+            (2, key, expected),
+        ]
+        assert db.execute(
+            "SELECT receiver,id,payload,count(*) FROM calls "
+            "GROUP BY receiver,id,payload ORDER BY receiver"
+        ).fetchall() == [(1, key, expected, attempts), (2, key, expected, attempts)]
+
+
+def test_negative_notice_limit_cannot_dispatch_all_pending(tmp_path: Path) -> None:
+    from unittest.mock import Mock
+
+    receiver = Mock()
+    worker = Scheduler(tmp_path, notifier=receiver)
+    with worker.journal._connect() as db:
+        for key in ("a", "b"):
+            worker._record_notice(
+                db,
+                RetrainingNotice(event="completed", job_id="demo", message=key),
+                key,
+                queue=False,
+            )
+    with pytest.raises(ValueError, match="limit"):
+        worker.deliver_notices(-1)
+    assert not receiver.mock_calls and worker.status()["notices"]["pending"] == 2
+    assert worker.deliver_notices(1) == {} and worker.status()["notices"]["pending"] == 1
+    assert receiver.notify.call_count == 1
