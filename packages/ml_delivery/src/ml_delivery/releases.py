@@ -303,7 +303,7 @@ def _forecast_evidence(
             how="left",
             validate="one_to_one",
         )
-        if len(merged) != len(observed) or merged.prediction.isna().any():
+        if len(predictions) != len(observed) or merged.prediction.isna().any():
             raise ValueError("incumbent cannot cover candidate forecast panel")
         merged["error"] = np.abs(merged.actual - merged.prediction) / merged.scale
         all_errors.append(merged[["unique_id", "error"]])

@@ -9,6 +9,7 @@ from ml_adapters import SnapshotStore
 from ml_adapters.registry import ReleaseRegistry
 from ml_adapters.serving_forecasts import ServingForecastStore
 from ml_contracts import ForecastEvaluationRecord, RetrainingConfig
+from ml_delivery import releases
 from ml_delivery.demo import demo_model, demo_policy, prepare_demo
 from ml_delivery.forecast_demo import forecast_model, forecast_policy, synthetic_panel
 from ml_delivery.forecast_runner import run_forecast
@@ -17,7 +18,8 @@ from ml_delivery.releases import freeze_reference, promote_run
 from ml_delivery.runner import run_experiment
 from ml_delivery.scheduling import Scheduler, ScheduleSpec
 from ml_delivery.serving import score_active
-from ml_framework.forecasting import BacktestPlan
+from ml_framework.forecasting import BacktestPlan, ForecastArtifact
+from ml_framework.frozen_forecast import frozen_forecast
 
 
 def test_binary_automatic_activation_and_active_scoring(tmp_path: Path) -> None:
@@ -160,3 +162,69 @@ def test_registry_transaction_rejects_stale_active_generation(tmp_path: Path) ->
             ).fetchone()[0]
             == 0
         )
+
+
+def test_frozen_population_and_unspent_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Never pin a rejected roster, even after earlier failures with the same ID."""
+    spec, frame = synthetic_panel(3, 1008)
+    frame.loc[frame.series_id == "meter-002", "load_kw"] = 1.0
+    cutoff = frame.model_time.max().to_pydatetime()
+    snap = freeze_public(tmp_path, spec, frame, {"name": "input"}, cutoff)["database_snapshot"]
+    draft, policy = forecast_model(spec, "mlforecast-random-forest"), forecast_policy(min_events=10)
+    plan = BacktestPlan(audit_steps=168)
+    run_forecast(tmp_path, draft, policy, snap, "base", plan)
+    model = freeze_reference(tmp_path, draft, policy, "base")
+    run_forecast(tmp_path, model, policy, snap, "fit", plan)
+
+    def extra_series(
+        bundle: ForecastArtifact, origin: pd.Timestamp, horizon: int
+    ) -> tuple[pd.DataFrame, int]:
+        """Return a valid grid plus a hidden extra incumbent series."""
+        complete, index = frozen_forecast(bundle, origin, horizon)
+        extra = complete[complete.unique_id == "meter-000"].assign(unique_id="unexpected")
+        return pd.concat([complete, extra]), index
+
+    with monkeypatch.context() as patch:
+        patch.setattr(releases, "frozen_forecast", extra_series)
+        with pytest.raises(ValueError, match="cannot cover"):
+            promote_run(tmp_path, model, policy, "fit")
+    receipt = promote_run(tmp_path, model, policy, "fit")
+    assert receipt.activated and receipt.candidate
+    evaluation = receipt.candidate.evaluation
+    assert isinstance(evaluation, ForecastEvaluationRecord)
+    assert evaluation.excluded_zero_scale_series == ("meter-002",)
+    for i, bad in enumerate(
+        (
+            frame.assign(series_id="other-" + frame.series_id, load_kw=frame.load_kw + 100),
+            frame[frame.series_id != "meter-000"],
+            frame[frame.series_id != "meter-002"],
+            frame.replace({"meter-002": "alien"}),
+            pd.concat([frame, frame[frame.series_id == "meter-000"].assign(series_id="extra")]),
+            frame.drop(index=2),
+        )
+    ):
+        changed = freeze_public(tmp_path, spec, bad, {"bad": i}, cutoff)["database_snapshot"]
+        with pytest.raises(ValueError, match="roster|calendar"):
+            score_active(tmp_path, model.model_id, changed, "recover")
+    with pytest.raises(ValueError, match="off-grid"):
+        score_active(tmp_path, model.model_id, snap, "recover", cutoff + timedelta(seconds=1))
+    with ReleaseRegistry(tmp_path / "control.sqlite").journal._connect() as db:
+        assert not db.execute("SELECT * FROM scoring_pins WHERE run_id='recover'").fetchall()
+    args = (tmp_path, model.model_id, snap, "recover")
+    valid = score_active(*args)
+    assert valid.prediction_rows == 48 and score_active(*args) == valid
+    store = ServingForecastStore(tmp_path / "analytics.duckdb")
+    rows = store.read(model.model_id, model.model_version, "recover")
+    assert set(rows.unique_id) == {"meter-000", "meter-001"}
+    for bad in (
+        rows.assign(ds=rows.ds + timedelta(hours=1)),
+        rows.assign(horizon_step=1),
+        rows.replace({"meter-001": "alien"}),
+    ):
+        with monkeypatch.context() as patch:
+            patch.setattr(ServingForecastStore, "read", lambda *_, data=bad: data)
+            with pytest.raises(ValueError, match="grid"):
+                score_active(*args)
+    assert score_active(*args) == valid
