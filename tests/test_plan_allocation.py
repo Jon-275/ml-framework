@@ -41,3 +41,25 @@ def test_missing_row_or_duplicate_service() -> None:
         export(s, replace(proposed, rows=proposed.rows[:1]))
     with pytest.raises(ValueError):
         export(replace(s, roles=s.roles * 2), proposed)
+
+
+def test_parent_readback_uses_original_facts() -> None:
+    from examples.allocation.plan import _audit
+
+    s = scenario("S02")
+    result = search(s).joint
+    a, b, *rest = s.part.accounts
+    changed = s.part.model_copy(
+        update={"accounts": (a, b.model_copy(update={"parent": "A"}), *rest)}
+    )
+    with pytest.raises(ValueError, match="split parent"):
+        _audit(replace(s, part=changed), result)
+
+
+def test_reject_omitted_unit_even_when_bytes_are_reissued() -> None:
+    from examples.allocation.plan import _audit
+
+    s = scenario("S02")
+    result = search(s).joint
+    with pytest.raises(ValueError, match="membership"):
+        _audit(replace(s, graph=replace(s.graph, units=s.graph.units[1:])), result)

@@ -1,5 +1,6 @@
 """Compare drawing the map first with jointly changing seats and boundaries."""
 
+from collections import Counter
 from dataclasses import dataclass
 from fractions import Fraction
 from itertools import product
@@ -72,15 +73,24 @@ def _rank(r: Result, continuity: bool) -> tuple[Any, ...]:
     """Keep unknown costs explicit and use complete keys as the final tie-breaker."""
     metrics = ((r.peak is None, r.peak), (r.deviation is None, r.deviation))
     disruption = (r.exposed, r.moves)
-    soft = tuple(r.market.options[k].penalties(x) for k, x in r.rows if x is not None)
+    owners = dict(r.rows)
+    penalties: Counter[int] = Counter()
+    for priority, k, pool in r.market.preferences:
+        penalties[priority] += owners[k] not in pool
+    unknown_queue = sum(
+        a.potential is None and a.key in r.coverage.queue for a in r.market.part.accounts
+    )
+    locked_gaps = sum(a.protected and a.key in r.coverage.queue for a in r.market.part.accounts)
     return (
         not r.complete,
         len(r.coverage.queue),
+        locked_gaps,
+        unknown_queue,
         r.lost,
         len(r.layout.gaps),
         *(disruption + metrics if continuity else metrics + disruption),
         (r.travel is None, r.travel),
-        soft,
+        tuple(penalties[p] for p in sorted(penalties)),
         tuple((k, x or "") for k, x in r.rows),
         r.layout.membership,
         r.layout.staff,
@@ -105,9 +115,9 @@ def _score(s: Scenario, layout: Layout, market: Market, rows: Rows) -> Result | 
         coverage = account_for(market, rows, s.roles, s.credits)
     except ValueError:
         return None
-    available = {x.key: x.capacity for x in s.part.sellers if x.capacity}
+    available = {x.key: x.capacity for x in s.part.sellers if x.eligible and x.capacity is not None}
     peak = max(
-        (Fraction(m, available[x]) for x, m in coverage.loads if x in available), default=None
+        (Fraction(m, available[x]) for x, m in coverage.loads if available.get(x)), default=None
     )
     values = dict.fromkeys(available, 0)
     lost = 0
@@ -123,8 +133,8 @@ def _score(s: Scenario, layout: Layout, market: Market, rows: Rows) -> Result | 
         else:
             values[owner] += a.potential
     deviation = None
-    if not missing and (total := sum(values.values())):
-        capacity = sum(available.values())
+    capacity = sum(available.values())
+    if capacity and not missing and (total := sum(values.values())):
         deviation = max(
             abs(Fraction(v, total) - Fraction(available[x], capacity)) for x, v in values.items()
         )

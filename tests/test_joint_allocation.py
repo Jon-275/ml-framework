@@ -66,3 +66,62 @@ def test_all_scenarios(number: int) -> None:
         assert best.deviation == expected.deviation
     for r in (study.sequential, study.joint):
         assert len({x for _, x in r.layout.staff}) == len(r.layout.staff)
+
+
+def test_share_one_scarce_seller() -> None:
+    from dataclasses import replace
+
+    s = scenario("S10")
+    only_x = tuple(rule.model_copy(update={"allowed": ("X",)}) for rule in s.rules)
+    blocked = search(replace(s, rules=only_x))
+    assert not blocked.joint.complete and blocked.joint.coverage.covered == 1
+    assert all(not r.complete for r in blocked.alternatives)
+    assert blocked.examined == blocked.rejected + len(blocked.alternatives)
+
+
+def test_policy_order_before_canonical_tie() -> None:
+    from dataclasses import replace
+
+    s = scenario("S12")
+    low, high = s.rules
+    # Favor Y on both sites. The second site's preference is stronger.
+    low = low.model_copy(update={"allowed": ("Y",), "hard": False, "priority": 2})
+    high = high.model_copy(update={"allowed": ("Y",), "hard": False, "priority": 1})
+    for rules in ((low, high), (high, low)):
+        chosen = search(replace(s, rules=rules)).joint
+        assert chosen.rows == (("9007199254740992", "X"), ("9007199254740993", "Y"))
+
+
+def test_continuity_control_and_unknown_queue() -> None:
+    from dataclasses import replace
+
+    s = scenario("S04")
+    control = search(replace(s, continuity_first=True)).joint
+    assert control.moves == 0 and search(s).joint.moves == 2
+    first, second = scenario("S10").part.accounts
+    s = scenario("S10")
+    first = first.model_copy(update={"potential": None})
+    adjusted = s.part.model_copy(
+        update={
+            "accounts": (first, second),
+            "control": s.part.control.model_copy(update={"potential": 40}),
+        }
+    )
+    x_only = tuple(rule.model_copy(update={"allowed": ("X",)}) for rule in s.rules)
+    chosen = search(replace(s, part=adjusted, graph=build_units(adjusted), rules=x_only)).joint
+    assert chosen.rows == (("F", "X"), ("L", None))
+
+
+def test_exact_zero_seller_and_effort() -> None:
+    from dataclasses import replace
+
+    s = scenario("S12")
+    part = s.part.model_copy(
+        update={
+            "accounts": tuple(a.model_copy(update={"minutes": 0}) for a in s.part.accounts),
+            "sellers": tuple(a.model_copy(update={"minutes": 0}) for a in s.part.sellers),
+            "control": s.part.control.model_copy(update={"capacity": 0, "demand": 0}),
+        }
+    )
+    result = search(replace(s, part=part, graph=build_units(part))).joint
+    assert result.complete and result.peak is None and result.deviation is None

@@ -23,6 +23,7 @@ class Reason:
     exceptions: tuple[str, ...]
     remaining: int | None
     alternatives: tuple[tuple[str, str], ...]
+    conflict: tuple[tuple[str, str, str], ...]
 
 
 def explain(s: Scenario, result: Result) -> tuple[Reason, ...]:
@@ -35,6 +36,28 @@ def explain(s: Scenario, result: Result) -> tuple[Reason, ...]:
         x.key: x.capacity - loads[x.key] if x.capacity is not None else None for x in s.part.sellers
     }
     waived = {(g.rule, g.account) for g in s.grants}
+    # A lock can be compatible at each site but impossible across a family.
+    conflicts: dict[str, tuple[tuple[str, str, str], ...]] = {}
+    sites = {a.key: a for a in s.part.accounts}
+    for family in graph.families():
+        constraints = {
+            (k, r.key, r.owner): r.allowed
+            for k in family
+            for r in s.rules
+            if r.hard and k in r.accounts and (r.key, k) not in waived
+        }
+        for k in family:
+            a = sites[k]
+            if a.protected and a.prior_owner:
+                constraints[k, "protected", s.part.scope.planner] = (a.prior_owner,)
+        if not set(remaining).intersection(*constraints.values()):
+            for item in sorted(constraints):
+                if not set(remaining).intersection(
+                    *(v for key, v in constraints.items() if key != item)
+                ):
+                    del constraints[item]
+            for key in family:
+                conflicts[key] = tuple(sorted(constraints))
     reasons = []
     for a in s.part.accounts:
         k = a.key
@@ -55,7 +78,7 @@ def explain(s: Scenario, result: Result) -> tuple[Reason, ...]:
                 why = "excluded"
             elif other not in graph.options[k].allowed:
                 why = "rule"
-            elif not slack and not loads[other]:
+            elif slack is None or (not slack and not loads[other] and a.minutes != 0):
                 why = "unavailable"
             elif a.minutes is None or a.status in ("unknown", "pending"):
                 why = "unresolved"
@@ -93,6 +116,7 @@ def explain(s: Scenario, result: Result) -> tuple[Reason, ...]:
                 tuple(sorted(exceptions)),
                 remaining[x] if x else None,
                 tuple(alternatives),
+                conflicts.get(k, ()),
             )
         )
     return tuple(reasons)
