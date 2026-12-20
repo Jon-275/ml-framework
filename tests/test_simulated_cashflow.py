@@ -173,3 +173,87 @@ def test_refuse_compensating_errors_with_unchanged_terminal_cash() -> None:
     assert bad != LEDGER
     with pytest.raises(ValueError, match="interest"):
         reconcile(SCENARIO, bad)
+
+
+def higher_rate_fixture() -> tuple[bytes, bytes]:
+    """Rebuild all twelve entries independently with annual base 325 bp."""
+    from ml_contracts import canonical_digest
+
+    baseline = load_contract("simulation", SCENARIO)
+    assert isinstance(baseline, SimulationInputs)
+    scenario = baseline.model_copy(
+        update={
+            "assumptions_revision": "r2",
+            "assumptions_digest": canonical_digest({"base_rate_bp": 325}),
+        }
+    )
+    ledger = io.StringIO()
+    writer = csv.writer(ledger)
+    writer.writerow(LEDGER.decode().splitlines()[0].split(","))
+    # Retain generator toy v1 seed 17's two original paths, in reverse order.
+    for path, shocks in (("b", (-1, 3, 4)), ("a", (10, 0, -5))):
+        for policy in ("indexed-v1", "fixed-v1"):
+            cash = 10020
+            for year, shock in enumerate(shocks, 1):
+                rate = 325 + (shock if policy == "indexed-v1" else 0)
+                credit = int(
+                    (Decimal(cash) * rate / 10000).to_integral_value(rounding=ROUND_HALF_EVEN)
+                )
+                close = cash + credit - 250
+                writer.writerow(
+                    [
+                        scenario.digest(),
+                        "r2",
+                        "usd",
+                        policy,
+                        path,
+                        year,
+                        cash,
+                        rate,
+                        credit,
+                        250,
+                        close,
+                    ]
+                )
+                cash = close
+            assert cash == (10255 if policy == "fixed-v1" else {"a": 10260, "b": 10261}[path])
+    return scenario.model_dump_json().encode(), ledger.getvalue().encode()
+
+
+@settings(max_examples=8, deadline=None)
+@given(st.permutations(("seed", "missing", "swap", "baseline", "replay")))
+def test_rate_sensitivity_keeps_complete_pairs(actions: list[str]) -> None:
+    """A fixed-path sensitivity exercise cannot estimate sampling error."""
+    from examples.simulated_cashflow import reconcile_rate_sensitivity
+
+    original = reconcile(SCENARIO, LEDGER)
+    scenario, ledger = higher_rate_fixture()
+    changed = reconcile_rate_sensitivity(scenario, ledger)
+    for action in actions:
+        if action == "baseline":
+            assert reconcile(SCENARIO, LEDGER) == original
+        elif action == "replay":
+            assert reconcile_rate_sensitivity(scenario, ledger) == changed
+        else:
+            altered = scenario
+            rows = ledger
+            if action == "seed":
+                altered = scenario.replace(b'"seed":17', b'"seed":18')
+                assert altered != scenario
+            elif action == "missing":
+                rows = b"\n".join(r for r in ledger.splitlines() if b",indexed-v1,b,2," not in r)
+            else:
+                rows = LEDGER
+            with pytest.raises(ValueError):
+                reconcile_rate_sensitivity(altered, rows)
+    assert reconcile_rate_sensitivity(scenario, ledger) == changed
+    with pytest.raises(ValueError):
+        reconcile(scenario, ledger)
+    assert [(r.path_id, r.ticks) for r in changed.deltas] == [("a", 5), ("b", 6)]
+    assert changed.report.mean_delta_ticks - original.report.mean_delta_ticks == -2
+    for result, tails in ((original, (2, 1)), (changed, (0, 0))):
+        summary = result.report
+        assert (summary.paths, summary.path_periods, summary.excluded) == (2, 6, 0)
+        assert summary.plan.lower_tail_ticks == 10027
+        assert (summary.reference_tail, summary.candidate_tail) == tails
+    assert reconcile(SCENARIO, LEDGER) == original
