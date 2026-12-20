@@ -16,6 +16,8 @@ from .forecast_models import FREQUENCIES, Forecaster, make_forecaster
 
 
 class BacktestPlan(Contract):
+    """Reserve audit steps and set the training window and spacing between origins."""
+
     audit_steps: Annotated[int, Field(ge=1)]
     training_window: Annotated[int, Field(ge=2)] = 672
     step_size: Annotated[int, Field(ge=1)] | None = None

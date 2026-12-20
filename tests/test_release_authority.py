@@ -440,3 +440,137 @@ def test_enrolled_forecast_is_unsupported(tmp_path: Path) -> None:
     a.enroll(tmp_path, model.model_id)
     with pytest.raises(ValueError, match="tabular"):
         proposed_change(tmp_path, model, "comparison", "run")
+
+
+def test_enrolled_transition_trace(tmp_path: Path) -> None:
+    """No draft or stale lease may spend authority, including on a replay."""
+    from ml_adapters.control import LeaseFence, StaleLeaseError
+
+    model, policy = prepare(tmp_path)
+    key = model.model_id
+    registry = ReleaseRegistry(tmp_path / "control.sqlite")
+    expired = LeaseFence("abandoned", 1)
+    with patch.object(a, "_now", return_value=NOW):
+        with registry.journal._connect() as db:
+            assert a.enrolled(db, key)
+        assert registry.active(key) is None
+        state = saved(tmp_path)
+        with pytest.raises(ValueError):
+            promote_run(
+                tmp_path,
+                model.model_copy(update={"lifecycle": "draft"}),
+                policy,
+                "draft",
+                reviewer=READER,
+            )
+        assert saved(tmp_path) == state
+        releases = []
+        for generation, op in enumerate(("first", "next", "restore"), 1):
+            candidate = op if op != "restore" else None
+            change = proposed_change(tmp_path, model, op, candidate)
+            a.approve(tmp_path, change, READER, END)
+
+            def attempt(
+                fence: LeaseFence | None, candidate: str | None = candidate, op: str = op
+            ) -> ReleaseReceipt:
+                if candidate is None:
+                    return rollback(tmp_path, key, op, reviewer=READER, fence=fence)
+                return promote_run(
+                    tmp_path, model, policy, candidate, op, reviewer=READER, fence=fence
+                )
+
+            state = saved(tmp_path)
+            with pytest.raises(StaleLeaseError):
+                attempt(expired)
+            # Simulate a lease lost after optimistic review but before registry apply.
+            with patch.object(ReleaseRegistry, "check_fence"), pytest.raises(StaleLeaseError):
+                attempt(expired)
+            assert saved(tmp_path) == state
+            if candidate is None:
+                with registry.journal._connect() as db:
+                    db.execute(
+                        "CREATE TRIGGER fault AFTER INSERT ON release_events BEGIN "
+                        "INSERT INTO reserved_claims VALUES('extra','restore','other'); END"
+                    )
+                with pytest.raises(ValueError, match="reserved"):
+                    attempt(None)
+                with registry.journal._connect() as db:
+                    db.execute("DROP TRIGGER fault")
+                assert saved(tmp_path) == state
+            receipt = attempt(None)
+            state = saved(tmp_path)
+            assert receipt == attempt(None)
+            with pytest.raises(StaleLeaseError):
+                attempt(expired)
+            assert saved(tmp_path) == state
+            release = check(tmp_path, key, generation, min(generation, 2) * 60)
+            assert receipt.active and receipt.active.release_id == release
+            with registry.journal._connect() as db:
+                assert a.spent(db, key, op) == change
+            releases.append(release)
+        assert releases[0] == releases[2] != releases[1]
+
+
+def test_commit_reconciles_operation_and_reserved_keys(tmp_path: Path) -> None:
+    """Faults at the last insert cannot spend permission without its exact receipt."""
+    model, policy = prepare(tmp_path)
+    key = model.model_id
+    registry = ReleaseRegistry(tmp_path / "control.sqlite")
+    with patch.object(a, "_now", return_value=NOW):
+        change = proposed_change(tmp_path, model, "submit", "first")
+        a.approve(tmp_path, change, READER, END)
+
+        def submit() -> ReleaseReceipt:
+            return promote_run(tmp_path, model, policy, "first", "submit", reviewer=READER)
+
+        before = saved(tmp_path)
+        for write in (
+            "DELETE FROM active_models",
+            "UPDATE active_models SET predecessor_id='wrong'",
+            "DELETE FROM release_approvals",
+            "UPDATE releases SET payload='{}'",
+            "UPDATE releases SET model_id='wrong'",
+            "UPDATE releases SET artifact='wrong'",
+            "DELETE FROM release_events",
+            "UPDATE release_events SET operation_id='another'",
+            "UPDATE release_events SET binding='changed'",
+            "INSERT INTO reserved_claims VALUES('extra','submit','other')",
+            "INSERT INTO reserved_claims SELECT 'extra','another',evidence "
+            "FROM reserved_claims LIMIT 1",
+        ):
+            with registry.journal._connect() as db:
+                db.execute(
+                    f"CREATE TRIGGER fault AFTER INSERT ON release_events BEGIN {write}; END"
+                )
+            with pytest.raises(
+                ValueError, match="readback|Incomplete reserved|approval|generation|history"
+            ):
+                submit()
+            with registry.journal._connect() as db:
+                db.execute("DROP TRIGGER fault")
+            assert saved(tmp_path) == before
+        receipt = submit()
+        identifier = check(tmp_path, key, 1, 60)
+        assert (
+            receipt.candidate
+            == registry.release(identifier)
+            == registry.authorized_release(key, identifier)
+        )
+        with registry.journal._connect() as db:
+            assert a.spent(db, key, "submit") == change
+            operation, binding, payload = db.execute(
+                "SELECT operation_id,binding,payload FROM release_events"
+            ).fetchone()
+            assert operation == "submit" and payload == receipt.model_dump_json()
+            assert db.execute(
+                "SELECT operation,evidence,count(*) FROM reserved_claims GROUP BY 1,2"
+            ).fetchall() == [("submit", receipt.digest(), 60)]
+        after = saved(tmp_path)
+        assert registry.receipt(operation, binding) == submit() == receipt
+        assert saved(tmp_path) == after
+        with registry.journal._connect() as db:
+            db.execute("UPDATE release_events SET operation_id='another'")
+        with pytest.raises(ValueError):
+            registry.receipt("another", binding)
+        with pytest.raises(ValueError):
+            registry.authorized_release(key, identifier)

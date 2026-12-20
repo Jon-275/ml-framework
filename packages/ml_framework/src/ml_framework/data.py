@@ -148,6 +148,7 @@ def ordered_digest(rows: Iterable[str], spec: DatasetSpec) -> str:
 
 
 def keys(frame: pd.DataFrame, spec: DatasetSpec) -> list[str]:
+    """Encode the selected primary key columns in the original row order."""
     return [
         row_key(row) for row in frame[list(spec.primary_key)].itertuples(index=False, name=None)
     ]

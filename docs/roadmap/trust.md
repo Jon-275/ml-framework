@@ -104,3 +104,40 @@ rows without changing retained files. A local child received neither test
 marker. Only the mocked webhook received the bearer header. Failed start,
 timeout, nonzero exit and a mocked webhook error left one pending notice.
 A new worker delivered the same notice ID after the simulated retry delay.
+
+## Review dependency drift on a binary run
+
+Keep dependency names private. An `inspect` or `export` grant still releases
+only cohort counts. An authenticated reader needs a separate `inventory`
+request and matching `InventoryGrant` from `ml_delivery.review_access` for the same stopped copy, reader,
+purpose, receipt and deadlines. Use the
+[training inventory procedure](storage.md#retain-the-training-environment)
+to retain the original evidence.
+
+1. After training, stop and checkpoint the trusted workspace. Retain the
+   digest of `ml_adapters.control.saved_inventory(database, run_id, attempt)`
+   with the external receipt when the record exists. The operator supplies
+   this value as `attempt_inventory_digest` on the inventory grant.
+2. Separately qualify the intended installation against its reviewed lock.
+   Within `reviewed_lock(sha256)`, retain `capture_inventory().digest()`
+   from `ml_adapters.run_inventory` as `qualified_inventory_digest`. Use
+   that independent approval for the grant. Never certify a copy by deriving
+   its approval from the copy itself.
+3. In the reviewing installation, supply its own verified lock digest via
+   `reviewed_lock` when available. Call
+   [review_inventory(grant, request, now)](../../packages/ml_delivery/src/ml_delivery/review_access.py)
+   using trusted UTC time.
+
+The report separates added and removed packages from changed versions
+(name, original, current) and lists other changed fields. A `different`
+result requires investigation even when predictions match. Missing historical
+evidence is `unknown`. Equal observations without both independent digests
+and a known lock are `unqualified`. Only `qualified` clears the environment
+check for a new reproducibility claim. Verify prediction parity separately.
+No outcome grants activation or reuse.
+
+If pinned evidence is missing or inconsistent, preserve the copy and restore
+a complete verified generation. Rehearse with
+`.venv/bin/python -m pytest -q tests/test_inventory_review.py` from a synced
+checkout. Expect the synthetic matched case to qualify and the changed,
+unapproved and damaged cases to withhold qualification.

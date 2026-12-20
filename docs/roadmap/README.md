@@ -1,5 +1,8 @@
 # ML Framework execution roadmap
 
+For work after 1.0, use the [enhancement roadmap](enhancements/README.md).
+The original registers below preserve the 1.0 scope, evidence and publication history.
+
 The goal for 1.0 is a local Python engine that three independent teams can install, use and audit.
 GTM must reproduce weekly rankings, finance must reconcile forecasts and scenarios, and a research
 analyst must replicate a predeclared study. Source adapters, policy and business decisions belong

@@ -16,9 +16,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO
 
+from ml_contracts import Contract
 from ml_contracts.cli_convention import make_envelope
 from ml_contracts.errors import WITHHELD, ErrorEnvelope
 from ml_contracts.sqlite import connect_sqlite
+
+from .run_inventory import AttemptInventory
 
 
 def _describe_age(seconds: float) -> str:
@@ -661,16 +664,49 @@ class RunJournal:
             )
             return RunStart(attempt, None)
 
-    def finish(self, run_id: str, attempt: int, result_json: str) -> None:
-        """Record ``attempt`` of ``run_id`` as succeeded with ``result_json``."""
-        self._finish(run_id, attempt, "succeeded", result_json, None)
+    def finish(
+        self,
+        run_id: str,
+        attempt: int,
+        result_json: str | Contract,
+        *,
+        inventory: AttemptInventory | None = None,
+    ) -> None:
+        """Commit a training contract and matching inventory, or a legacy string alone.
+
+        Pass the contract itself for training. A string lacks the type needed to
+        check its digest. A mismatched pair raises ValueError before any write.
+        """
+        if inventory is None:
+            if not isinstance(result_json, str):
+                raise ValueError("typed result requires an inventory")
+            payload = result_json
+        else:
+            if not isinstance(result_json, Contract):
+                raise ValueError("inventory requires a typed result")
+            if (inventory.run_id, inventory.attempt) != (run_id, attempt):
+                raise ValueError("inventory identifies another attempt")
+            # Check the exact bytes being saved, including any mutable nested values.
+            payload = result_json.model_dump_json()
+            checked = type(result_json).model_validate_json(payload)
+            if checked.model_dump().get("run_id") != run_id:
+                raise ValueError("result belongs to another run")
+            if checked.digest() != inventory.result_digest:
+                raise ValueError("inventory result digest does not match")
+        self._finish(run_id, attempt, "succeeded", payload, None, inventory)
 
     def fail(self, run_id: str, attempt: int, error: str) -> None:
         """Record ``attempt`` of ``run_id`` as failed with ``error`` (truncated)."""
         self._finish(run_id, attempt, "failed", None, error[:2048])
 
     def _finish(
-        self, run_id: str, attempt: int, state: str, result: str | None, error: str | None
+        self,
+        run_id: str,
+        attempt: int,
+        state: str,
+        result: str | None,
+        error: str | None,
+        inventory: AttemptInventory | None = None,
     ) -> None:
         """Close the current running ``attempt`` of ``run_id`` with ``state``.
 
@@ -678,10 +714,12 @@ class RunJournal:
             ValueError: ``attempt`` is not the current running attempt.
         """
         with self._connect() as connection:
+            binding = inventory.binding if inventory is not None else None
             cursor = connection.execute(
                 """UPDATE runs SET state=?, result_json=?, error=?
-                WHERE run_id=? AND attempts=? AND state='running'""",
-                [state, result, error, run_id, attempt],
+                WHERE run_id=? AND attempts=? AND state='running'
+                AND (? IS NULL OR binding=?)""",
+                [state, result, error, run_id, attempt, binding, binding],
             )
             if cursor.rowcount != 1:
                 raise ValueError("run attempt is not current and running")
@@ -694,6 +732,33 @@ class RunJournal:
             )
             if detail.rowcount != 1:
                 raise ValueError("missing or inconsistent running attempt")
+            if inventory is not None:
+                # Only new training completions supply this record. Opening an older
+                # workspace never fills its history from the current installation.
+                connection.execute(
+                    """CREATE TABLE IF NOT EXISTS run_inventories(
+                       run_id TEXT NOT NULL, attempt INTEGER NOT NULL,
+                       payload TEXT NOT NULL, digest TEXT NOT NULL,
+                       PRIMARY KEY(run_id, attempt),
+                       FOREIGN KEY(run_id, attempt) REFERENCES attempts(run_id, attempt))"""
+                )
+                expected = (run_id, attempt, inventory.model_dump_json(), inventory.digest())
+                stored = connection.execute(
+                    """INSERT INTO run_inventories(run_id, attempt, payload, digest)
+                       VALUES (?, ?, ?, ?)""",
+                    expected,
+                )
+                if stored.rowcount != 1:
+                    raise ValueError("missing attempt inventory")
+                # AFTER triggers can change either side without affecting the insert count.
+                rows = connection.execute(
+                    """SELECT run_id, attempt, payload, digest FROM run_inventories
+                       WHERE run_id=? AND attempt=?""",
+                    (run_id, attempt),
+                ).fetchmany(2)
+                completed = connection.execute(SAVED_RUN, (run_id,)).fetchmany(2)
+                if rows != [expected] or completed != [(run_id, binding, attempt, result)]:
+                    raise ValueError("inconsistent inventory or completed attempt")
 
     def status(self, run_id: str) -> dict[str, object]:
         """The state, attempt count and last error of run ``run_id``.
@@ -756,12 +821,9 @@ AND r.attempts=(SELECT max(attempt) FROM attempts WHERE run_id=r.run_id)
 """
 
 
-def saved_run(database: Path, run_id: str) -> SavedRun:
-    """Read one finished attempt on a trusted offline copy without upgrading it.
-
-    Never pass a live database. Immutable mode disables change detection
-    and locking. Require a checkpointed copy with no adjacent journals.
-    """
+@contextmanager
+def _checkpoint(database: Path) -> Iterator[sqlite3.Connection]:
+    """Read a private, stopped copy without creating journals or applying migrations."""
     from contextlib import closing
 
     if database.is_symlink() or not database.is_file():
@@ -774,6 +836,16 @@ def saved_run(database: Path, run_id: str) -> SavedRun:
     with closing(connect_sqlite(uri, uri=True, wal=False, timeout=1)) as db:
         if db.execute("PRAGMA user_version").fetchone()[0] not in range(1, CONTROL_VERSION + 1):
             raise ValueError("unsupported control database version")
+        yield db
+
+
+def saved_run(database: Path, run_id: str) -> SavedRun:
+    """Read one finished attempt on a trusted offline copy without upgrading it.
+
+    Never pass a live database. Immutable mode disables change detection
+    and locking. Require a checkpointed copy with no adjacent journals.
+    """
+    with _checkpoint(database) as db:
         matches = db.execute(SAVED_RUN, (run_id,)).fetchmany(2)
         if len(matches) != 1:
             raise ValueError("missing or inconsistent completed attempt")
@@ -786,3 +858,38 @@ def saved_run(database: Path, run_id: str) -> SavedRun:
         ):
             raise ValueError("malformed completed attempt")
         return SavedRun(key, binding, number, payload)
+
+
+def saved_inventory(database: Path, run_id: str, attempt: int) -> AttemptInventory | None:
+    """Read the exact attempt record from a checkpoint. Legacy attempts may lack it."""
+    if type(attempt) is not int or attempt < 1:
+        raise ValueError("invalid inventory attempt")
+    with _checkpoint(database) as db:
+        relation = db.execute(
+            "SELECT type FROM sqlite_schema WHERE name='run_inventories' COLLATE NOCASE"
+        ).fetchall()
+        if not relation:
+            return None
+        if relation != [("table",)]:
+            raise ValueError("invalid inventory table")
+        rows = db.execute(
+            """SELECT payload, digest FROM run_inventories WHERE run_id=? AND attempt=?""",
+            (run_id, attempt),
+        ).fetchmany(2)
+        if not rows:
+            return None
+        if len(rows) != 1:
+            raise ValueError("ambiguous attempt inventory")
+        payload, digest = rows[0]
+        try:
+            record = AttemptInventory.model_validate_json(payload)
+            if (
+                record.run_id != run_id
+                or record.attempt != attempt
+                or record.model_dump_json() != payload
+                or record.digest() != digest
+            ):
+                raise ValueError
+        except (TypeError, ValueError):
+            raise ValueError("invalid attempt inventory") from None
+        return record

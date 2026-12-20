@@ -21,6 +21,7 @@ DEMO_ROWS = 1_500
 
 
 def synthetic_dataset(rows: int = DEMO_ROWS, seed: int = 7) -> tuple[DatasetSpec, pd.DataFrame]:
+    """Build a seeded synthetic renewal table and its matching dataset contract."""
     if isinstance(rows, bool) or not 50 <= rows <= 1_000_000:
         raise ValueError("synthetic rows must be between 50 and 1000000")
     rng = np.random.default_rng(seed)
@@ -63,6 +64,7 @@ def synthetic_dataset(rows: int = DEMO_ROWS, seed: int = 7) -> tuple[DatasetSpec
 
 
 def prepare_demo(workspace: Path, rows: int = DEMO_ROWS, seed: int = 7) -> dict[str, str]:
+    """Freeze synthetic renewals in the workspace and return the snapshot identifiers."""
     spec, frame = synthetic_dataset(rows, seed)
     with coordinator_lock(workspace):
         data_dir = workspace / "sources"

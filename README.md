@@ -4,7 +4,9 @@ Train a model, compare it with a baseline and save the evidence behind the resul
 The framework runs locally with Python 3.12. It supports classification, regression,
 clustering and time series forecasting. GTM Toolkit is one consumer.
 
-[Try a comparison, training profile or historical replay](docs/onboarding.md) with synthetic data.
+[Choose a starting point](docs/onboarding.md) for predictions, a new table, a
+forecast, a historical replay or recovery. Check the [supported 1.x calls](docs/roadmap/interfaces.md)
+before changing an integration.
 
 ## Start with data quality
 
@@ -73,8 +75,9 @@ on local files and databases. Plan for one modeling job at a time.
 
 ## Verify and distribute
 
-See the [local 1.0.0 package checks and support policy](docs/roadmap/stable.md)
-for verified files, upgrade guidance and recovery steps.
+[Install and verify ML Framework 1.1.0](docs/roadmap/enhancements/stable.md).
+Use the five packages together. The [1.x support and recovery policy](docs/roadmap/stable.md)
+covers one trusted local operator.
 
 ```sh
 uv run --locked python -m pytest -q -m 'not network'

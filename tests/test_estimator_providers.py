@@ -615,3 +615,36 @@ def test_inventory_files_are_safe_before_class_fingerprinting(
     path.unlink()
     with pytest.raises(ValueError, match="missing or changed"):
         points.register_provider(expected)
+
+
+@pytest.mark.parametrize("first", ["classification", "regression"])
+def test_reinstall_one_provider_task(first: str) -> None:
+    """Removing a sibling must preserve the other task and its artifact identity."""
+    entries = {
+        "classification": replace(
+            ENTRY, task="classification", estimator="sklearn.linear_model:LogisticRegression"
+        ),
+        "regression": ENTRY,
+    }
+    (other,) = entries.keys() - {first}
+    before = catalog.runtime_entries(), registry.artifact_classes()
+    original_alias = catalog.resolve("sklearn.ridge")
+    try:
+        for task in (first, other):
+            registry.register_algorithm(entries[task])
+        pinned = {task: catalog.registered_fingerprint(NAME, task) for task in entries}
+        for task in (first, other):
+            (peer,) = entries.keys() - {task}
+            registry.unregister_algorithm(NAME, task)
+            assert catalog.canonical_id(NAME, task) is None
+            assert catalog.registered_fingerprint(NAME, peer) == pinned[peer]
+            with pytest.raises(ValueError):
+                registry.register_algorithm(entries[peer])
+            registry.register_algorithm(entries[task])
+            assert catalog.registered_fingerprint(NAME, task) == pinned[task]
+            assert catalog.resolve(NAME, task)[1] == task
+            assert catalog.resolve("sklearn.ridge") == original_alias
+    finally:
+        if catalog.canonical_id(NAME):
+            registry.unregister_algorithm(NAME)
+    assert (catalog.runtime_entries(), registry.artifact_classes()) == before

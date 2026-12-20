@@ -205,8 +205,9 @@ def validation_panel(split: DatasetSplit, spec: DatasetSpec) -> str:
 def run_experiment(
     workspace: Path, contract: ModelContract, policy: PromotionPolicy, snapshot_id: str, run_id: str
 ) -> RunResult:
+    """Train or reuse a binary classifier for the bound inputs and return its run record."""
     identity = RunIdentity(run_id=run_id, snapshot_id=snapshot_id)
-    contract = ModelContract.model_validate_json(contract.model_dump_json())
+    contract = contract.submitted_copy()
     policy = PromotionPolicy.model_validate_json(policy.model_dump_json())
     if contract.lifecycle == "paused":
         raise ValueError("paused models cannot run")
@@ -368,7 +369,7 @@ def run_experiment(
                 not_reusable=not_reusable,
                 usable_resamples=draws[0] if draws else None,
             )
-            execution.finish(result.model_dump_json())
+            execution.finish(result)
             if not_reusable is not None:
                 record_fresh_factory_run(workspace, identity.run_id, model_digest)
             return result

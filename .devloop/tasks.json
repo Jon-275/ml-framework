@@ -1285,6 +1285,25 @@
         "stable-proposal"
       ],
       "timeout": 3600
+    },
+    {
+      "id": "enhancement-roadmap",
+      "title": "Plan and validate local work after 1.0",
+      "tier": 1,
+      "files": [
+        "docs/roadmap/README.md",
+        "docs/roadmap/enhancements/README.md",
+        "docs/roadmap/enhancements/tasks.csv",
+        "docs/roadmap/enhancements/milestones.csv",
+        "scripts/roadmap.py",
+        "tests/test_enhancements.py",
+        ".devloop/tasks.json"
+      ],
+      "acceptance": "uv run --locked --offline python -m pytest -q -m \"not network\" tests/test_roadmap.py tests/test_enhancements.py",
+      "depends_on": [
+        "consolidated-publication"
+      ],
+      "timeout": 300
     }
   ]
 }

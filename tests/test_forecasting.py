@@ -274,7 +274,14 @@ def test_forecast_interruption_reconciles_output_commit(
     result = run_forecast(
         tmp_path, model, forecast_policy(), prepared["csv_snapshot"], "recover", plan
     )
-    assert RunJournal(tmp_path / "control.sqlite").status("recover")["attempts"] == 2
+    journal = RunJournal(tmp_path / "control.sqlite")
+    assert journal.status("recover")["attempts"] == 2
+    with journal._connect() as db:
+        ((attempt, payload),) = db.execute(
+            "SELECT attempt, payload FROM run_inventories WHERE run_id='recover'"
+        ).fetchall()
+    assert attempt == 2
+    assert json.loads(payload)["result_digest"] == result.digest()
     store = ForecastStore(tmp_path / "analytics.duckdb")
     rows = store.read(result.model_id, result.model_version, result.run_id)
     assert len(rows) == 96

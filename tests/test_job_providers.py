@@ -161,3 +161,28 @@ def test_discovery_names_affected_jobs_without_logging_untrusted_names(
     assert "3 job kinds" in caplog.text and "PRIVATE" not in caplog.text
     for point in points:
         point.load.assert_not_called()
+
+
+def test_provider_inventory_freezes_discovery_before_loading() -> None:
+    """A provider that mutates its input cannot bypass duplicate checks."""
+    import logging
+
+    from ml_delivery.job_providers import inventory
+
+    a, b = _provider("sla-check"), _provider("sla-check")
+    other = _provider("outbox-drain")
+    points = [other, a, b]
+
+    def load() -> Mock:
+        points.clear()
+        return Mock()
+
+    other.load.side_effect = load
+    runners, conflicts = inventory(
+        iter(points), scheduling._load_provider, logging.getLogger(__name__)
+    )
+    assert conflicts == {"sla-check"}
+    assert set(runners) == {"outbox-drain"}
+    assert not points
+    for point in [a, b]:
+        point.load.assert_not_called()

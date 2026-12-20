@@ -249,7 +249,14 @@ def test_interrupted_outputs_reconcile_and_tampering_fails(
         run_tabular(tmp_path, model, prepared["csv_snapshot"], "recover", policy)
     monkeypatch.setattr(RunJournal, "finish", original)
     result = run_tabular(tmp_path, model, prepared["csv_snapshot"], "recover", policy)
-    assert RunJournal(tmp_path / "control.sqlite").status("recover")["attempts"] == 2
+    journal = RunJournal(tmp_path / "control.sqlite")
+    assert journal.status("recover")["attempts"] == 2
+    with journal._connect() as db:
+        ((attempt, payload),) = db.execute(
+            "SELECT attempt, payload FROM run_inventories WHERE run_id='recover'"
+        ).fetchall()
+    assert attempt == 2
+    assert json.loads(payload)["result_digest"] == result.digest()
     store = TabularStore(tmp_path / "analytics.duckdb", task)
     rows = store.read(model.model_id, model.model_version, "recover")
     assert len(rows) == 120

@@ -55,6 +55,23 @@ model and a new operation ID, then repeat review and approval. Use
 approved operation is `restore-1`. The scheduler and CLI have no reviewer
 input. Keep automated activation off for enrolled models.
 
+## Distinguish a review from a committed decision
+
+[Promotion](../../packages/ml_delivery/src/ml_delivery/releases.py) verifies
+the frozen reference and reconstructs both scores before calling the
+[policy comparison](../../packages/ml_contracts/src/ml_contracts/promotion.py).
+An eligible validation opens the reserved review only for active classification
+and regression contracts. The [registry](../../packages/ml_adapters/src/ml_adapters/registry.py)
+checks authorization again and commits the receipt, approval use, claims and
+any pointer change together. After an interruption, retry the same operation
+and verify its committed receipt before relying on the result.
+
+From a locked checkout, run
+`.venv/bin/python -m pytest -q tests/test_promotion_review.py` in disposable
+test workspaces. Expect outdated and disabled policies to remain blocked,
+insufficient events to retain the incumbent and an interrupted review to
+leave the registry unchanged.
+
 ## Verify decisions and recovery
 
 On December 19, 2026 UTC the [local tests](../../tests/test_release_authority.py)
@@ -78,3 +95,22 @@ verified one qualified generation. Retrying a committed operation left
 the database unchanged. These checks cover local transactions and
 simulated failures. They cannot establish power loss recovery, external
 reviewer identity or permission to deploy.
+
+## Reconcile an interrupted promotion
+
+A review cannot spend an approval. The registry verifies the lease, active
+generation and current permission in the transaction that stores the release,
+claims, pointer and event. It reads back the operation ID, input binding,
+receipt bytes and reserved membership before commit. A failed readback
+aborts the transaction.
+
+If the reply is lost, retry with the same operation ID and inputs under
+current authority. Check that the receipt and active generation agree with
+history. A repeated request can return the original receipt even if a later
+operation changed the active model. A mismatched operation or unexpected
+claim requires investigation. Stop writes and restore the verified generation
+instead of creating another approval to work around the discrepancy.
+
+Run `.venv/bin/python -m pytest -q tests/test_release_authority.py` on
+disposable fixtures to reproduce interrupted writes, revocation during
+review, stale workers, acknowledgement loss and rollback.

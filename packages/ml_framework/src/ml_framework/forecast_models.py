@@ -110,10 +110,17 @@ def alias_warning(name: str) -> str | None:
 
 
 class Forecaster(Protocol):
+    """Fit one training panel and return predictions on the requested horizon."""
+
     fit_warnings: tuple[str, ...]
 
-    def fit(self, training: pd.DataFrame) -> None: ...
-    def predict(self, horizon: int) -> pd.DataFrame: ...
+    def fit(self, training: pd.DataFrame) -> None:
+        """Fit on the training history available at the current origin."""
+        ...
+
+    def predict(self, horizon: int) -> pd.DataFrame:
+        """Return a forecast for each series and step through the requested horizon."""
+        ...
 
 
 class SeasonalParameters(Contract):
@@ -189,7 +196,7 @@ class LibraryForecaster:
         resolved = algorithm_catalog.resolve(algorithm.algorithm_id, "forecasting")[0].id
         if resolved not in _STATSFORECAST | {"mlforecast-random-forest"}:
             raise ValueError(f"{resolved} is not a library forecaster")
-        self.algorithm = algorithm
+        self.algorithm = algorithm.fit_copy()
         #: The canonical catalog id, whatever spelling the contract carries.
         self.algorithm_id = resolved
         self.forecast = forecast

@@ -442,3 +442,87 @@ def test_exhausted_history_keeps_its_identity_after_replacement(tmp_path: Path) 
             "SELECT state,code,attempts FROM occurrences WHERE occurrence_id=?",
             [initial.items[0].occurrence_id],
         ).fetchone() == ("failed", "attempts_exhausted", 1)
+
+
+@pytest.mark.parametrize(
+    ("month", "day", "hour", "utc", "minute"), [(3, 8, 2, 10, 0), (11, 1, 1, 8, 30)]
+)
+def test_fold_and_gap_baseline(month: int, day: int, hour: int, utc: int, minute: int) -> None:
+    """A missing local minute advances and a repeated minute chooses the earlier fold."""
+    from ml_contracts import canonical_digest
+
+    start = datetime(2026, month, day, 7, tzinfo=UTC)
+    spec = job("dst").model_copy(
+        update={
+            "starts_at": start,
+            "local_hour": hour,
+            "local_minute": 30,
+            "timezone": "America/Los_Angeles",
+        }
+    )
+    due = datetime(2026, month, day, utc, minute, tzinfo=UTC)
+    assert s.first_due(s.load_schedule(spec.model_dump_json())) == due
+    key = canonical_digest({"schedule": spec.digest(), "due": due.isoformat()})
+    assert s.occurrence_id(spec, due) == "occ-" + key[:32]
+    assert s.next_due(due, spec) == datetime(2026, month, day + 1, 9, 30, tzinfo=UTC)
+
+
+def test_late_success_cannot_replace_retry(tmp_path: Path) -> None:
+    """Let a competing worker finish first without relying on wall clock sleeps."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    now = START
+    first = s.Scheduler(tmp_path, clock=lambda: now, worker_id="old")
+    first.register(job("stale"))
+    plan = first.plan()
+    (item,) = plan.items
+    claim = first._claim(item, plan)
+    assert claim
+    lease, spec = claim
+    resume = Event()
+
+    def late() -> bool:
+        assert resume.wait(30)
+        return first._finish(lease, spec, {"state": "succeeded", "result": {"attempt": 1}})
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(late)
+        try:
+            second = s.Scheduler(
+                tmp_path, clock=lambda: now, worker_id="new", job_runners={"sla-check": perform}
+            )
+            now += timedelta(seconds=901)
+            assert second.tick(START) == []
+            now += timedelta(seconds=120)
+            assert len(second.tick(START)) == 1
+            before = manifest(tmp_path)
+        finally:
+            resume.set()
+        assert not future.result()
+    assert manifest(tmp_path) == before
+    with second.journal._connect() as db:
+        assert db.execute(
+            "SELECT occurrence_id,state,attempts,lease_generation FROM occurrences"
+        ).fetchall() == [(item.occurrence_id, "succeeded", 2, 2)]
+        assert db.execute(
+            "SELECT state,worker FROM occurrence_attempts ORDER BY attempt"
+        ).fetchall() == [("failed", "old"), ("succeeded", "new")]
+
+
+def test_calendar_replay_without_worker() -> None:
+    """Recreate missed days from JSON alone, with no scheduler or journal."""
+    from ml_delivery import schedule_calendar as calendar
+
+    spec = job("restart")
+    retained = spec.model_dump_json()
+    due = START
+    for day in range(7):
+        restored = s.load_schedule(retained)
+        assert restored.model_dump_json() == retained
+        assert due == START + timedelta(days=day)
+        assert calendar.occurrence_id(restored, due) == s.occurrence_id(spec, due)
+        due = calendar.next_due(due, restored)
+    skipped = spec.model_copy(update={"timezone": "Pacific/Apia"})
+    with pytest.raises(ValueError, match="could not resolve"):
+        calendar.due_on(datetime(2011, 12, 30, tzinfo=UTC).date(), skipped)

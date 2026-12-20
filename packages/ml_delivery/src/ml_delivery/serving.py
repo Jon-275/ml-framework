@@ -52,6 +52,7 @@ def score_active(
     run_id: str,
     forecast_origin: datetime | None = None,
 ) -> ActiveScoreResult:
+    """Score a snapshot against the active release pinned for this batch."""
     RunIdentity(run_id=run_id, snapshot_id=snapshot_id)
     with model_job_lock(workspace), coordinator_lock(workspace):
         registry = ReleaseRegistry(workspace / "control.sqlite")

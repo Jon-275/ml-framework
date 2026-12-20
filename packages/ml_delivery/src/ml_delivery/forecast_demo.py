@@ -73,6 +73,7 @@ def synthetic_panel(
 def prepare_forecast_demo(
     workspace: Path, series: int = 3, periods: int = 1008, seed: int = 7
 ) -> dict[str, str]:
+    """Freeze a synthetic hourly panel and return the workspace snapshot identifiers."""
     spec, frame = synthetic_panel(series, periods, seed)
     with coordinator_lock(workspace):
         directory = workspace / "sources"
@@ -141,6 +142,7 @@ def forecast_model(
     windows: int = 3,
     model_id: str = "electricity-forecast",
 ) -> ModelContract:
+    """Describe the forecaster, prediction horizon and validation windows for the panel."""
     forecast = ForecastSpec(
         series_column="series_id",
         time_column="model_time",

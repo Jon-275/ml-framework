@@ -19,10 +19,10 @@ def require(valid: object, context: str) -> None:
         raise ValueError(context)
 
 
-def read(name: str, required: str, optional: str = "") -> list[Row]:
+def read(name: str, required: str, optional: str = "", *, root: Path = ROOT) -> list[Row]:
     """Require a complete rectangular table in the declared order."""
     fields = (required + " " + optional).split()
-    with (ROOT / f"{name}.csv").open(encoding="utf-8", newline="") as stream:
+    with (root / f"{name}.csv").open(encoding="utf-8", newline="") as stream:
         records = csv.reader(stream, strict=True)
         header = next(records, [])
         if name == "releases" and header == fields[:-1]:
@@ -48,7 +48,8 @@ def validate_task(task: Row, where: str) -> None:
     require(status not in ("Active", "Review") or task["assignee"], where + " assignee")
     require(bool(task["hold"]) == (status == "Held"), where + " hold")
     require(task["priority"] in ("P0", "P1", "P2"), where + " priority")
-    require(task["version"] in VERSIONS, where + " version")
+    if "version" in task:
+        require(task["version"] in VERSIONS, where + " version")
     for key in ("low", "high"):
         require(re.fullmatch("[0-9]{1,4}", task[key]), where + " " + key)
     require(
@@ -120,10 +121,11 @@ def resolve_dependencies(tasks: list[Row]) -> None:
         graph[t["id"]] = deps
         for dep in deps:
             require(dep in index, where + " unknown dependency")
-            require(
-                VERSIONS.index(index[dep]["version"]) <= VERSIONS.index(t["version"]),
-                where + " later dependency",
-            )
+            if "version" in t:
+                require(
+                    VERSIONS.index(index[dep]["version"]) <= VERSIONS.index(t["version"]),
+                    where + " later dependency",
+                )
         t["waiting"] = " ".join(d for d in deps if index[d]["status"] != "Done")
         require(
             not t["waiting"] or t["status"] in ("Planned", "Held"),
@@ -177,30 +179,110 @@ def resolve_releases(releases: list[Row], tasks: list[Row]) -> None:
         previous = bool(r["receipt"])
 
 
+def enhancements() -> tuple[list[Row], list[Row]]:
+    """Load local work separately from the closed publication history."""
+    root = ROOT / "enhancements"
+    milestones = read(
+        "milestones", "id owner title baseline outcome risk recovery count", root=root
+    )
+    tasks = read(
+        "tasks",
+        "id priority status depends low high title scope acceptance proof",
+        "evidence hold assignee target",
+        root=root,
+    )
+    require([m["id"] for m in milestones] == [f"N{i:02}" for i in range(1, 15)], "milestones IDs")
+    validate_scope(milestones, tasks)
+    resolve_dependencies(tasks)
+    for t in tasks:
+        require(t["proof"] != "pilot", "tasks " + t["id"] + " local proof")
+    # In an acyclic graph every task reaches the final review iff it is the only sink.
+    prerequisites = {key for task in tasks for key in task["depends"].split()}
+    require({task["id"] for task in tasks} - prerequisites == {"N14c"}, "final review scope")
+    for milestone in milestones:
+        group = [t for t in tasks if t["id"].startswith(milestone["id"])]
+        for t in group:
+            t.update(owner=milestone["owner"], recovery=milestone["recovery"])
+        milestone.update(summarize(group))
+    occupied: set[str] = set()
+    for t in tasks:
+        if t["status"] in ("Active", "Review"):
+            require(reserve(t, occupied), "conflicting assignments")
+    return tasks, milestones
+
+
+def reserve(task: Row, occupied: set[str]) -> bool:
+    """Reserve an owner's lane and any named assignee for a single local task."""
+    keys = {"lane/" + task["owner"].casefold()}
+    if task["assignee"]:
+        keys.add("person/" + task["assignee"].casefold())
+    if occupied & keys:
+        return False
+    occupied.update(keys)
+    return True
+
+
+def show_queue(tasks: list[Row], batch: bool) -> None:
+    """List all dependency-ready tasks or suggest one per available lane."""
+    occupied: set[str] = set()
+    if batch:
+        for t in tasks:
+            if t["status"] in ("Active", "Review"):
+                reserve(t, occupied)
+    shown = False
+    for t in sorted(tasks, key=lambda t: t["priority"]):
+        if t["state"] == "Ready" and (not batch or reserve(t, occupied)):
+            print(t["id"], t["priority"], t["owner"], "·", t["title"])
+            shown = True
+    if not shown:
+        if all(t["status"] == "Done" for t in tasks):
+            print("All local tasks recorded complete.")
+        else:
+            print("No available tasks. Check unfinished work and holds in the summary.")
+
+
+def show_enhancements(tasks: list[Row], milestones: list[Row]) -> None:
+    """Summarize local effort and identify work in progress or on hold."""
+    total = summarize(tasks)
+    print(f"{total['progress']} done · {total['effort']} person-days open · local enhancements")
+    for m in milestones:
+        print(f"{m['id']} {m['progress']:6} {m['effort']:8} {m['owner']:14} {m['title']}")
+    for t in tasks:
+        if t["state"] in ("Active", "Review", "Held"):
+            print(t["id"], t["state"], t["assignee"], t["hold"])
+
+
 def main() -> None:
     """Render a validated snapshot without interpreting user-supplied values."""
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--enhancements", action="store_true", help="use the local post-1.0 plan")
     modes = parser.add_mutually_exclusive_group()
-    for mode in ("check", "ready"):
+    for mode in ("check", "ready", "batch"):
         modes.add_argument("--" + mode, action="store_true")
     modes.add_argument("--task", metavar="ID")
     args = parser.parse_args()
-    tasks, releases = load()
+    if args.batch and not args.enhancements:
+        parser.error("--batch requires --enhancements")
+    tasks, groups = enhancements() if args.enhancements else load()
     if args.task is not None:
         selected = [t for t in tasks if t["id"] == args.task]
         require(selected, "unknown task")
         for key, value in selected[0].items():
             print(f"{key:12} {value or '—'}")
+    elif args.enhancements and (args.ready or args.batch):
+        show_queue(tasks, args.batch)
     elif args.ready:
         for t in sorted(tasks, key=lambda t: (VERSIONS.index(t["version"]), t["priority"])):
             if t["state"] == "Ready":
                 print(t["version"], t["priority"], t["id"], t["owner"], "·", t["title"])
     elif args.check:
         print("Roadmap records consistent.")
+    elif args.enhancements:
+        show_enhancements(tasks, groups)
     else:
         total = summarize(tasks)
         print(f"{total['progress']} done · {total['effort']} person-days open")
-        for r in releases:
+        for r in groups:
             print(f"{r['version']:7} {r['state']:9} {r['progress']:6} {r['effort']:8} {r['title']}")
         for task in tasks:
             if task["hold"]:

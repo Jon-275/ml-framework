@@ -1,0 +1,87 @@
+"""Portable catalog and provider identity checks before the identity extraction."""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from ml_contracts import canonical_digest
+from ml_framework import algorithm_catalog as catalog
+from pydantic import JsonValue, TypeAdapter
+
+PROBE = """
+import json
+from ml_framework import algorithm_catalog as c, model_registry as r
+
+def make(x):
+    def factory(a=4):
+        return x+a if x in {1,2,3} else 0
+    return factory
+
+entry = r.AlgorithmRegistration(algorithm_id="probe-ridge",task="regression",
+                                estimator="sklearn.linear_model:Ridge")
+r.register_algorithm(entry)
+first = make(1)
+baseline = c.factory_fingerprint(first)
+first.__defaults__ = (7,)
+print(json.dumps([c.registered_fingerprint("probe-ridge","regression"),baseline,
+                  c.factory_fingerprint(first),c.factory_fingerprint(make(2))]))
+"""
+
+
+def test_canonical_inventory() -> None:
+    """All built-in names and aliases resolve to their original task and definition."""
+    inventory: list[JsonValue] = []
+    for entry in catalog.all_algorithms():
+        for task, path in entry.estimators.items():
+            assert catalog.resolve(entry.id, task) == (entry, task)
+            inventory.append([entry.id, task, path])
+        for alias, implied in entry.aliases.items():
+            assert catalog.canonical_id(alias) == entry.id
+            assert catalog.implied_task(alias) == implied
+            inventory.append([alias, implied, entry.id])
+    assert (
+        canonical_digest(inventory)
+        == "d1ad5ffc428495c782273ea5917ff5dd279b8dd26f1adc612cf5b107a95576d2"
+    )
+
+
+def test_provider_identity_across_processes() -> None:
+    """Pin ordinary callables on the supported interpreter and vary defaults and closures."""
+
+    def probe(code: str, seed: int) -> list[str]:
+        return TypeAdapter(list[str]).validate_json(
+            subprocess.check_output(
+                [sys.executable, "-c", code],
+                env=dict(os.environ, PYTHONHASHSEED=str(seed)),
+                timeout=45,
+            )
+        )
+
+    exact = probe(PROBE, 1)
+    assert exact == probe(PROBE, 2)
+    changed = probe(PROBE.replace("x+a", "x-a"), 3)
+    assert changed[0] == exact[0]
+    assert len(set(exact + changed)) == 7
+    assert exact[1:] == [
+        "578b9f2b5318d35d6e4a4631f35700f94ce3741770ca64fb084650c4eebf5f92",
+        "0d3604100c0bb4e637c75f13a5f2b93ec9aa8f8f95ec65116448991fb9c13736",
+        "e1b53bde8cb30cdb3a1bde6ef1dfaced08e4e6297c3d12f96140cf6266d91ed1",
+    ]
+
+
+def test_source_identity_does_not_execute_module(tmp_path: Path) -> None:
+    """A sibling setting changes local identity even with identical callable bytecode."""
+    import types
+
+    from ml_framework import provider_source
+
+    source = tmp_path / "definitions.py"
+    source.write_text("raise AssertionError('must not execute')\n")
+    module = types.ModuleType("definitions")
+    module.__file__ = str(source)
+    a = provider_source.source_digest(module)
+    assert len(a) == 64
+    source.write_text(source.read_text() + "SETTING=1\n")
+    assert provider_source.source_digest(module) != a
+    assert provider_source.source_digest(str) == ""

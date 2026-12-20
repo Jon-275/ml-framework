@@ -11,6 +11,7 @@ from typing import TextIO
 import numpy as np
 from ml_contracts import GainEstimate, PromotionPolicy, canonical_digest
 from ml_framework import assessment, resampling
+from ml_framework.evidence import frozen_panel
 from ml_framework.promotion_evidence import tabular_gain
 
 type Panel = tuple[assessment.Prediction, ...]
@@ -154,12 +155,25 @@ def promotion(plan: assessment.Plan, rows: Panel) -> GainEstimate:
     return result
 
 
-def compare(plan: assessment.Plan, rows: Panel) -> dict[str, object]:
+def compare(
+    plan: assessment.Plan,
+    rows: Panel,
+    *,
+    primary_endpoints: tuple[tuple[str, str], ...] = (("mae", "entity"),),
+) -> dict[str, object]:
     """Reconcile both gains and lower bounds only for the complete frozen study."""
     coverage = audit(plan, rows)
     require(coverage == Coverage(110, 110, 110, ()), "frozen pairs")
-    by_key = {r.key: r for r in rows}
-    ordered = tuple(by_key[m.key] for m in plan.population)
+    try:
+        ordered = frozen_panel(
+            plan,
+            rows,
+            expected_plan=PLAN,
+            expected_panel=PANEL,
+            primary_endpoints=primary_endpoints,
+        )
+    except ValueError:
+        raise Discrepancy("primary endpoint and frozen inputs") from None
     entity = assessment.compare(plan, ordered)
     row = promotion(plan, ordered)
     require(

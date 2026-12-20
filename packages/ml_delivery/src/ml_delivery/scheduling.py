@@ -51,12 +51,11 @@ import socket
 import sqlite3
 import threading
 import uuid
-from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, timedelta
-from importlib.metadata import entry_points
+from datetime import UTC, datetime, timedelta
+from importlib.metadata import EntryPoint, entry_points
 from pathlib import Path
 from typing import Annotated, Literal, Self, TypedDict
 from zoneinfo import ZoneInfo
@@ -97,8 +96,13 @@ from ml_framework.forecasting import BacktestPlan
 from pydantic import AwareDatetime, Field, JsonValue, model_validator
 
 from .forecast_runner import forecast_runtime_digest, run_forecast
+from .job_providers import inventory
 from .releases import FrozenReferenceMismatch, Result, TrainingEntityOverlap, promote_run
 from .runner import factory_built, run_experiment, runtime_digest
+from .schedule_calendar import due_on as due_on
+from .schedule_calendar import first_due as first_due
+from .schedule_calendar import next_due as next_due
+from .schedule_calendar import occurrence_id as occurrence_id
 from .tabular_runner import run_tabular
 
 logger = logging.getLogger(__name__)
@@ -198,40 +202,6 @@ def schedule_owner(spec: Schedule) -> str:
     return spec.model.model_id
 
 
-def due_on(day: date, spec: Schedule) -> datetime:
-    """The UTC instant of the schedule's local time on ``day`` (DST-safe)."""
-    zone = ZoneInfo(spec.timezone)
-    local = datetime.combine(day, time(spec.local_hour, spec.local_minute))
-    # Earlier fold for repeated times; shift a nonexistent time to first valid minute.
-    for offset in range(181):
-        candidate = (local + timedelta(minutes=offset)).replace(tzinfo=zone, fold=0)
-        utc = candidate.astimezone(UTC)
-        if utc.astimezone(zone).replace(tzinfo=None) == candidate.replace(tzinfo=None):
-            return utc
-    raise ValueError("could not resolve local schedule time")
-
-
-def first_due(spec: Schedule) -> datetime:
-    """The first due instant at or after ``starts_at``."""
-    day = spec.starts_at.astimezone(ZoneInfo(spec.timezone)).date()
-    due = due_on(day, spec)
-    return due if due >= spec.starts_at else due_on(day + timedelta(days=1), spec)
-
-
-def next_due(previous: datetime, spec: Schedule) -> datetime:
-    """The due instant on the local day after ``previous``."""
-    day = previous.astimezone(ZoneInfo(spec.timezone)).date() + timedelta(days=1)
-    return due_on(day, spec)
-
-
-def occurrence_id(spec: Schedule, due: datetime) -> str:
-    """The stable id of the occurrence of ``spec`` due at ``due``."""
-    return (
-        "occ-"
-        + canonical_digest({"schedule": spec.digest(), "due": due.astimezone(UTC).isoformat()})[:32]
-    )
-
-
 def load_schedule(payload: str | bytes) -> Schedule:
     """A :class:`ScheduleSpec` or :class:`JobScheduleSpec` from its JSON.
 
@@ -268,35 +238,23 @@ def discover_job_runners() -> dict[str, ScheduledJobRunner]:
     return _runner_inventory()[0]
 
 
-def _runner_inventory() -> tuple[dict[str, ScheduledJobRunner], set[str]]:
-    """Count registrations before importing providers, even for a one-shot inventory."""
-    points = tuple(entry_points(group=JOB_RUNNER_GROUP))
-    counts = Counter(point.name for point in points)
-    conflicts = {kind for kind, count in counts.items() if count > 1}
-    public_kinds = {"sla-check", "outbox-drain"}
-    if conflicts:
-        # Only disclose the kinds the job contract accepts, never arbitrary metadata.
-        affected = sorted(conflicts.intersection(public_kinds))
+def _load_provider(point: EntryPoint) -> ScheduledJobRunner | None:
+    """Isolate import failures at the plug-in boundary and redact provider details."""
+    try:
+        runner: ScheduledJobRunner = point.load()
+    except Exception as error:
         logger.error(
-            "Multiple scheduled job providers for %d job kinds. Affected jobs: %s. "
-            "Other names withheld: %d.",
-            len(conflicts),
-            ", ".join(affected) or "none",
-            len(conflicts) - len(affected),
+            "scheduled job runner %s did not load: %s",
+            point.name if point.name in {"sla-check", "outbox-drain"} else "(name withheld)",
+            withheld_error(error),
         )
-    runners: dict[str, ScheduledJobRunner] = {}
-    for point in points:
-        if point.name in conflicts:
-            continue
-        try:
-            runners[point.name] = point.load()
-        except Exception as error:  # a broken plugin must not stop the scheduler
-            logger.error(
-                "scheduled job runner %s did not load: %s",
-                point.name if point.name in public_kinds else "(name withheld)",
-                withheld_error(error),
-            )
-    return runners, conflicts
+        return None
+    return runner
+
+
+def _runner_inventory() -> tuple[dict[str, ScheduledJobRunner], set[str]]:
+    """Resolve the installed jobs once per discovery pass."""
+    return inventory(entry_points(group=JOB_RUNNER_GROUP), _load_provider, logger)
 
 
 @dataclass(frozen=True)

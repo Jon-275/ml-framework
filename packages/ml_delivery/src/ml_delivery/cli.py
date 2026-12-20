@@ -412,11 +412,14 @@ def build_parser() -> argparse.ArgumentParser:
     for name, summary in (
         ("freeze-plan", "save an immutable audit plan"),
         ("evaluate", "evaluate a sealed panel once"),
+        ("recover-assessment", "restore a sealed report by frozen plan digest"),
         ("inspect", "check a saved assessment and its plan"),
     ):
         cmd = sub.add_parser(name, help=summary)
         if name == "freeze-plan":
             cmd.add_argument("--input", type=Path, required=True, help="audit plan JSON file")
+        elif name == "recover-assessment":
+            cmd.add_argument("--plan", required=True, help="digest from freeze-plan")
         elif name == "evaluate":
             cmd.add_argument("--plan", required=True, help="digest from freeze-plan")
             cmd.add_argument(
@@ -600,7 +603,7 @@ def _dispatch(args: argparse.Namespace) -> None:
         print(text, end="")
     elif args.command in INTAKE_COMMANDS:
         execute_intake(args)
-    elif args.command in ("freeze-plan", "evaluate", "inspect"):
+    elif args.command in ("freeze-plan", "evaluate", "inspect", "recover-assessment"):
         from .assessment import audit_command
 
         print(json.dumps(audit_command(args), indent=2))

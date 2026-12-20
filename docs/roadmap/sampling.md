@@ -189,3 +189,178 @@ uv run --locked python -m pytest -q tests/test_entity_evidence.py tests/test_pro
 On December 19, 2026 UTC, the automated M09a review compared both existing functions
 with the same 110-row panel. Both signs matched within 1e−12. Both functions counted
 11 units. All requested tabular draws were usable. M09b tested the design after this check.
+
+## Count independent forecast series
+
+Run `.venv/bin/python -m examples.sparse_series` in the locked development
+checkout to see why 216 forecast events can give weak evidence. The
+[synthetic replay](../../examples/sparse_series.py) enumerates three independent
+series, three successive origins and 24 hours per origin. Each series has
+one fair sign for all 72 hours. Its gain in mean absolute scaled error (MASE)
+is +0.5 or −0.5 relative to reference error 1. The expected gain is zero.
+
+The [demo policy](../../packages/ml_delivery/src/ml_delivery/forecast_demo.py)
+requires 100 events and a lower bound of at least 0.05 MASE. The bound uses
+1,000 paired draws of whole series and the linear fifth percentile capped at
+the observed gain. The panel digest and the two synthetic vectors of scaled
+errors determine the seed. The output includes every decision.
+
+| Series signs in order | Mean gain | Lower bound | Legacy decision |
+| --- | ---: | ---: | --- |
+| −−− | −1/2 | −1/2 | Retain |
+| −−+, −+−, +−− | −1/6 | −1/2 | Retain |
+| −++, +−+, ++− | +1/6 | −1/6 | Retain |
+| +++ | +1/2 | +1/2 | Eligible |
+
+Expect one eligible panel out of eight equally likely panels (12.5%).
+This fraction describes only this zero-mean experiment. Eligibility grants
+no authority to activate a model. If counts or bounds differ, withhold the
+comparison and check the [eight cases](../../tests/test_promotion_evidence.py)
+and the [original demo](../../tests/test_forecast_cli_ux.py) against the
+matching locked versions.
+
+### Withhold a recommendation on sparse evidence
+
+For an optional review, run the [synthetic checks](../../tests/test_forecast_support.py)
+and print the original estimates beside their new support status. Both commands
+run in memory from the locked checkout.
+
+```sh
+.venv/bin/python -m pytest -q tests/test_forecast_support.py
+.venv/bin/python - <<'PY'
+from examples.sparse_series import support_reviews
+for item in support_reviews():
+    print(item.events, item.series, item.gain, item.legacy_lower_bound, item.status, item.blockers)
+PY
+```
+
+Expect eight withheld recommendations for insufficient independent series.
+All eight retain their original gains and lower bounds. The [study](inference.md#freeze-the-six-enhancement-replays)
+requires four independent series, a synthetic setting without a coverage guarantee.
+At four series a constant gain of 0.5 passes and a loss of 0.5 retains the reference.
+
+Before scoring, retain the digest of the [ForecastSupportPlan](../../packages/ml_framework/src/ml_framework/promotion_evidence.py)
+with the automatic forecast policy digest, both artifact identities, full series roster,
+windows (cutoff, first target, last target), observations per series per window,
+dependence and minimum series. Keep the completed decision digest independently.
+Use `review_forecast` with those two digests and the original policy, evaluation
+records and decision. The check requires equal-length folds and replays the runner's
+paired draws from per-series fold means. A mismatched digest, forecast schedule or
+bound stops review. Reconcile the original records before retrying.
+
+Zero-scale exclusions never count toward support. Unknown dependence, cross-series
+shocks or overlapping target windows withhold the recommendation. Inspect all
+blockers and the original reason. Verify the independence assumption and upstream
+inputs separately. A recommendation grants no approval or activation.
+
+## Frozen N02c forecast trial
+
+First repeat [M09b](#frozen-m09b-experiment) unchanged, including its separate
+coverage limits and negative controls. Then challenge the four-series rule
+using the [demo policy](#count-independent-forecast-series). These synthetic
+trials assess a decision rule. Do not use them for tuning or approval.
+
+Use 1,000 replications per design, in table order, with zero-based design and
+replication indices. Use NumPy PCG64 with SeedSequence words
+`[270902, design, replication]`. For the mixed case first draw a uniform
+integer in [0, 2) to select 3 or 24 series respectively. Use series IDs
+`s00`, `s01` and so on. Each series draws one independent uniform deviation
+in [−0.5, 0.5), except that the shock case shares one draw and the floor
+case draws independent fair signs of magnitude 0.5 instead. Add truth to
+obtain reference minus candidate MASE. Reference error is one. Repeat the
+same errors over three successive 24-hour windows starting after January 1,
+2026 at midnight UTC, stepping origins by 24 hours or by 12 in the overlap case.
+
+| Design | Series | True gain | Acceptance on this design |
+| --- | ---: | ---: | --- |
+| Null | 24 | 0 | False recommendations at most 5% |
+| Useful | 24 | +0.25 | Power at least 85% |
+| Adverse | 24 | −0.25 | At most 1% recommendations |
+| Shared shock | 24 | 0 | Withhold every trial |
+| Overlap | 24 | 0 | Withhold every trial |
+| Sparse | 3 | 0 | Withhold every trial |
+| Mixed null | 3 or 24 | 0 | Withhold exactly the sparse trials, false recommendations at most 5% among supported trials |
+| Floor null | 4 | 0 | Recommendation rate within 3 percentage points of 1/16 |
+
+For each case pin the synthetic forecasters by the canonical digest of
+`["forecast-trial", design, role]` for roles `candidate` and `reference`.
+Freeze the support plan before generating the series errors. Supply the
+digest of `[270902, design, replication]` as the synthetic panel identity.
+Use the runner's seed from the panel and two artifact digests, 1,000 paired
+series draws and the production linear 5% lower bound capped at the estimate.
+Check the recorded gain and bound against independent arithmetic on identical
+indices within 1e−12. Reject changed historical estimates, missing or invalid
+trials, unexpected refusals, exclusions or a substituted reason. Count every
+attempt. Never redraw a failed case.
+
+Report the recommendation rate over all and separately over supported trials.
+Use two-sided 95% Wilson intervals for binomial uncertainty, with unknown for
+an empty denominator. Target a worst-case half-width of 3.1 percentage points
+for 1,000 trials and 5 points for the supported mixed case. Apply acceptance to
+point estimates, separately by case. Report legacy eligibility and bound
+coverage descriptively. The floor case checks frequency against the all-positive
+outcome under this two-point distribution. It does not establish 5% error
+control. Preserve failures and withhold any claim for a failed design.
+
+### Reproduce the support trial
+
+Run from the locked Python 3.12 checkout on an idle host. These commands
+write aggregate records in a new private directory. Keep incomplete runs.
+
+```sh
+set -eu
+umask 077
+run=$(mktemp -d)
+echo "$run"
+git rev-parse HEAD > "$run/revision"
+.venv/bin/python scripts/check_cluster_interval.py > "$run/cluster.jsonl"
+.venv/bin/python -m scripts.check_forecast_support > "$run/forecast.jsonl"
+```
+
+Check for a start record, all cases in order and a final `complete` record
+with `passed` true in each file. The [forecast runner](../../scripts/check_forecast_support.py)
+calls the production gain, decision and support review with fixed synthetic
+errors. No model is trained. The independent calculation counts series
+multiplicities for the same draws. See [denominator and control tests](../../tests/test_paired_inference.py).
+If results disagree, check the original revision, lock, seeds and complete
+logs before interpreting any comparison.
+
+### N02c results
+
+The [cluster replay](enhancements/cluster-replay.jsonl) at `725aa02` reproduced the four
+[M09b coverage counts](#m09b-coverage-results) with Python 3.12.16 and
+NumPy 2.5.4. All five refusal controls passed before drawing. All 15,992,000
+requested draws were usable. The largest arithmetic difference was below
+5 × 10⁻¹⁶.
+
+The four-series floor admitted **68 false recommendations in 1,000 trials**
+under the two-point null. This agrees with the registered 1/16 benchmark
+within three percentage points and exceeds 5%. Even a correctly enforced
+series floor cannot guarantee the nominal error rate. At 24 independent
+series with uniform deviations the false recommendation rate was 0.8% and
+power at a gain of 0.25 MASE was 96.7%.
+
+The [forecast run](enhancements/forecast-trials.jsonl) at `9866fc4` met
+each design's target. Each row covers 1,000 trials. The first count is
+eligibility under the original demo policy. Rates show recommendations
+after the support check, with 95% Wilson limits in parentheses. Coverage
+counts the original lower bounds at or below truth, including withheld cases.
+
+| Design | Legacy eligible | Supported | Withheld | Recommended | Rate over all | Rate among supported | Coverage |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Null | 8 | 1000 | 0 | 8 | 0.80% (0.41–1.57) | 0.80% (0.41–1.57) | 95.2% |
+| Useful | 967 | 1000 | 0 | 967 | 96.70% (95.40–97.64) | 96.70% (95.40–97.64) | 94.3% |
+| Adverse | 0 | 1000 | 0 | 0 | 0.00% (0.00–0.38) | 0.00% (0.00–0.38) | 95.6% |
+| Shared shock | 444 | 0 | 1000 | 0 | 0.00% (0.00–0.38) | Unknown | 50.0% |
+| Overlap | 8 | 0 | 1000 | 0 | 0.00% (0.00–0.38) | Unknown | 94.8% |
+| Sparse | 141 | 0 | 1000 | 0 | 0.00% (0.00–0.38) | Unknown | 81.0% |
+| Mixed null | 69 | 511 | 489 | 4 | 0.40% (0.16–1.02) | 0.78% (0.30–2.00) | 88.0% |
+| Floor null | 68 | 1000 | 0 | 68 | 6.80% (5.40–8.53) | 6.80% (5.40–8.53) | 93.2% |
+
+All 8,000 forecast trials were valid. Each used all 1,000 draws with zero
+exclusions. Independent point and bound arithmetic matched within 1e−12.
+In the mixed sample, all 489 three-series panels were withheld. The four
+false recommendations came from 511 supported panels. The shared shock
+produced 444 legacy eligibilities, all withheld by the declared dependence
+check. Incorrectly declaring those series independent could hide that risk.
+These synthetic checks grant no field approval.
