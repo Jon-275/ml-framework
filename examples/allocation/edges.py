@@ -20,6 +20,32 @@ class Market:
     excluded: tuple[str, ...]
     membership: Mapping[str, str] | None
     policy: tuple[str, ...]
+    preferences: tuple[tuple[int, str, tuple[str, ...]], ...]
+
+    def families(self) -> tuple[tuple[str, ...], ...]:
+        """Connect parent and group edges before projecting out excluded sites."""
+        neighbors: dict[str, set[str]] = defaultdict(set)
+        seen: dict[str, str] = {}
+        for a in self.part.accounts:
+            for peer in (a.parent, seen.setdefault(a.group, a.key) if a.group else None):
+                if peer:
+                    neighbors[a.key].add(peer)
+                    neighbors[peer].add(a.key)
+        remaining = set(self.allowed)
+        groups = []
+        for key in sorted(remaining):
+            if key not in remaining:
+                continue
+            frontier = {key}
+            members = set()
+            while frontier:
+                node = frontier.pop()
+                remaining.remove(node)
+                members.add(node)
+                frontier.update(neighbors[node] & remaining)
+            if sites := tuple(sorted(members.difference(self.excluded))):
+                groups.append(sites)
+        return tuple(groups)
 
 
 def build_edges(
@@ -101,6 +127,16 @@ def build_edges(
     policy = tuple(
         sorted([r.digest() for r in rules] + [g.digest() for g in grants] + list(set(require)))
     )
+    waived = {(g.rule, g.account) for g in grants}
+    preferences = tuple(
+        sorted(
+            (r.priority, k, r.allowed)
+            for r in rules
+            if not r.hard
+            for k in r.accounts
+            if (r.key, k) not in waived
+        )
+    )
     return Market(
         part,
         MappingProxyType(allowed),
@@ -109,4 +145,5 @@ def build_edges(
         tuple(sorted(set(opts) - required)),
         None if membership is None else MappingProxyType(dict(membership)),
         policy,
+        preferences,
     )

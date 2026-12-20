@@ -44,7 +44,8 @@ def account_for(
         raise ValueError("missing or repeated account")
     if graph.membership is None and part.scope.mode != "direct":
         raise ValueError("missing territory layout")
-    groups: dict[str, str | None] = {}
+    if any(len({owners[k] for k in group}) > 1 for group in graph.families()):
+        raise ValueError("split group")
     loads = {s.key: 0 for s in part.sellers}
     queue = []
     service = set()
@@ -54,8 +55,6 @@ def account_for(
             if primary is not None:
                 raise ValueError("excluded account assigned")
             continue
-        if a.group and groups.setdefault(a.group, primary) != primary:
-            raise ValueError("split group")
         if primary is None:
             queue.append(a.key)
             continue
