@@ -21,6 +21,9 @@ class Source(Interval):
     scheduled: bool = False
 
 
+type Variant = Literal["none", "low", "central", "high"]
+
+
 class Account(Source):
     """One unit of service, including its point-in-time relationship and measure."""
 
@@ -53,7 +56,7 @@ class Account(Source):
     method: Key = "synthetic"
     fit_cutoff: Time | None = None
 
-    def estimate(self, variant: Literal["none", "low", "central", "high"]) -> int | None:
+    def estimate(self, variant: Variant) -> int | None:
         """Distinguish absent estimates from a known zero."""
         return {"none": None, "low": self.low, "central": self.potential, "high": self.high}[
             variant
@@ -177,6 +180,8 @@ def _check(part: Slice) -> None:
             and not a.baseline
             or a.baseline
             and a.baseline != s.baseline
+            or a.status == "continuing"
+            and not a.baseline
             or a.protected
             and not a.prior_owner
             or s.mode == "fixed"

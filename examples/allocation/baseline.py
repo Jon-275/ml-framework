@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from .inputs import Account, Slice
+from .inputs import Account, Slice, Variant
 from .rules import ExceptionGrant, Rule, evaluate
 
 type Row = tuple[str, str | None, str | None]
@@ -15,6 +15,8 @@ class Ledger:
     inputs: str
     rows: tuple[Row, ...]
     policy: tuple[tuple[str, str], ...]
+    variant: Variant
+    values: tuple[tuple[str, int | None], ...]
 
 
 def _buckets(part: Slice, a: Account) -> list[tuple[str | None, tuple[str, ...]]]:
@@ -33,7 +35,11 @@ def _buckets(part: Slice, a: Account) -> list[tuple[str | None, tuple[str, ...]]
 
 
 def compare(
-    part: Slice, rules: tuple[Rule, ...] = (), grants: tuple[ExceptionGrant, ...] = ()
+    part: Slice,
+    rules: tuple[Rule, ...] = (),
+    grants: tuple[ExceptionGrant, ...] = (),
+    *,
+    variant: Variant = "central",
 ) -> tuple[Ledger, Ledger]:
     """Replay prior rows verbatim, then assign by residual minutes with stable ties."""
     options = evaluate(part, rules, grants)
@@ -41,13 +47,18 @@ def compare(
         sorted([(r.key, r.digest()) for r in rules] + [(g.rule, g.digest()) for g in grants])
     )
     binding = part.digest()
+    values = tuple((a.key, a.estimate(variant)) for a in part.accounts)
     prior = Ledger(
-        binding, tuple((a.key, a.prior_territory, a.prior_owner) for a in part.accounts), policy
+        binding,
+        tuple((a.key, a.prior_territory, a.prior_owner) for a in part.accounts),
+        policy,
+        variant,
+        values,
     )
     remaining = {s.key: s.capacity for s in part.sellers if s.eligible and s.capacity is not None}
     trial: list[Row] = []
     for a in part.accounts:
-        book = None
+        book = a.prior_territory if part.scope.mode in ("fixed", "direct") else None
         owner = None
         if (
             not options[a.key].excluded
@@ -66,4 +77,4 @@ def compare(
                     remaining[owner] -= a.minutes
                     break
         trial.append((a.key, book, owner))
-    return prior, Ledger(binding, tuple(trial), policy)
+    return prior, Ledger(binding, tuple(trial), policy, variant, values)

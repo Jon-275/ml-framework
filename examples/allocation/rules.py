@@ -29,6 +29,7 @@ class ExceptionGrant(Interval):
     """An explicit waiver for a single site and rule revision."""
 
     available: Time
+    decision: Key
     rule: Key
     revision: Key
     account: Key
@@ -83,6 +84,7 @@ def evaluate(
         pair = (grant.rule, grant.account)
         if (
             not target
+            or grant.decision != part.scope.decision
             or target.authority != grant.approved_by
             or grant.account not in target.accounts
             or grant.revision != target.revision

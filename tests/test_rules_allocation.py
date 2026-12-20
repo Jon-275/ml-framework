@@ -25,6 +25,7 @@ GROUP = Rule.model_validate(
     NAMED.model_dump() | {"key": "group", "accounts": (A, B), "owner": "local", "allowed": ("X",)}
 )
 GRANT = ExceptionGrant(
+    decision="plan1",
     start=NOW,
     end=END,
     available=NOW,
@@ -65,3 +66,15 @@ def test_s08_conflict() -> None:
             evaluate(part, rules, (GRANT.model_copy(update=update),))
     with pytest.raises(ValueError):
         evaluate(part, (NAMED.model_copy(update={"start": MID}),))
+
+
+def test_exception_cannot_move_to_another_proposal() -> None:
+    a, b, x, t = rows()
+    y = Seller(**metadata("Y"), minutes=100, eligible=True)
+    part = freeze(
+        scope(),
+        (a, b, x, y, t),
+        (CONTROL.model_copy(update={"sellers": ("X", "Y"), "capacity": 170}),),
+    )[0]
+    with pytest.raises(ValueError):
+        evaluate(part, (NAMED,), (GRANT.model_copy(update={"decision": "plan2"}),))

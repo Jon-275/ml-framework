@@ -106,3 +106,30 @@ def test_staff_transition() -> None:
     ):
         with pytest.raises(ValueError):
             freeze(scope(), (a, b, early, bad, t), parts)
+
+
+def test_frozen_revision_and_natural_keys() -> None:
+    a, b, x, t = rows()
+    for update in (
+        {"source_key": A},
+        {"minutes": False},
+        {"protected": True},
+        {"status": "continuing"},
+    ):
+        with pytest.raises(ValueError):
+            freeze(scope(), (a, b.model_copy(update=update), x, t), (CONTROL,))
+    for controls in ((CONTROL, CONTROL), (CONTROL.model_copy(update={"accounts": (A, A)}),)):
+        with pytest.raises(ValueError):
+            freeze(scope(), rows(), controls)
+    with pytest.raises(ValueError):
+        freeze(scope(), (*rows(), a.model_copy(update={"revision": "2"})), (CONTROL,))
+
+
+def test_private_refusal() -> None:
+    with pytest.raises(ValueError) as exc:
+        freeze(
+            scope(),
+            (rows()[0].model_copy(update={"key": "private marker"}), *rows()[1:]),
+            (CONTROL,),
+        )
+    assert "private marker" not in str(exc.value)
