@@ -1,11 +1,20 @@
 """Guard the advisory forecast recommendation without changing legacy decisions."""
 
+import sqlite3
 from datetime import timedelta
+from pathlib import Path
+from random import Random
 
 import numpy as np
 import pytest
 from examples.sparse_series import END, FIRST, POLICY, _record, panels, support_reviews
+from ml_adapters.registry import ActiveModel, ReleaseRegistry
 from ml_contracts import ForecastEvaluationRecord, PromotionDecision, assess_candidate
+from ml_delivery.forecast_demo import forecast_model, forecast_policy, synthetic_panel
+from ml_delivery.forecast_runner import run_forecast
+from ml_delivery.public_data import freeze_public
+from ml_delivery.releases import freeze_reference, promote_run
+from ml_framework.forecasting import BacktestPlan
 from ml_framework.promotion_evidence import ForecastSupportPlan, forecast_gain, review_forecast
 
 
@@ -259,3 +268,65 @@ def test_review_uses_effective_policy_defaults(field: str) -> None:
         expected_decision=decision.digest(),
     )
     assert result.status == "recommend"
+
+
+def test_support_cannot_be_omitted_at_registry_commit(tmp_path: Path) -> None:
+    """Reopen between retries and challenge both the service and transactional gate."""
+    from ml_delivery.releases import require_forecast_support
+
+    spec, frame = synthetic_panel(2, 1008)
+    draft = forecast_model(spec, "mlforecast-random-forest")
+    policy = forecast_policy(min_events=10)
+    plan = BacktestPlan(audit_steps=168)
+    snap = freeze_public(tmp_path, spec, frame, {}, frame.model_time.max().to_pydatetime())[
+        "database_snapshot"
+    ]
+    series = ("meter-000", "meter-001")
+    args = (tmp_path, draft, policy, plan)
+    rule = require_forecast_support(*args, series=series, min_series=4, dependence="independent")
+    run_forecast(tmp_path, draft, policy, snap, "base", plan)
+    model = freeze_reference(tmp_path, draft, policy, "base")
+    run = run_forecast(tmp_path, model, policy, snap, "fit", plan)
+    assert run.decision.status == "eligible"
+    receipt = promote_run(tmp_path, model, policy, "fit")
+    assert not receipt.activated and not receipt.active and receipt.candidate
+    assert receipt.decision and receipt.decision.status == "eligible"
+    assert receipt.support and receipt.support.rule_digest == rule.digest()
+    assert receipt.support.status == "withheld"
+    assert receipt.support.blockers == ("insufficient independent series",)
+    after = ActiveModel(
+        model_id=model.model_id,
+        generation=1,
+        release_id=receipt.candidate.release_id,
+        predecessor_id=None,
+    )
+    forged = receipt.model_copy(update={"activated": True, "active": after, "operation_id": "bad"})
+    attacks = ["retry", "strip", "public", "force", "weaken", "old-writer"] * 2
+    Random(322).shuffle(attacks)
+    for attack in attacks:
+        registry = ReleaseRegistry(tmp_path / "control.sqlite")
+        if attack == "retry":
+            assert promote_run(tmp_path, model, policy, "fit") == receipt
+        elif attack == "old-writer":
+            with registry.journal._connect() as db, pytest.raises(sqlite3.IntegrityError):
+                db.execute(
+                    "INSERT INTO release_events VALUES(?,?,?)",
+                    ("bad", "bad", forged.model_dump_json(exclude={"support"})),
+                )
+        else:
+            with pytest.raises(ValueError, match="support|comparison service"):
+                if attack == "public":
+                    registry.apply(forged, "bad", None, policy=policy)
+                elif attack == "weaken":
+                    require_forecast_support(
+                        *args, series=series, min_series=2, dependence="independent"
+                    )
+                else:
+                    bad = (
+                        forged if attack == "force" else forged.model_copy(update={"support": None})
+                    )
+                    registry._commit(bad, "bad", None, policy=policy, recomputed=True)
+        assert not registry.active(model.model_id)
+        assert not registry.receipt("bad", "bad")
+    with registry.journal._connect() as db:
+        assert db.execute("SELECT count(*) FROM release_events").fetchone() == (1,)
