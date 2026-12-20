@@ -357,3 +357,51 @@ def test_forecast_identity_binds_exact_outputs_and_settings() -> None:
     assert two.training_digest == one.training_digest
     assert two.rows == one.rows
     assert two.forecast_digest != one.forecast_digest
+
+
+# Synthetic accrual USD cents. Columns follow BOOKS, rows are FY25 periods 9–12.
+# Both budgets and their signing date precede all forecast origins.
+BOOKS = ("east-revenue", "west-revenue", "east-expense", "west-expense")
+BUDGET_AT = datetime(2025, 1, 15, tzinfo=UTC)
+BUDGET = (
+    (525000, 417000, 266000, 168000),
+    (432000, 332000, 213000, 134000),
+    (438000, 340000, 215000, 137000),
+    (661000, 503000, 319000, 203000),
+)
+FIRST_CLOSE = (
+    (531050, 419100, 268100, 171230),
+    (431000, 331990, 210900, 135040),
+    (437250, 342000, 215000, 0),
+    (660800, 504000, 318900, -1520),
+)
+RESTATED = (531050, 419100, 261100, 171230)
+
+
+@settings(max_examples=8, deadline=None)
+@given(st.permutations(("first", "restated", "absent", "wrong-currency")))
+def test_two_issues_keep_frozen_forecasts_after_a_late_credit(actions: list[str]) -> None:
+    """A credit posted one tick after issue two can flip variance only on re-review."""
+    first = fiscal_replay("first")
+    for action in actions:
+        if action in ("absent", "wrong-currency"):
+            with pytest.raises(ValueError, match="missing|reporting unit"):
+                fiscal_replay(action)
+            continue
+        reviewed = fiscal_replay(action)
+        assert len(reviewed.folds) == 2
+        assert reviewed.unit == UNIT
+        assert [fold.issued_at.date().isoformat() for fold in reviewed.folds] == [
+            "2025-09-19",
+            "2025-11-21",
+        ]
+        for i, (before, after) in enumerate(zip(first.folds, reviewed.folds, strict=True)):
+            assert before.forecast_digest == after.forecast_digest
+            assert before.training_digest == after.training_digest
+            assert (before.review_digest != after.review_digest) == (
+                action == "restated" and i == 0
+            )
+            assert len(after.rows) == 8
+            assert after.training_revisions[-1] == ("signed-30", "signed-32")[i]
+        audit_books(reviewed, restated=action == "restated")
+    assert fiscal_replay("first") == first

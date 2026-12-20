@@ -384,3 +384,19 @@ def test_json_arrays_replay_while_python_lists_fail() -> None:
     assert FiscalCalendar.model_validate_json(CALENDAR.model_dump_json()) == CALENDAR
     with pytest.raises(ValueError, match="tuple"):
         CloseHistory.model_validate(dict(source_revision="source", closes=list(history.closes)))
+
+
+def test_spending_variance_has_opposite_sign_to_budget_prediction_error() -> None:
+    """Keep the historical USD expense ledger unchanged when reviewing a later close."""
+    original = fixture()
+    revised = CloseHistory(source_revision="new", closes=(*original.closes, correction()))
+    for revision, expected in [("jan-v1", (-600, -600)), ("jan-v2", (-500, -600))]:
+        selection = review_at(
+            CALENDAR, revised, periods=PERIODS, revisions=(revision, "feb-v1"), cutoff=CHANGE
+        )
+        actual = {(c.period, a.series): a.value for c in selection.closes for a in c.amounts}
+        variance = [
+            actual[r["period"], r["center"]] - int(r["budget"])
+            for r in sorted(ledger(), key=lambda x: (x["period"], x["center"]))
+        ]
+        assert variance == [*expected, -600, -600]
