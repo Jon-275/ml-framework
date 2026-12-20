@@ -1,11 +1,16 @@
 """Small independent examples for the proposed consumer protocols."""
 
 import csv
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
+from fractions import Fraction
+from itertools import product
 from pathlib import Path
 from statistics import mean
 
 import pytest
+from ml_contracts import canonical_digest
+from ml_framework.assessment import Assessment, Member, Plan, Prediction, compare
+from ml_framework.evidence import frozen_panel
 
 CLOSE = Path(__file__).parent / "fixtures/budget-close.csv"
 REVIEW = datetime.fromisoformat("2026-03-06T00:00:00Z")
@@ -19,8 +24,6 @@ def read_close() -> list[dict[str, str]]:
 
 def check_close(rows: list[dict[str, str]]) -> None:
     """Consumer rule for the synthetic two-period ledger. Keep it outside the engine."""
-    from ml_contracts import canonical_digest
-
     revisions = {"2026-01": "jan-v1", "2026-02": "feb-v1"}
     expected = {(center, period) for center in ("east", "west") for period in revisions}
     if len(rows) != len(expected) or {(r["center"], r["period"]) for r in rows} != expected:
@@ -106,9 +109,6 @@ def test_reference_protocols_are_linked() -> None:
 
 def test_minimal_budget_comparison() -> None:
     """Use only public engine and contract imports to compare the reconciled amounts."""
-    from ml_contracts import canonical_digest
-    from ml_framework.assessment import Member, Plan, Prediction, compare
-
     rows = read_close()
     check_close(rows)
     members = tuple(
@@ -181,3 +181,195 @@ def test_unchanged_revision_cannot_mask_new_inputs(field: str, value: str) -> No
     rows[0][field] = value
     with pytest.raises(ValueError, match="first close"):
         check_close(rows)
+
+
+def test_direction_can_disagree_with_mean_on_mature_pairs() -> None:
+    """Use the predeclared 30-day Brier comparison, with all other errors descriptive."""
+    plan, rows, excluded = mature_classification()
+    assert excluded == ("e9",)
+    assert len(plan.population) == len(rows) == 8
+    primary = verify_primary(plan, rows[::-1])
+    assert primary.rows == primary.units == 8
+    assert primary.reference_loss == 1 / 4
+    assert primary.candidate_loss == 67 / 256
+    assert primary.gain == -3 / 256
+    # Hand losses in 64ths, one draw per whole entity. Independently sort the
+    # integer totals and use the lower order statistic at five percent.
+    import numpy as np
+
+    gains = (7, 7, 7, 7, 7, 7, 0, -48)
+    draws = np.random.default_rng(37).integers(8, size=(1000, 8))
+    totals = sorted(sum(gains[i] for i in draw) for draw in draws)
+    assert primary.lower_95 == Fraction(totals[49], 8 * 64) == -109 / 512
+    assert "gain not established" in primary.blockers
+    assert directions(plan, rows, independent=True) == (6, 1, 1, Fraction(1, 16))
+    assert directions(plan, rows, independent=False) == (6, 1, 1, None)
+    assert directions(
+        plan, tuple(r.model_copy(update={"candidate": r.reference}) for r in rows), independent=True
+    ) == (0, 0, 8, None)
+
+
+def test_refuse_post_hoc_endpoint_and_denominator_changes() -> None:
+    plan, rows, _ = mature_classification()
+    original = verify_primary(plan, rows)
+    for endpoint in (("mae", "entity"), ("brier", "row"), ("sign", "entity")):
+        with pytest.raises(ValueError, match="one primary"):
+            verify_primary(plan, rows, endpoint)
+    with pytest.raises(ValueError, match="exactly once"):
+        verify_primary(plan, rows[:-1])
+    assert verify_primary(plan, rows) == original
+
+
+TICKETS = {f"e{i}": n for i, n in enumerate((3, 1, 2, 1, 4, 2, 3, 4, 4), 1)}
+
+
+def mature_classification() -> tuple[Plan, tuple[Prediction, ...], tuple[str, ...]]:
+    """Predict a new escalation within 30 days using scores frozen at issue, in eighths."""
+    t = datetime(2026, 1, 5, tzinfo=UTC)
+    review = t + timedelta(days=31)
+    scores = (5, 3, 5, 3, 5, 3, 4, 8, 6)
+    ids = tuple(f"e{i}" for i in range(1, 10))
+    known = {key: review for key in ids}
+    known["e9"] += timedelta(microseconds=1)
+    members = tuple(
+        Member(
+            key=k,
+            entity=k,
+            group="all",
+            available=t,
+            cutoff=t,
+            outcome_at=t + timedelta(days=30),
+            mature_at=known[k],
+        )
+        for k in ids
+        if known[k] <= review
+    )
+    plan = Plan(
+        population=members,
+        train_entities=("earlier",),
+        evaluation_time=review,
+        training_end=t - timedelta(days=1),
+        split="entity",
+        metric="brier",
+        unit="probability",
+        model_digest=canonical_digest(list(scores)),
+        reference_digest=canonical_digest(0.5),
+        snapshot_digest=canonical_digest(
+            [list(ids), list(TICKETS.values()), [known[k].isoformat() for k in ids]]
+        ),
+        required_groups=("all",),
+        min_units=8,
+        min_rows=8,
+        min_group_units=8,
+        gain_required=0.0,
+        seed=37,
+    )
+    labels = dict(zip(ids[:8], (1, 0, 1, 0, 1, 0, 1, 0), strict=True))
+    rows = tuple(
+        Prediction(key=k, actual=float(labels[k]), candidate=score / 8, reference=0.5)
+        for k, score in zip(ids, scores, strict=True)
+        if known[k] <= review
+    )
+    return plan, rows, tuple(k for k in ids if known[k] > review)
+
+
+def verify_primary(
+    plan: Plan, rows: tuple[Prediction, ...], endpoint: tuple[str, str] = ("brier", "entity")
+) -> Assessment:
+    """Use retained identities, including for a proposed change after observing losses."""
+    ordered = frozen_panel(
+        plan,
+        rows,
+        expected_plan="a62cf474740b6a0b625739b56769f162dab031a55ace506a8d85af209237cc09",
+        expected_panel="d69689ad1741783b3f982b019770e64d791afd7c036102702e1e558255550618",
+        primary_endpoints=(endpoint,),
+    )
+    return compare(plan, ordered)
+
+
+def directions(
+    plan: Plan, rows: tuple[Prediction, ...], *, independent: bool
+) -> tuple[int, int, int, Fraction | None]:
+    """Count exact loss ties and enumerate fair signs only for independent untied units."""
+    if len({m.entity for m in plan.population}) != len(rows) or {r.key for r in rows} != {
+        m.key for m in plan.population
+    }:
+        raise ValueError("require one matched pair per unit")
+    gains = [
+        (Fraction(r.reference) - Fraction(r.actual)) ** 2
+        - (Fraction(r.candidate) - Fraction(r.actual)) ** 2
+        for r in rows
+    ]
+    wins = sum(x > 0 for x in gains)
+    losses = sum(x < 0 for x in gains)
+    n = wins + losses
+    tail = None
+    if independent and n:
+        patterns = product((0, 1), repeat=n)
+        tail = Fraction(sum(sum(bits) >= wins for bits in patterns), 2**n)
+    return wins, losses, gains.count(Fraction(0)), tail
+
+
+def test_operational_rule_and_missing_pair_are_separate_from_the_primary() -> None:
+    from ml_framework.group_assessment import describe_groups
+
+    plan, rows, _ = mature_classification()
+    rule = plan.model_copy(update={"reference_digest": canonical_digest("three-open-tickets")})
+    secondary = tuple(r.model_copy(update={"reference": float(TICKETS[r.key] >= 3)}) for r in rows)
+    result = compare(rule, secondary)
+    assert result.reference_loss == Fraction(2, 8)
+    # Equal baseline losses conceal very different patterns of wins and losses.
+    assert directions(rule, secondary, independent=False) == (1, 6, 1, None)
+    primary = verify_primary(plan, rows)
+    assert result.candidate_loss == primary.candidate_loss
+    assert result.panel_digest != primary.panel_digest
+    with pytest.raises(ValueError, match="frozen plan"):
+        verify_primary(rule, secondary)
+    failed = describe_groups(plan, rows[1:])
+    assert failed.assessment is None and failed.excluded_keys == ("e1",)
+    assert failed.units == 7 and "independence unconfirmed" in failed.groups[0].reasons
+    with pytest.raises(ValueError, match="matched pair"):
+        directions(plan, rows[1:], independent=True)
+    with pytest.raises(ValueError, match="immature"):
+        compare(
+            plan.model_copy(
+                update={"evaluation_time": plan.evaluation_time - timedelta(microseconds=1)}
+            ),
+            rows,
+        )
+
+
+def test_median_regression_errors_and_exposure_are_descriptive() -> None:
+    """Compare backlog age on day 30 with a historical median, then weight by users."""
+    from statistics import median
+
+    population, _, _ = mature_classification()
+    training = (31, 35, 40, 43, 49)
+    prior = float(median(training))
+    estimate = (36, 40, 42, 46, 49, 38, 44, 52)
+    units = (1, 1, 1, 1, 1, 1, 1, 12)
+    plan = population.model_copy(
+        update={
+            "metric": "mae",
+            "unit": "days",
+            "model_digest": canonical_digest(list(estimate)),
+            "reference_digest": canonical_digest(list(training)),
+            "snapshot_digest": canonical_digest([population.snapshot_digest, list(units)]),
+        }
+    )
+    actual = (34, 39, 43, 47, 50, 37, 45, 41)
+    panel = tuple(
+        Prediction(key=m.key, actual=float(y), candidate=float(x), reference=prior)
+        for m, y, x in zip(plan.population, actual, estimate, strict=True)
+    )
+    result = compare(plan, panel)
+    assert prior == 40 and result.gain == Fraction(17, 8)
+    for predictions, loss, bias, weighted in (
+        (estimate, result.candidate_loss, 11, 140),
+        ((40,) * 8, result.reference_loss, -16, 47),
+    ):
+        errors = [x - y for x, y in zip(predictions, actual, strict=True)]
+        assert mean(errors) == Fraction(bias, 8)
+        assert loss == Fraction(sum(map(abs, errors)), 8)
+        sensitivity = sum(abs(e) * u for e, u in zip(errors, units, strict=True))
+        assert Fraction(sensitivity, sum(units)) == Fraction(weighted, 19)
