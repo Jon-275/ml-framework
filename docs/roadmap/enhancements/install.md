@@ -111,3 +111,27 @@ manifest. This exercised the procedure before the final source freeze.
 
 This covers a stopped local copy, a synthetic clock and an isolated
 destination. It provides no guarantee for power loss or remote delivery.
+
+## Freeze the local candidate
+
+Use the clean N14a commit named by the [task register](tasks.csv) in the
+completed integration checkout. Evidence added later belongs to the
+integration record. Check out the exact source in a separate worktree
+before following this guide. Confirm the full revision against the
+retained manifest. Do not move an existing tag.
+
+The proposed `ml-contracts`, `ml-framework`, `ml-adapters`, `ml-http`
+and `ml-delivery` packages all use `1.1.0rc1`. The local qualification
+environment is macOS 26.7.3 arm64 with CPython 3.12.16, Clang 23.1.3,
+uv 0.13.6, Hatchling 1.33.0, packaging 26.3 and Devloop 0.15.0.
+The lock SHA-256 is
+`08458ca000d3b1788acf65138c17c5282fe4f1d01db1827a4e6bdfed3d1b0d77`.
+The external constraints export still has SHA-256
+`97168f8fc6708348d6b92625389ab654f93e7685e36ff9c6b73825892d4e3270`.
+
+Require the full offline Devloop run, separate change-size checks and
+the five council reviews. Reuse the fresh build from that run for
+manifest verification, guide replay and paired recovery. An independent
+reviewer must check the actual packages and repeat the exercises.
+A changed source or failed comparison reopens affected work.
+Local qualification confers no publication, live or consumer authority.
