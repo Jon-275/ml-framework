@@ -12,8 +12,10 @@ from pathlib import Path
 from typing import Literal
 
 import numpy as np
+import pandas as pd
 from ml_adapters.artifacts import ArtifactStore
 from ml_adapters.control import coordinator_lock, model_job_lock
+from ml_adapters.duckdb_store import RunOutputStore
 from ml_adapters.predictions import PredictionStore
 from ml_adapters.snapshots import SnapshotStore
 from ml_contracts import (
@@ -31,7 +33,6 @@ from ml_contracts.base import Digest, Identifier
 from ml_framework import algorithm_catalog
 from ml_framework.algorithms import probabilities
 from ml_framework.data import DatasetSplit, table_digest
-from ml_framework.outputs import prediction_digest
 from ml_framework.promotion_evidence import entity_keys
 from ml_framework.training import fit_binary, score_binary
 from pydantic import Field, JsonValue
@@ -202,6 +203,20 @@ def validation_panel(split: DatasetSplit, spec: DatasetSpec) -> str:
     )
 
 
+def _verify_cached_artifacts(store: ArtifactStore, model: str, baseline: str | None) -> None:
+    """Check saved bytes before reading predictions. Clustering has no baseline."""
+    store.verify(model)
+    if baseline is not None:
+        store.verify(baseline)
+
+
+def _cached_rows_match(
+    store: RunOutputStore, rows: pd.DataFrame, expected_rows: int, expected_digest: str
+) -> bool:
+    """Compare count first, then use the same family digest as the original write."""
+    return len(rows) == expected_rows and store.digest(rows) == expected_digest
+
+
 def run_experiment(
     workspace: Path, contract: ModelContract, policy: PromotionPolicy, snapshot_id: str, run_id: str
 ) -> RunResult:
@@ -243,12 +258,10 @@ def run_experiment(
         start = execution.start
         if start.cached_json is not None:
             cached = RunResult.model_validate_json(start.cached_json)
-            artifacts.verify(cached.artifact_sha256)
-            artifacts.verify(cached.baseline_sha256)
+            _verify_cached_artifacts(artifacts, cached.artifact_sha256, cached.baseline_sha256)
             rows = predictions.read(cached.model_id, cached.model_version, cached.run_id)
-            if (
-                len(rows) != cached.prediction_rows
-                or prediction_digest(rows) != cached.prediction_digest
+            if not _cached_rows_match(
+                predictions, rows, cached.prediction_rows, cached.prediction_digest
             ):
                 raise ValueError("completed run output no longer matches recorded evidence")
             return cached

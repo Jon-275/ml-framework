@@ -9,7 +9,11 @@ import ml_delivery
 import pytest
 from ml_adapters import SnapshotStore
 from ml_adapters.control import RunJournal, saved_run
+from ml_adapters.duckdb_store import RunOutputStore
+from ml_adapters.forecast_predictions import ForecastStore
+from ml_adapters.predictions import PredictionStore
 from ml_adapters.run_inventory import AttemptInventory
+from ml_adapters.tabular import TabularStore
 from ml_contracts import ModelContract, PromotionPolicy, canonical_digest
 from ml_delivery import demo, forecast_demo, forecast_runner, runner, tabular_runner
 from ml_delivery.execution import Execution
@@ -66,6 +70,25 @@ def _prepare(root: Path, task: str) -> tuple[ModelContract, PromotionPolicy | No
     return model, public_policy(model, min_events=10), snapshot
 
 
+def _submit(
+    tmp_path: Path,
+    contract: ModelContract,
+    policy: PromotionPolicy | None,
+    snapshot: str,
+    key: str,
+    plan: BacktestPlan,
+) -> Result:
+    """Use each runner's public arguments and the same frozen snapshot."""
+    task = contract.algorithm.task
+    if task == "classification":
+        assert policy is not None
+        return runner.run_experiment(tmp_path, contract, policy, snapshot, key)
+    if task == "forecasting":
+        assert policy is not None
+        return forecast_runner.run_forecast(tmp_path, contract, policy, snapshot, key, plan)
+    return tabular_runner.run_tabular(tmp_path, contract, snapshot, key, policy)
+
+
 @pytest.mark.parametrize(
     ("task", "fit", "parameter", "initial", "changed"),
     [
@@ -90,13 +113,7 @@ def test_submission_and_retries(
 
     def submit(contract: ModelContract, key: str) -> Result:
         """Use each runner's public arguments and the same frozen snapshot."""
-        if task == "classification":
-            assert policy is not None
-            return runner.run_experiment(tmp_path, contract, policy, snapshot, key)
-        if task == "forecasting":
-            assert policy is not None
-            return forecast_runner.run_forecast(tmp_path, contract, policy, snapshot, key, plan)
-        return tabular_runner.run_tabular(tmp_path, contract, snapshot, key, policy)
+        return _submit(tmp_path, contract, policy, snapshot, key, plan)
 
     # Probe nested JSON at the runner boundary without passing invented options to sklearn.
     probe = ModelContract.model_validate_json(raw)
@@ -190,3 +207,73 @@ def test_submission_and_retries(
     edited = submit(model, "edited")
     assert edited.model_contract_digest == model.digest()
     assert edited.prediction_digest != result.prediction_digest
+
+
+@pytest.mark.parametrize("task", ["classification", "regression", "clustering", "forecasting"])
+def test_cached_evidence(tmp_path: Path, task: str) -> None:
+    """Every replay checks saved artifacts before rows and never repairs a failed read."""
+    model, policy, snapshot = _prepare(tmp_path, task)
+    plan = BacktestPlan(audit_steps=24)
+    db = tmp_path / "control.sqlite"
+
+    if task == "forecasting":
+        # Keep the candidate distinct from the default seasonal baseline.
+        model.algorithm.parameters["season_length"] = 1
+
+    def submit() -> Result:
+        """Replay exactly the same proposal against the saved snapshot."""
+        return _submit(tmp_path, model, policy, snapshot, "saved", plan)
+
+    original = submit()
+    receipt = saved_run(db, "saved")
+    digests: tuple[str, str | None]
+    database = tmp_path / "analytics.duckdb"
+    store: RunOutputStore
+    if isinstance(original, forecast_runner.ForecastRunResult):
+        store = ForecastStore(database)
+        digests = (original.candidate.artifact_sha256, original.baseline.artifact_sha256)
+    else:
+        store = (
+            PredictionStore(database)
+            if isinstance(original, runner.RunResult)
+            else TabularStore(database, original.task)
+        )
+        digests = (original.artifact_sha256, original.baseline_sha256)
+    assert (digests[1] is None) == (task == "clustering")
+    assert digests[0] != digests[1]
+
+    with patch.object(Execution, "__enter__", side_effect=AssertionError("unexpected refit")):
+        assert submit() == original
+        for digest in digests:
+            if digest is None:
+                continue
+            artifact = tmp_path / "artifacts" / f"{digest}.joblib"
+            payload = artifact.read_bytes()
+            artifact.unlink()
+            with patch.object(RunOutputStore, "read", side_effect=AssertionError("early read")):
+                with pytest.raises(FileNotFoundError) as missing:
+                    submit()
+                assert missing.value.filename == str(artifact)
+                artifact.write_bytes(payload + b"changed")
+                with pytest.raises(ValueError, match="artifact bytes"):
+                    submit()
+            artifact.write_bytes(payload)
+
+        rows = store.read(original.model_id, original.model_version, original.run_id)
+        # A truncated result must fail the row-count check before schema validation.
+        with (
+            patch.object(RunOutputStore, "read", return_value=rows.iloc[:-1, :-1]),
+            pytest.raises(ValueError, match="evidence"),
+        ):
+            submit()
+        field = {"classification": "predicted_label", "clustering": "cluster_id"}.get(
+            task, "prediction"
+        )
+        rows.at[0, field] = 1 if rows.at[0, field] == 0 else 0
+        with (
+            patch.object(RunOutputStore, "read", return_value=rows),
+            pytest.raises(ValueError, match="evidence"),
+        ):
+            submit()
+        assert submit().model_dump_json() == receipt.result_json
+    assert saved_run(db, "saved") == receipt
