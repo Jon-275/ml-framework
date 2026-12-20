@@ -344,9 +344,15 @@ def score_window(
     if withheld or not scored:
         return result
 
+    sides = ("reference", "candidate")
+    lists = {
+        side: sorted(scored, key=lambda r: (-getattr(r, side), r.key))[:slots] for side in sides
+    }
+
     def metrics(group: list[Observation], side: str) -> dict[str, Any]:
-        """Use the same capacity with a stable key tie break for both rankings."""
-        selected = sorted(group, key=lambda r: (-getattr(r, side), r.key))[:slots]
+        """Restrict the global list to the segment. Calibrate over all scored members."""
+        members = {r.key for r in group}
+        selected = [r for r in lists[side] if r.key in members]
         hits = sum(r.event for r in selected)
         events = sum(r.event for r in group)
         bins: dict[float, list[bool]] = defaultdict(list)
@@ -361,7 +367,6 @@ def score_window(
             calibration=[(p, len(labels), fmean(labels)) for p, labels in sorted(bins.items())],
         )
 
-    sides = ("reference", "candidate")
     report = {side: metrics(scored, side) for side in sides}
     segments = {}
     for name in sorted({r.segment for r in eligible}):
