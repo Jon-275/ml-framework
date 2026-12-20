@@ -168,6 +168,44 @@ def test_guide_navigation() -> None:
         assert f"packages/{package.name}/src/{package.name}/" in guide
 
 
+def check_installation_route(roadmap: str) -> None:
+    """Use the designated guide in the repository README, independent of candidate builds."""
+    root = (ROOT / "README.md").read_text()
+    routes = re.findall(r"\[(Install and verify ML Framework [^\]]+)\]\(([^)]+)\)", root)
+    assert len(routes) == 1
+    title, destination = routes[0]
+    guide = ROOT / destination
+    assert guide.read_text().splitlines()[0] == f"# {title}"
+
+    sections = re.findall(r"^## Current installation\n(.*?)(?=^## |\Z)", roadmap, re.M | re.S)
+    assert len(sections) == 1, "Keep one current installation section"
+    links = re.findall(r"\[([^\]]+)\]\(([^)]+)\)", sections[0])
+    assert links == [(title, guide.relative_to(ROOT / "docs/roadmap").as_posix())], (
+        "The installation route must match the designated stable guide"
+    )
+
+
+def test_current_installation_and_historical_decisions() -> None:
+    roadmap = (ROOT / "docs/roadmap/README.md").read_text()
+    check_installation_route(roadmap)
+    assert "## Current decisions" not in roadmap
+    history = roadmap.split("## Historical decisions for 1.0\n", 1)[1].split("\n## ", 1)[0]
+    assert "1.0.0 is retired" in history and "](stable.md)" in history
+
+
+@pytest.mark.parametrize(
+    "retired", ["stable.md", "https://github.com/Jon-275/ml-framework/releases/tag/v1.0.0"]
+)
+def test_retired_installation_link_is_rejected(retired: str) -> None:
+    """Even a valid local policy link is the wrong destination for installation."""
+    roadmap = (ROOT / "docs/roadmap/README.md").read_text()
+    check_installation_route(roadmap)
+    before, section = roadmap.split("## Current installation\n")
+    changed = re.sub(r"\]\([^)]+\)", f"]({retired})", section, count=1)
+    with pytest.raises(AssertionError, match="designated stable guide"):
+        check_installation_route(before + "## Current installation\n" + changed)
+
+
 @pytest.mark.parametrize("reopen", ["M06c", "M08c"])
 def test_automated_acceptance_and_release(plan: Path, reopen: str) -> None:
     """Keep engineering prerequisites and publication receipts independently enforceable."""
