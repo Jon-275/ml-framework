@@ -67,6 +67,7 @@ from ml_adapters.control import (
     RunJournal,
     coordinator_lock,
     model_job_lock,
+    next_lease_generation,
 )
 from ml_adapters.control import LeaseLostError as LeaseLostError  # re-exported
 from ml_contracts import (
@@ -996,7 +997,16 @@ class Scheduler:
                 return None
             if next_attempt is not None and datetime.fromisoformat(next_attempt) > now:
                 return None
-            lease = leases.claim(conn, key, schedule_id, attempts, self.worker_id, seconds, now)
+            lease = leases.claim(
+                conn,
+                key,
+                schedule_id,
+                attempts,
+                self.worker_id,
+                seconds,
+                now,
+                next_lease_generation,
+            )
         return (lease, spec) if lease else None
 
     def _renew(self, lease: Lease) -> bool:

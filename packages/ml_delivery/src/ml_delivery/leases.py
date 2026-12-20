@@ -10,10 +10,11 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from ml_adapters.control import LeaseFence, LeaseLostError, RunJournal, next_lease_generation
+from ml_adapters.control import LeaseFence, LeaseLostError, RunJournal
 from ml_contracts.retraining import RetrainingCode
 
 #: The error recorded on an attempt whose worker stopped renewing its lease.
@@ -64,11 +65,12 @@ def claim(
     owner: str,
     seconds: int,
     now: datetime,
+    allocate: Callable[[sqlite3.Connection], int],
 ) -> Lease | None:
     """Claim an eligible attempt. Undo a lost race including the counter increment."""
     _require_transaction(conn)
     number = attempts + 1
-    generation = next_lease_generation(conn)
+    generation = allocate(conn)
     claimed = conn.execute(
         "UPDATE occurrences SET state='running',attempts=?,error=NULL,code=NULL,"
         "next_attempt_at=NULL,lease_owner=?,lease_expires_at=?,lease_generation=? "
