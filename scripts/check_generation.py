@@ -147,7 +147,7 @@ def main() -> None:
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--sha256", required=True)
     parser.add_argument("--previous-version", default="1.0.0")
-    parser.add_argument("--candidate-version", default=VERSION)
+    parser.add_argument("--candidate-version")
     parser.add_argument("--previous-manifest", type=Path)
     parser.add_argument("--previous-sha256")
     args = parser.parse_args()
@@ -157,7 +157,9 @@ def main() -> None:
         args.manifest,
         args.sha256,
         previous_version=args.previous_version,
-        candidate_version=args.candidate_version,
+        candidate_version=args.candidate_version
+        if args.candidate_version is not None
+        else ("1.1.0" if args.previous_version == "1.0.0" else VERSION),
         previous_manifest=args.previous_manifest,
         previous_sha256=args.previous_sha256,
     )
