@@ -161,3 +161,17 @@ def test_churn_is_the_complement_of_renewal(week: int) -> None:
         else:
             assert right.candidate is not None
             assert left.candidate + right.candidate == pytest.approx(1)
+
+
+def test_segments_only_count_actual_selections() -> None:
+    from examples.replay_opportunities import synthetic_windows
+
+    for endpoint in ("conversion", "renewal", "churn"):
+        for window in synthetic_windows()[endpoint][:2]:
+            report = window["selection"]
+            for side in ("reference", "candidate"):
+                parts = [s["methods"][side] for s in report["segments"].values()]
+                selected = [k for part in parts for k in part["keys"]]
+                assert sorted(selected) == sorted(report[side]["keys"])
+                assert sum(part["hits"] for part in parts) == report[side]["hits"]
+                assert sum(n for part in parts for _, n, _ in part["calibration"]) == 4
