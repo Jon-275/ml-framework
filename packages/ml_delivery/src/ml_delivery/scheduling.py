@@ -67,7 +67,6 @@ from ml_adapters.control import (
     RunJournal,
     coordinator_lock,
     model_job_lock,
-    next_lease_generation,
 )
 from ml_adapters.control import LeaseLostError as LeaseLostError  # re-exported
 from ml_contracts import (
@@ -95,8 +94,12 @@ from ml_framework.data import normalize, split_dataset
 from ml_framework.forecasting import BacktestPlan
 from pydantic import AwareDatetime, Field, JsonValue, model_validator
 
+from . import leases
 from .forecast_runner import forecast_runtime_digest, run_forecast
 from .job_providers import inventory
+from .leases import ABANDONED as ABANDONED
+from .leases import Lease as Lease
+from .leases import _stamp as _stamp
 from .releases import FrozenReferenceMismatch, Result, TrainingEntityOverlap, promote_run
 from .runner import factory_built, run_experiment, runtime_digest
 from .schedule_calendar import due_on as due_on
@@ -106,9 +109,6 @@ from .schedule_calendar import occurrence_id as occurrence_id
 from .tabular_runner import run_tabular
 
 logger = logging.getLogger(__name__)
-
-#: The error recorded on an attempt whose worker stopped renewing its lease.
-ABANDONED = "abandoned worker"
 
 #: Most delivery attempts of one notice before it is kept as ``dead``.
 MAX_NOTICE_ATTEMPTS = 50
@@ -268,39 +268,9 @@ class FrameSource:
         return normalize(self.frame, spec)
 
 
-@dataclass(frozen=True)
-class Lease:
-    """A worker's claim on one occurrence attempt.
-
-    ``generation`` is the fencing token: every claim draws a larger one from
-    the workspace-wide counter, so a write guarded by ``(occurrence_id,
-    generation)`` fails once another worker has taken the job over, even if
-    the same owner name or attempt number were ever reused. ``claimed_at`` (on
-    the scheduler's clock) starts the attempt's ``max_runtime_seconds``.
-    """
-
-    occurrence_id: str
-    schedule_id: str
-    attempt: int
-    owner: str
-    seconds: int
-    generation: int
-    claimed_at: datetime | None = None
-
-    @property
-    def fence(self) -> LeaseFence:
-        """This lease's fencing token, for writes made outside the scheduler."""
-        return LeaseFence(self.occurrence_id, self.generation)
-
-
 def _utc_now() -> datetime:
     """The real wall clock in UTC."""
     return datetime.now(UTC)
-
-
-def _stamp(value: datetime) -> str:
-    """A UTC timestamp as the ISO text the control database stores."""
-    return value.astimezone(UTC).isoformat()
 
 
 class ActivationBlockedError(RuntimeError):
@@ -847,24 +817,7 @@ class Scheduler:
                     seconds=retraining.backoff_seconds(max(1, attempts), self._rng.random())
                 )
             )
-            conn.execute(
-                "UPDATE occurrence_attempts SET state='failed',finished_at=?,error=?,"
-                "code='lease_expired' WHERE occurrence_id=? AND attempt=? AND state='running'",
-                [_stamp(now), ABANDONED, key, attempts],
-            )
-            conn.execute(
-                "UPDATE occurrences SET state=?,error=?,code=?,lease_owner=NULL,"
-                "lease_expires_at=NULL,next_attempt_at=? WHERE occurrence_id=? "
-                "AND state='running' AND attempts=?",
-                [
-                    "coalesced" if retired else "failed",
-                    "schedule replaced" if retired else ABANDONED,
-                    code,
-                    None if retry_at is None else _stamp(retry_at),
-                    key,
-                    attempts,
-                ],
-            )
+            leases.expire(conn, key, attempts, now, code, retry_at, retired=bool(retired))
             self._record_notice(
                 conn,
                 RetrainingNotice(
@@ -1043,43 +996,12 @@ class Scheduler:
                 return None
             if next_attempt is not None and datetime.fromisoformat(next_attempt) > now:
                 return None
-            number = attempts + 1
-            generation = next_lease_generation(conn)
-            claimed = conn.execute(
-                "UPDATE occurrences SET state='running',attempts=?,error=NULL,code=NULL,"
-                "next_attempt_at=NULL,lease_owner=?,lease_expires_at=?,lease_generation=? "
-                "WHERE occurrence_id=? AND attempts=? AND state IN ('pending','failed')",
-                [
-                    number,
-                    self.worker_id,
-                    _stamp(now + timedelta(seconds=seconds)),
-                    generation,
-                    key,
-                    attempts,
-                ],
-            ).rowcount
-            if claimed != 1:
-                # The with-block commits on return; undo the drawn generation's
-                # increment too, so a lost race leaves the database unchanged.
-                conn.rollback()
-                return None
-            conn.execute(
-                "INSERT INTO occurrence_attempts (occurrence_id,attempt,started_at,state,worker) "
-                "VALUES (?,?,?,'running',?)",
-                [key, number, _stamp(now), self.worker_id],
-            )
-        return Lease(key, schedule_id, number, self.worker_id, seconds, generation, now), spec
+            lease = leases.claim(conn, key, schedule_id, attempts, self.worker_id, seconds, now)
+        return (lease, spec) if lease else None
 
     def _renew(self, lease: Lease) -> bool:
         """Extend ``lease`` by its length from now; false when it is no longer this worker's."""
-        expires = _stamp(self._now() + timedelta(seconds=lease.seconds))
-        with self.journal._connect() as conn:
-            renewed: int = conn.execute(
-                "UPDATE occurrences SET lease_expires_at=? WHERE occurrence_id=? "
-                "AND lease_generation=? AND state='running'",
-                [expires, lease.occurrence_id, lease.generation],
-            ).rowcount
-        return renewed == 1
+        return leases.renew(self.journal, lease, self._now())
 
     @contextmanager
     def _holding(self, lease: Lease, spec: Schedule | None = None) -> Iterator[None]:
@@ -1207,26 +1129,9 @@ class Scheduler:
         )
         with self.journal._connect(timeout=busy_seconds) as conn:
             conn.execute("BEGIN IMMEDIATE")
-            owned = conn.execute(
-                "UPDATE occurrences SET state='failed',error=?,code=?,next_attempt_at=?,"
-                "lease_owner=NULL,lease_expires_at=NULL WHERE occurrence_id=? "
-                "AND lease_generation=? AND state='running'",
-                [
-                    message,
-                    code,
-                    None if retry_at is None else _stamp(retry_at),
-                    lease.occurrence_id,
-                    lease.generation,
-                ],
-            ).rowcount
-            if owned != 1:
+            if not leases.fail(conn, lease, now, message, "timeout", code, retry_at, watchdog=True):
                 self._lost.set()
                 return
-            conn.execute(
-                "UPDATE occurrence_attempts SET state='failed',finished_at=?,error=?,"
-                "code='timeout' WHERE occurrence_id=? AND attempt=? AND state='running'",
-                [_stamp(now), message, lease.occurrence_id, lease.attempt],
-            )
             # Sent below from this (heartbeat) thread, not through the main
             # thread's queue, which the job may still be using.
             key = self._record_notice(
@@ -1284,17 +1189,7 @@ class Scheduler:
                 if not self._timed_out.is_set()
                 else f"attempt {lease.attempt} of {key} timed out; its lease was released"
             )
-        # A takeover can also occur between the renewal and this update.
-        with self.journal._connect() as conn:
-            written = conn.execute(
-                "UPDATE occurrences SET stage=?,snapshot_id=COALESCE(?,snapshot_id) "
-                "WHERE occurrence_id=? AND lease_generation=? AND state='running'",
-                [stage, snapshot_id, key, lease.generation],
-            ).rowcount
-            if written != 1:
-                raise LeaseLostError(
-                    f"lease on {key} (attempt {lease.attempt}) was taken over by another worker"
-                )
+        leases.checkpoint(self.journal, lease, stage, snapshot_id)
 
     # -- recording -----------------------------------------------------------
 
@@ -1304,37 +1199,12 @@ class Scheduler:
         The notice is stored in the same transaction as the result, and sent
         after commit.
         """
-        state = str(outcome["state"])
-        code = outcome.get("code")
-        # An alert's safe message stays in status, on the occurrence and attempt.
-        error = outcome.get("error") if state == "alert" else None
-        finished = _stamp(self._now())
+        now = self._now()
         with self.journal._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            owned = conn.execute(
-                "UPDATE occurrences SET state=?,stage='complete',result=?,error=?,code=?,"
-                "lease_owner=NULL,lease_expires_at=NULL WHERE occurrence_id=? "
-                "AND lease_generation=? AND state='running'",
-                [state, json.dumps(outcome), error, code, lease.occurrence_id, lease.generation],
-            ).rowcount
-            if owned != 1:
-                conn.execute(
-                    "UPDATE occurrence_attempts SET state='failed',finished_at=?,error=?,"
-                    "code='lease_lost' WHERE occurrence_id=? AND attempt=? AND state='running'",
-                    [
-                        finished,
-                        "lease lost before the result was recorded",
-                        lease.occurrence_id,
-                        lease.attempt,
-                    ],
-                )
+            if not leases.finish(conn, lease, outcome, now):
                 return False
-            conn.execute(
-                "UPDATE occurrence_attempts SET state=?,finished_at=?,code=?,error=? WHERE "
-                "occurrence_id=? AND attempt=?",
-                [state, finished, code, error, lease.occurrence_id, lease.attempt],
-            )
-            if state == "succeeded" and isinstance(spec, ScheduleSpec):
+            if str(outcome["state"]) == "succeeded" and isinstance(spec, ScheduleSpec):
                 labelled = outcome.get("labelled_rows")
                 stored = (
                     None
@@ -1372,29 +1242,9 @@ class Scheduler:
         recorded: RetrainingCode = "attempts_exhausted" if exhausted else code
         with self.journal._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            owned = (
-                conn.execute(
-                    "UPDATE occurrences SET state='failed',error=?,code=?,next_attempt_at=?,"
-                    "lease_owner=NULL,lease_expires_at=NULL WHERE occurrence_id=? "
-                    "AND lease_generation=? AND state='running'",
-                    [
-                        message,
-                        recorded,
-                        None if retry_at is None else _stamp(retry_at),
-                        lease.occurrence_id,
-                        lease.generation,
-                    ],
-                ).rowcount
-                == 1
-            )
+            owned = leases.fail(conn, lease, now, message, code, recorded, retry_at)
             if not owned:
-                # Another worker owns the job now; this worker reports and stops.
-                code, recorded, retry_at, exhausted = "lease_lost", "lease_lost", None, True
-            conn.execute(
-                "UPDATE occurrence_attempts SET state='failed',finished_at=?,error=?,code=? "
-                "WHERE occurrence_id=? AND attempt=? AND state='running'",
-                [_stamp(now), message, code, lease.occurrence_id, lease.attempt],
-            )
+                recorded, retry_at, exhausted = "lease_lost", None, True
             key = self._record_notice(
                 conn,
                 RetrainingNotice(
