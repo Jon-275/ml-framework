@@ -9,7 +9,7 @@ from ml_adapters import SnapshotStore
 from ml_adapters.registry import ReleaseRegistry
 from ml_adapters.serving_forecasts import ServingForecastStore
 from ml_contracts import ForecastEvaluationRecord, RetrainingConfig
-from ml_delivery import releases
+from ml_delivery import releases, serving
 from ml_delivery.demo import demo_model, demo_policy, prepare_demo
 from ml_delivery.forecast_demo import forecast_model, forecast_policy, synthetic_panel
 from ml_delivery.forecast_runner import run_forecast
@@ -203,6 +203,7 @@ def test_frozen_population_and_unspent_request(
             frame.replace({"meter-002": "alien"}),
             pd.concat([frame, frame[frame.series_id == "meter-000"].assign(series_id="extra")]),
             frame.drop(index=2),
+            frame.assign(model_time=frame.model_time - timedelta(minutes=5)),
         )
     ):
         changed = freeze_public(tmp_path, spec, bad, {"bad": i}, cutoff)["database_snapshot"]
@@ -213,6 +214,21 @@ def test_frozen_population_and_unspent_request(
     with ReleaseRegistry(tmp_path / "control.sqlite").journal._connect() as db:
         assert not db.execute("SELECT * FROM scoring_pins WHERE run_id='recover'").fetchall()
     args = (tmp_path, model.model_id, snap, "recover")
+
+    def shifted(
+        bundle: ForecastArtifact, origin: pd.Timestamp, horizon: int
+    ) -> tuple[pd.DataFrame, int]:
+        """Return a grid with plausible row counts but the wrong target clock."""
+        result, index = frozen_forecast(bundle, origin, horizon)
+        return result.assign(ds=result.ds + timedelta(minutes=7)), index
+
+    with monkeypatch.context() as patch:
+        patch.setattr(serving, "frozen_forecast", shifted)
+        with pytest.raises(ValueError, match="grid"):
+            score_active(*args)
+    with duckdb.connect(str(tmp_path / "analytics.duckdb"), read_only=True) as conn:
+        for table in ("serving_forecast_rows", "serving_forecast_sets"):
+            assert conn.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,)
     valid = score_active(*args)
     assert valid.prediction_rows == 48 and score_active(*args) == valid
     store = ServingForecastStore(tmp_path / "analytics.duckdb")
