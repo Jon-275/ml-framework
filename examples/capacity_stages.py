@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import io
 import json
 import math
 import os
@@ -11,6 +12,7 @@ import resource
 import subprocess
 import sys
 import warnings
+from contextlib import closing
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -18,7 +20,10 @@ from time import perf_counter_ns
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+import pandas as pd
+from ml_adapters.duckdb_store import connect_duckdb
 from ml_contracts import canonical_digest
+from ml_contracts.sqlite import connect_sqlite
 
 from examples.capacity_alternatives import bounded_signature, chunked_csv
 from examples.capacity_profiles import (
@@ -201,11 +206,155 @@ def measure(root: Path, rows: int, name: str, width: int, mode: str = "serial") 
     )
 
 
+@dataclass(frozen=True)
+class StorageSample:
+    """Wall clocks include binding verification. OS counters cover this worker only."""
+
+    source: str
+    digest: str
+    edges: int
+    evaluated: int
+    loss: float
+    fixture_ms: float
+    freeze_ms: float
+    cold_ms: float
+    warm_ms: float
+    validate_ms: float
+    fit_ms: float
+    predict_ms: float
+    compare_ms: float
+    search_ms: float
+    write_ms: float
+    retry_ms: float
+    cpu_ms: float
+    durable_bytes: int
+    scratch_bytes: int
+    input_blocks: int
+    output_blocks: int
+
+
+def _materialize(root: Path, mode: str, frame: pd.DataFrame) -> None:
+    """Persist indexed transactions, a local analytical relation or two immutable shards."""
+    if mode == "csv":
+        return
+    if mode == "sqlite":
+        with closing(connect_sqlite(root / "points.sqlite")) as db, db:
+            frame.to_sql("points", db, index=False)
+            db.execute("CREATE UNIQUE INDEX by_key ON points(k0)")
+    elif mode == "duckdb":
+        with connect_duckdb(root / "points.duckdb") as duck:
+            duck.register("staged", frame)
+            duck.execute("CREATE TABLE points AS SELECT * FROM staged")
+    elif mode == "parquet":
+        for i in range(2):
+            frame.iloc[i::2].to_parquet(root / f"{i}.parquet", index=False)
+    else:
+        raise ValueError("unknown storage")
+
+
+def verified_read(root: Path, mode: str, source: str) -> NDArray[np.float64]:
+    """Match a pinned CSV before and after reading a full derived representation."""
+    original = (root / "source.csv").read_bytes()
+    if hashlib.sha256(original).hexdigest() != source:
+        raise ValueError("source revision")
+    expected = pd.read_csv(io.BytesIO(original), dtype="float64")
+    if mode == "csv":
+        frame = expected
+    elif mode == "sqlite":
+        with closing(connect_sqlite(root / "points.sqlite", read_only=True)) as db:
+            frame = pd.read_sql_query("SELECT * FROM points ORDER BY k0", db)
+    elif mode == "duckdb":
+        with connect_duckdb(root / "points.duckdb", read_only=True) as db:
+            frame = db.execute("SELECT * FROM points ORDER BY k0").fetchdf()
+    elif mode == "parquet":
+        frame = pd.concat(pd.read_parquet(root / f"{i}.parquet") for i in range(2)).sort_values(
+            "k0"
+        )
+    else:
+        raise ValueError("unknown storage")
+    if (
+        not frame.reset_index(drop=True).equals(expected)
+        or (root / "source.csv").read_bytes() != original
+    ):
+        raise ValueError("derived data or revision changed")
+    return np.ascontiguousarray(frame.to_numpy(), dtype=np.float64)
+
+
+def storage_sample(root: Path, rows: int, name: str, width: int, mode: str) -> StorageSample:
+    """Measure one isolated synthetic source, verified fit and indexed eligibility workload."""
+    start = perf_counter_ns()
+    csv_path = root / "source.csv"
+    with csv_path.open("x", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(f"k{n}" for n in range(width + 4))
+        writer.writerows(training_rows(name, rows, width))
+    pin = hashlib.sha256(csv_path.read_bytes()).hexdigest()
+    prepared = perf_counter_ns()
+    _materialize(root, mode, pd.read_csv(csv_path, dtype="float64"))
+    frozen = perf_counter_ns()
+    data = verified_read(root, mode, pin)
+    cold = perf_counter_ns()
+    warm = verified_read(root, mode, pin)
+    fetched = perf_counter_ns()
+    if (
+        not np.array_equal(data, warm, equal_nan=True)
+        or data.shape != (rows, width + 4)
+        or not np.array_equal(data[:, 0], np.arange(rows))
+    ):
+        raise ValueError("cache mismatch")
+    del warm
+    validated = perf_counter_ns()
+    model = fit(name, data)
+    fitted = perf_counter_ns()
+    predictions = score(name, model, data)
+    predicted = perf_counter_ns()
+    digest, loss = summarize(name, data, predictions)
+    compared = perf_counter_ns()
+    # Ten disjoint regional pools. The 100-seller rule never uses realized labels.
+    pools = {j: tuple(range(j, 100, 10)) for j in range(10)}
+    units = data[-len(predictions) :, 2].astype(int)
+    edges = sum(len(pools[int(x) % 10]) for x in units)
+    if edges != 10 * len(predictions):
+        raise ValueError("eligibility accounting")
+    searched = perf_counter_ns()
+    receipt = root / "receipt"
+    save(receipt, digest)
+    written = perf_counter_ns()
+    retry(receipt, digest)
+    end = perf_counter_ns()
+    usage = resource.getrusage(resource.RUSAGE_SELF)
+    return StorageSample(
+        pin,
+        digest,
+        edges,
+        len(predictions),
+        loss,
+        _ms(prepared, start),
+        _ms(frozen, prepared),
+        _ms(cold, frozen),
+        _ms(fetched, cold),
+        _ms(validated, fetched),
+        _ms(fitted, validated),
+        _ms(predicted, fitted),
+        _ms(compared, predicted),
+        _ms(searched, compared),
+        _ms(written, searched),
+        _ms(end, written),
+        (usage.ru_utime + usage.ru_stime) * 1000,
+        sum(p.stat().st_size for p in root.iterdir() if p.is_file()),
+        data.nbytes + predictions.nbytes,
+        usage.ru_inblock,
+        usage.ru_oublock,
+    )
+
+
 def worker() -> None:
     """Report one sample. The parent owns cleanup even after a timeout."""
     rows, name, width, mode, repeat, root = sys.argv[1:]
-    sample: Sample | Recovery
-    if name == "binary":
+    sample: Sample | Recovery | StorageSample
+    if mode in ("csv", "sqlite", "duckdb", "parquet"):
+        sample = storage_sample(Path(root), int(rows), name, int(width), mode)
+    elif name == "binary":
         from examples.recovery_profile import profile
 
         sample = profile(Path(root), int(rows), int(repeat), int(mode == "interrupted"))
@@ -218,9 +367,9 @@ def worker() -> None:
 
 def run(destination: Path, study: str = "stages") -> None:
     """Append launch and parity failures to a new CSV and stop at the first problem."""
-    if study not in ("stages", "alternatives", "recovery"):
+    if study not in ("stages", "alternatives", "recovery", "storage"):
         raise ValueError("unknown capacity study")
-    schema = Recovery if study == "recovery" else Sample
+    schema = StorageSample if study == "storage" else Recovery if study == "recovery" else Sample
     header = [
         "repeat",
         "rows",

@@ -5,6 +5,7 @@ import resource
 import sqlite3
 import sys
 from contextlib import closing
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from shutil import copytree
@@ -44,6 +45,51 @@ COLUMNS = (
 def _ms(start: int) -> float:
     """Include scheduler and operating system waits in wall time."""
     return (perf_counter_ns() - start) / 1_000_000
+
+
+@dataclass(frozen=True)
+class Checkpoint:
+    """A local reader pinned a WAL frame and prevented a stopped copy."""
+
+    blocked: bool
+    wait_ms: float
+    committed: tuple[str, ...]
+
+
+def checkpoint_drill(path: Path) -> Checkpoint:
+    """Exercise a checkpoint conflict and abandoned transaction in a new sandbox database."""
+    try:
+        path.touch(exist_ok=False)
+    except FileExistsError:
+        raise ValueError("refusing existing checkpoint workspace") from None
+    with closing(connect_sqlite(path, timeout=0.05)) as writer:
+        with writer:
+            writer.execute("CREATE TABLE checkpoint_probe(value TEXT PRIMARY KEY)")
+        with closing(connect_sqlite(path, read_only=True)) as reader:
+            reader.execute("BEGIN")
+            if reader.execute("SELECT * FROM checkpoint_probe").fetchall():
+                raise ValueError("unexpected initial reader")
+            with writer:
+                writer.execute("INSERT INTO checkpoint_probe VALUES('accepted')")
+            begin = perf_counter_ns()
+            busy, frames, flushed = writer.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+            wait = _ms(begin)
+            if (
+                busy != 1
+                or not frames > flushed
+                or reader.execute("SELECT * FROM checkpoint_probe").fetchall()
+            ):
+                raise ValueError("checkpoint conflict not observed")
+        writer.execute("BEGIN IMMEDIATE")
+        writer.execute("INSERT INTO checkpoint_probe VALUES('interrupted')")
+        # Closing without commit must abandon the pending change.
+    with closing(connect_sqlite(path)) as control:
+        if control.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone() != (0, 0, 0):
+            raise ValueError("checkpoint remains blocked")
+        rows = tuple(r[0] for r in control.execute("SELECT value FROM checkpoint_probe"))
+        if rows != ("accepted",):
+            raise ValueError("incomplete recovery")
+    return Checkpoint(True, wait, rows)
 
 
 def _pressure(path: Path) -> float:
@@ -270,6 +316,8 @@ def _measure(
         pin = Receipt(RUN, 1, saved_run(path, RUN).binding, result.digest())
         queue: list[float] = []
         wait = _pressure(path) if degraded else 0.0
+        if degraded and parent is not None:
+            wait += checkpoint_drill(root.with_name("checkpoint.sqlite")).wait_ms
         if parent is None:
             key = _job(root, degraded)
         else:

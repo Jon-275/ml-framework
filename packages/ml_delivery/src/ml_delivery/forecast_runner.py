@@ -34,13 +34,12 @@ from ml_framework.forecasting import (
     BacktestPlan,
     BacktestResult,
     ForecastArtifact,
-    forecast_rows_digest,
     rolling_backtest,
 )
 
 from .execution import Execution
 from .promotion_evidence import forecast_gain
-from .runner import RunIdentity, runtime_digest
+from .runner import RunIdentity, _cached_rows_match, _verify_cached_artifacts, runtime_digest
 
 
 class ForecastRunResult(Contract):
@@ -286,12 +285,12 @@ def run_forecast(
         attempt = execution.start
         if attempt.cached_json is not None:
             previous = ForecastRunResult.model_validate_json(attempt.cached_json)
-            artifacts.verify(previous.candidate.artifact_sha256)
-            artifacts.verify(previous.baseline.artifact_sha256)
+            _verify_cached_artifacts(
+                artifacts, previous.candidate.artifact_sha256, previous.baseline.artifact_sha256
+            )
             rows = outputs.read(previous.model_id, previous.model_version, previous.run_id)
-            if (
-                len(rows) != previous.prediction_rows
-                or forecast_rows_digest(rows) != previous.prediction_digest
+            if not _cached_rows_match(
+                outputs, rows, previous.prediction_rows, previous.prediction_digest
             ):
                 raise ValueError("cached forecast rows do not match evidence")
             return previous

@@ -124,3 +124,54 @@ def test_legacy_ranking_receipts(tmp_path: Path) -> None:
     assert key == "81062cb7e2583ecbfa8d26e7c40cda8649c5a9a8bc0bc670dfacab34238046eb"
     result = review(tmp_path, key, LABELS, observed_through=END)
     assert result.digest() == "7358410f6c9561138cb8ab51c51da0fcfbddd58ea23a0dab5c794ffc6893372c"
+
+
+def test_segmented_windows_retain_unscored_and_repeat_controls() -> None:
+    from examples.replay_opportunities import synthetic_windows
+
+    result = synthetic_windows()
+    assert result["authorized"] is False
+    for endpoint in ("conversion", "renewal", "churn"):
+        first, second, late = result[endpoint]
+        assert first["scored"] == 4 and first["unscored"] == 1
+        assert first["selection"]["overlap"] == 1
+        assert first["selection"]["candidate"]["precision"] == 1
+        assert first["selection"]["reference"]["precision"] == 0.5
+        assert first["selection"]["candidate"]["brier"] > first["selection"]["reference"]["brier"]
+        assert second["repeated"] == 2 and second["inactive"] == 1
+        assert first["selection"]["segments"]["unmapped"]["unscored"] == 1
+        assert late["selection"] is None and late["withheld"] == 4
+        assert first["signed_close"] == (20000 if endpoint == "churn" else 30000)
+        assert first["stage_weighted"] == 25000
+        assert first["last_close"] == (24000 if endpoint == "churn" else 26000)
+
+
+@pytest.mark.parametrize("week", range(3))
+def test_churn_is_the_complement_of_renewal(week: int) -> None:
+    from examples.replay_opportunities import synthetic_panel
+
+    day, renewal = synthetic_panel("renewal", week)
+    mirror, churn = synthetic_panel("churn", week)
+    assert day == mirror
+    for left, right in zip(renewal, churn, strict=True):
+        assert left.key == right.key and left.event != right.event
+        assert left.reference + right.reference == pytest.approx(1)
+        if left.candidate is None:
+            assert right.candidate is None
+        else:
+            assert right.candidate is not None
+            assert left.candidate + right.candidate == pytest.approx(1)
+
+
+def test_segments_only_count_actual_selections() -> None:
+    from examples.replay_opportunities import synthetic_windows
+
+    for endpoint in ("conversion", "renewal", "churn"):
+        for window in synthetic_windows()[endpoint][:2]:
+            report = window["selection"]
+            for side in ("reference", "candidate"):
+                parts = [s["methods"][side] for s in report["segments"].values()]
+                selected = [k for part in parts for k in part["keys"]]
+                assert sorted(selected) == sorted(report[side]["keys"])
+                assert sum(part["hits"] for part in parts) == report[side]["hits"]
+                assert sum(n for part in parts for _, n, _ in part["calibration"]) == 4

@@ -296,3 +296,79 @@ def test_exact_match_bands_are_distinct_from_masks() -> None:
         for stat in (metrics.naive, metrics.seasonal, metrics.drift):
             assert stat.hits == stat.count == count
             assert stat.coverage == 1 and stat.mae == stat.bias == 0
+
+
+def test_rolling_choice_is_fixed_before_the_last_window() -> None:
+    development, final = temporal_review(HISTORY)
+    assert [x.target for x in development.periods] == ["P6", "P8"]
+    assert [x.target for x in final.periods] == ["P10", "P11"]
+    check_group(development.total, [0, 2], (5, 10))
+    check_group(final.total, [4, 5], (5, 10))
+    assert final.horizons[0].metrics is not None
+    assert final.horizons[0].metrics.drift.mae == 3
+    changed = fp.CloseHistory(
+        source_revision="perturbed",
+        closes=tuple(
+            c.model_copy(
+                update={
+                    "amounts": tuple(
+                        a.model_copy(update={"value": a.value + 500}) for a in c.amounts
+                    )
+                }
+            )
+            if c.period in ("P10", "P11")
+            else c
+            for c in HISTORY.closes
+        ),
+    )
+    earlier, later = temporal_review(changed)
+    assert earlier == development
+    assert later.total != final.total
+    assert later.identities[0].forecast_digest == final.identities[0].forecast_digest
+
+
+def temporal_review(history: fp.CloseHistory) -> tuple[fh.HorizonReport, fh.HorizonReport]:
+    """Use only mature horizon-one errors to choose the method before the last issue."""
+    decision = PLAN.origins[-1].issued_at
+    available = fp.CloseHistory(
+        source_revision="at-decision",
+        closes=tuple(c for c in history.closes if c.known_at <= decision),
+    )
+    # P9 is not signed yet. Use the same horizon at both development origins.
+    assert {c.period for c in available.closes} == {f"P{i}" for i in range(1, 9)}
+    earlier = PLAN.model_copy(update={"origins": PLAN.origins[:2], "horizon": 1})
+    rolling = fh.report_horizons(
+        CALENDAR, available, earlier, cutoff=decision, revisions=("v5", "v7"), half_widths=(5,)
+    )
+    metrics = rolling.total.metrics
+    assert metrics is not None
+    losses = {name: getattr(metrics, name).mae for name in ("naive", "seasonal", "drift")}
+    chosen = min(losses, key=losses.__getitem__)
+    assert chosen == "drift" and losses[chosen] == Q(67, 12)
+    final = fh.report_horizons(
+        CALENDAR,
+        history,
+        PLAN.model_copy(update={"origins": PLAN.origins[-1:]}),
+        cutoff=CUTOFF,
+        revisions=PINS[-2:],
+        half_widths=(5, 10),
+    )
+    assert final.horizons[0].metrics is not None
+    assert getattr(final.horizons[0].metrics, chosen).count == 2
+    return rolling, final
+
+
+def test_final_window_must_be_disjoint_from_rolling_targets() -> None:
+    issue = PLAN.origins[-1].model_copy(
+        update={"issued_at": DATES[8] - DAY, "training_end": "P7", "first_target": "P9"}
+    )
+    overlap = PLAN.model_copy(update={"origins": (*PLAN.origins[:2], issue)})
+    with pytest.raises(ValueError, match="non-overlapping"):
+        fh.report_horizons(
+            CALENDAR,
+            HISTORY,
+            overlap,
+            cutoff=CUTOFF,
+            revisions=(*PINS[:4], "v8", "v9"),
+            half_widths=(5, 10),
+        )
