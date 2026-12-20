@@ -241,3 +241,46 @@ def test_exact_group_harm_before_display_rounding() -> None:
         )
         review = review_groups(plan, rows, policy, policy.digest(), pin, looks=1)
         assert ("small harm exceeds limit" in review.blockers) == blocked
+
+
+@pytest.mark.parametrize("size", [4, 6])
+@pytest.mark.parametrize("independent", [True, False])
+def test_positive_aggregate_keeps_all_group_refusals(size: int, independent: bool) -> None:
+    """Check harmed groups and unknown independence together, including a sparse group."""
+    from ml_framework.group_assessment import GroupPolicy, review_groups
+    from ml_framework.monitoring import Observation, Outcome, summarize
+
+    plan, rows = group_case(size)
+    policy = GroupPolicy(
+        plan_digest=plan.digest(), independent=independent, limits=(("small", 0.0), ("large", 0.0))
+    )
+    pin = policy.digest()
+    result = compare(plan, rows)
+    report = review_groups(plan, rows, policy, pin, result.digest(), looks=1)
+    expected = {"small harm exceeds limit"}
+    if size < 5:
+        expected.update(("insufficient group small", "small insufficient units"))
+    if not independent:
+        expected.update(("small independence unconfirmed", "large independence unconfirmed"))
+    assert set(report.blockers) == expected
+    assert result.lower_95 > 0 and result.gain == pytest.approx(0.25 - size / 60)
+    assert report.report.groups[-1].gain == -0.75
+    scores = tuple(
+        Observation(key=r.key, scored_at=m.cutoff, score=r.candidate, mature_at=m.mature_at)
+        for m, r in zip(plan.population, rows, strict=True)
+    )
+    labels = tuple(
+        Outcome(key=r.key, scored_at=m.cutoff, actual=int(r.actual), recorded_at=m.mature_at)
+        for m, r in zip(plan.population, rows, strict=True)
+    )
+    curve = summarize(scores, labels[::-1], as_of=plan.evaluation_time)
+    assert curve.matched == curve.current == 60 and curve.missing == curve.immature == 0
+    assert curve.brier == size / 60
+    assert [band.matched for band in curve.bands] == [30, 0, 0, 0, 30]
+    assert [band.observed_rate for band in curve.bands] == [
+        size / 60,
+        None,
+        None,
+        None,
+        1 - size / 60,
+    ]

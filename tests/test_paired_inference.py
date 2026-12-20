@@ -124,3 +124,48 @@ def test_registered_forecast_outcomes_and_denominators() -> None:
             assert r["supported_rate"][0] == r["recommended"] / r["supported"]
         else:
             assert r["supported_rate"] is None
+
+
+def test_unequal_history_uses_one_spent_audit_cohort(tmp_path: Path) -> None:
+    """Neither a favorable weighting nor a changed reference can replace a failed audit."""
+    from ml_delivery import assessment as audit
+    from ml_framework.evidence import frozen_panel
+    from scripts import check_repeated_measures as study
+
+    plan, rows = study.fixture()
+    plan_id = audit.freeze(tmp_path, plan)
+    assert plan_id == study.PLAN
+    for proposed in ((("mae", "row"),), (("mae", "entity"), ("mae", "row"))):
+        with pytest.raises(ValueError, match="one primary"):
+            frozen_panel(
+                plan,
+                rows,
+                expected_plan=study.PLAN,
+                expected_panel=study.PANEL,
+                primary_endpoints=proposed,
+            )
+    ordered = frozen_panel(
+        plan,
+        rows[::-1],
+        expected_plan=study.PLAN,
+        expected_panel=study.PANEL,
+        primary_endpoints=(("mae", "entity"),),
+    )
+    result = audit.evaluate(tmp_path, plan_id, ordered)
+    assert result.panel_digest == study.PANEL
+    assert result.blockers == ("insufficient group absent", "gain not established")
+    assert result.rows == len(plan.population) == 110 and result.units == 11
+    assert result.groups == (("absent", 0), ("all", 11))
+    row = study.promotion(plan, ordered)
+    assert result.gain == pytest.approx(-19 / 11, abs=1e-12)
+    assert row.gain == pytest.approx(80 / 110, abs=1e-12)
+    assert result.lower_95 == row.lower_bound == -2
+
+    changed = audit.freeze(tmp_path, plan.model_copy(update={"reference_digest": "e" * 64}))
+    assert changed != plan_id
+    for identity in (plan_id, changed):
+        with pytest.raises(ValueError, match="already consumed"):
+            audit.evaluate(tmp_path, identity, rows)
+    assert audit.recover(tmp_path, plan_id) == result
+    summary = f"| {result.rows} | {result.units} | −19/11 | +80/110 | −2 | Withheld |"
+    assert summary in GUIDE.read_text().splitlines()
