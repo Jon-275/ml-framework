@@ -620,3 +620,15 @@ def test_external_parquet_requires_declared_physical_columns(tmp_path: Path) -> 
         list(parquet.batches(LEDGER, batch_size=2))
     indexed.to_parquet(parquet.path, index=False)
     pd.testing.assert_frame_equal(parquet.read(LEDGER), source)
+
+
+@pytest.mark.parametrize("source", ["parquet", "sql"])
+def test_schema_before_empty_stream(tmp_path: Path, source: str) -> None:
+    sql = DuckDBSource(tmp_path / "ledger.db", "ledger")
+    parquet = FileSource(tmp_path / "ledger.parquet")
+    with connect_duckdb(sql.database) as db:
+        db.execute("CREATE TABLE ledger(unexpected BIGINT)")
+        db.execute("COPY ledger TO ? (FORMAT PARQUET)", [str(parquet.path)])
+    adapter = sql if source == "sql" else parquet
+    with pytest.raises(ValueError, match="batch read failed"):
+        list(adapter.batches(LEDGER, batch_size=2))

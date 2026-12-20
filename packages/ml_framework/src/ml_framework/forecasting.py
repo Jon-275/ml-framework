@@ -129,17 +129,33 @@ def _checked_predictions(model: Forecaster, expected: pd.DataFrame, horizon: int
     return joined
 
 
-def rolling_backtest(
-    frame: pd.DataFrame,
-    dataset: DatasetSpec,
+def forecast_window(
+    panel: pd.DataFrame,
+    grid: pd.DatetimeIndex,
+    train_end: int,
     forecast: ForecastSpec,
-    algorithm: AlgorithmSpec,
-    baseline: AlgorithmSpec,
     plan: BacktestPlan,
-) -> BacktestResult:
-    # Validate capabilities/parameters before any fit. Each fold gets a fresh instance.
-    make_forecaster(algorithm, forecast)
-    make_forecaster(baseline, forecast)
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.Timestamp, dict[str, float]]:
+    """Reconstruct a fold without fitting or consulting model predictions."""
+    season = forecast.seasonal_periods[0] if forecast.seasonal_periods else 1
+    training_grid = grid[max(0, train_end - plan.training_window) : train_end]
+    target_grid = grid[train_end : train_end + forecast.horizon]
+    train = panel[panel.ds.isin(training_grid)].copy()
+    expected = panel[panel.ds.isin(target_grid)].copy()
+    cutoff = training_grid[-1]
+    scales = {}
+    for name, group in train.groupby("unique_id", sort=True):
+        y = group.y.to_numpy(dtype=float)
+        scales[str(name)] = float(np.mean(np.abs(y[season:] - y[:-season])))
+    if any(scale <= 0 or not np.isfinite(scale) for scale in scales.values()):
+        raise ValueError("MASE scale became zero on the fixed evaluation cohort")
+    return train, expected, cutoff, scales
+
+
+def backtest_windows(
+    frame: pd.DataFrame, dataset: DatasetSpec, forecast: ForecastSpec, plan: BacktestPlan
+) -> tuple[pd.DataFrame, pd.DatetimeIndex, list[int], tuple[str, ...]]:
+    """Resolve the fixed training cohort, calendar, target starts and excluded series."""
     panel = panel_from_dataset(frame, dataset, forecast)
     grid = validate_grid(panel, forecast)
     season = forecast.seasonal_periods[0] if forecast.seasonal_periods else 1
@@ -162,19 +178,48 @@ def rolling_backtest(
     if not included:
         raise ValueError("all series have zero MASE scale in first-origin training history")
     panel = panel[panel.unique_id.isin(included)].copy()
+    return panel, grid, fold_ends, excluded
+
+
+def forecast_panel_digest(
+    rows: pd.DataFrame,
+    dataset: DatasetSpec,
+    forecast: ForecastSpec,
+    plan: BacktestPlan,
+    excluded: tuple[str, ...],
+) -> str:
+    """Bind the exact scored observations, in origin, series and target order."""
+    # Same panel identity for every candidate; includes origins, actual targets,
+    # scale policy and expected keys. Predictions are deliberately excluded.
+    identities = rows.drop(columns=["prediction", "baseline"])
+    panel_hash = hashlib.sha256(b"ml-forecast-panel-v1\n" + forecast.digest().encode() + b"\n")
+    for row in identities.itertuples(index=False, name=None):
+        panel_hash.update(row_key(row).encode() + b"\n")
+    return canonical_digest(
+        {
+            "panel": panel_hash.hexdigest(),
+            "plan": plan.digest(),
+            "excluded": list(excluded),
+            "dataset": dataset.digest(),
+        }
+    )
+
+
+def rolling_backtest(
+    frame: pd.DataFrame,
+    dataset: DatasetSpec,
+    forecast: ForecastSpec,
+    algorithm: AlgorithmSpec,
+    baseline: AlgorithmSpec,
+    plan: BacktestPlan,
+) -> BacktestResult:
+    # Validate capabilities/parameters before any fit. Each fold gets a fresh instance.
+    make_forecaster(algorithm, forecast)
+    make_forecaster(baseline, forecast)
+    panel, grid, fold_ends, excluded = backtest_windows(frame, dataset, forecast, plan)
     outputs, models, baselines, cutoffs, training_counts = [], [], [], [], []
     for train_end in fold_ends:
-        training_grid = grid[max(0, train_end - plan.training_window) : train_end]
-        target_grid = grid[train_end : train_end + forecast.horizon]
-        train = panel[panel.ds.isin(training_grid)].copy()
-        expected = panel[panel.ds.isin(target_grid)].copy()
-        cutoff = training_grid[-1]
-        scales = {}
-        for name, group in train.groupby("unique_id", sort=True):
-            y = group.y.to_numpy(dtype=float)
-            scales[str(name)] = float(np.mean(np.abs(y[season:] - y[:-season])))
-        if any(scale <= 0 or not np.isfinite(scale) for scale in scales.values()):
-            raise ValueError("MASE scale became zero on the fixed evaluation cohort")
+        train, expected, cutoff, scales = forecast_window(panel, grid, train_end, forecast, plan)
         model, reference = make_forecaster(algorithm, forecast), make_forecaster(baseline, forecast)
         model.fit(train)
         reference.fit(train)
@@ -211,27 +256,15 @@ def rolling_backtest(
         training_counts.append(len(train))
     rows = pd.concat(outputs, ignore_index=True)
     forecast_rows_digest(rows)
-    # Same panel identity for every candidate; includes origins, actual targets,
-    # scale policy and expected keys. Predictions are deliberately excluded.
-    identities = rows.drop(columns=["prediction", "baseline"])
-    panel_hash = hashlib.sha256(b"ml-forecast-panel-v1\n" + forecast.digest().encode() + b"\n")
-    for row in identities.itertuples(index=False, name=None):
-        panel_hash.update(row_key(row).encode() + b"\n")
-    panel_digest = canonical_digest(
-        {
-            "panel": panel_hash.hexdigest(),
-            "plan": plan.digest(),
-            "excluded": list(excluded),
-            "dataset": dataset.digest(),
-        }
-    )
+    panel_digest = forecast_panel_digest(rows, dataset, forecast, plan, excluded)
+    end, series = len(grid) - plan.audit_steps, len(excluded) + panel.unique_id.nunique()
     return BacktestResult(
         rows,
         ForecastArtifact(algorithm, forecast, tuple(cutoffs), tuple(models)),
         ForecastArtifact(baseline, forecast, tuple(cutoffs), tuple(baselines)),
         excluded,
         panel_digest,
-        end * len(initial_scales),
-        plan.audit_steps * len(initial_scales),
+        end * series,
+        plan.audit_steps * series,
         tuple(training_counts),
     )

@@ -27,22 +27,31 @@ DEPS = {
 
 def test_release_graph() -> None:
     """An optional extra must not select a different internal generation."""
-    assert tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"] == "1.1.0"
+    assert tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"] == "1.1.1"
     lock = tomllib.loads((ROOT / "uv.lock").read_text())["package"]
     assert {p["name"]: p["version"] for p in lock if p["name"] in DEPS} == dict.fromkeys(
-        DEPS, "1.1.0"
+        DEPS, "1.1.1"
     )
     for package, expected in DEPS.items():
-        assert md.version(package) == "1.1.0"
+        assert md.version(package) == "1.1.1"
         deps = [Requirement(line) for line in md.requires(package) or ()]
         internal = [d for d in deps if d.name.startswith("ml-")]
         assert len(internal) == len(expected)
         assert set(internal) == {
-            Requirement(line.replace(";", "==1.1.0;") if ";" in line else line + "==1.1.0")
+            Requirement(line.replace(";", "==1.1.1;") if ";" in line else line + "==1.1.1")
             for line in expected
         }
         for dep in internal:
-            for other in ("0.1.1", "0.2.0.dev0", "1.0.0rc1", "1.0.0", "1.0.1", "1.1.0rc1", "1.1.1"):
+            for other in (
+                "0.1.1",
+                "0.2.0.dev0",
+                "1.0.0rc1",
+                "1.0.0",
+                "1.0.1",
+                "1.1.0",
+                "1.1.1rc1",
+                "1.1.2",
+            ):
                 assert not dep.specifier.contains(other, prereleases=True)
 
 
@@ -150,7 +159,7 @@ def test_rehearsal_uses_only_selected_generation(
         patch.object(stable, "verify", return_value=selected),
         patch.object(q, "prepare") as stage,
         patch.object(q, "install", side_effect=install),
-        patch.object(q, "walks", return_value="1,1,1"),
+        patch.object(q, "walks", return_value="1.1.2"),
         patch.object(q, "run", side_effect=audit),
         patch.object(q, "trials", return_value=["mock"]),
     ):

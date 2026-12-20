@@ -79,6 +79,8 @@ on local files and databases. Plan for one modeling job at a time.
 Use the five packages together. The [1.x support and recovery policy](docs/roadmap/stable.md)
 covers one trusted local operator.
 
+Read the [local integrity patch record](docs/roadmap/releases/1.1.1.md) for candidate checks and migration risks.
+
 ```sh
 uv run --locked python -m pytest -q -m 'not network'
 uv run --locked python scripts/export_schemas.py --check

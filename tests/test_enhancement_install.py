@@ -26,7 +26,7 @@ def test_exact_constraints() -> None:
 @pytest.mark.parametrize("other", ["1.0.0", "1.1.0rc1"])
 def test_qualified_file_set(tmp_path: Path, other: str) -> None:
     """Only a complete stable set and its independently retained revision qualify."""
-    assert check.VERSION == "1.1.0"
+    assert check.VERSION == "1.1.1"
     for directory in ("direct", "rebuilt"):
         folder = tmp_path / directory
         folder.mkdir()

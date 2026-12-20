@@ -10,7 +10,7 @@ from typing import cast
 
 import numpy as np
 import pandas as pd
-from ml_adapters import authority
+from ml_adapters import authority, forecast_support
 from ml_adapters.artifacts import ArtifactStore
 from ml_adapters.control import LeaseFence, RunJournal, coordinator_lock, model_job_lock
 from ml_adapters.forecast_predictions import ForecastStore
@@ -35,6 +35,7 @@ from ml_contracts import (
     assess_candidate,
     canonical_digest,
 )
+from ml_contracts.promotion import ForecastDependence, ForecastSupportRule
 from ml_framework.algorithms import Classifier, probabilities
 from ml_framework.data import (
     DatasetSplit,
@@ -43,16 +44,19 @@ from ml_framework.data import (
     split_dataset,
     table_digest,
 )
-from ml_framework.forecasting import ForecastArtifact, forecast_rows_digest
+from ml_framework.forecasting import (
+    BacktestPlan,
+    forecast_rows_digest,
+)
 from ml_framework.frozen_forecast import frozen_forecast
 from ml_framework.outputs import prediction_digest
-from ml_framework.promotion_evidence import entity_keys
+from ml_framework.promotion_evidence import ForecastSupportPlan, entity_keys
 from ml_framework.tabular import Regressor, regression_values
 from ml_framework.tabular_outputs import tabular_digest
 from pydantic import JsonValue
 
 from .forecast_runner import ForecastRunResult, forecast_runtime_digest
-from .promotion_evidence import forecast_gain, score, tabular_gain
+from .promotion_evidence import score, tabular_gain
 from .runner import RunResult, is_fresh_factory_run, runtime_digest
 from .tabular_runner import TabularRunResult
 
@@ -267,61 +271,64 @@ def _tabular_evidence(
     return record, y, values
 
 
-def _forecast_evidence(
+def require_forecast_support(
     workspace: Path,
-    result: ForecastRunResult,
     model: ModelContract,
-    artifact: str,
-    source_evidence: ForecastEvaluationRecord,
-) -> tuple[ForecastEvaluationRecord, pd.Series]:
-    """Re-score forecast bundle ``artifact`` on the candidate's exact forecast panel.
+    policy: PromotionPolicy,
+    plan: BacktestPlan,
+    *,
+    series: tuple[str, ...],
+    min_series: int,
+    dependence: ForecastDependence,
+) -> ForecastSupportRule:
+    """Permanently require this support design for new switches under the model ID.
 
-    Returns:
-        The evaluation record and each series' mean scaled error, by series id.
-
-    Raises:
-        ValueError: the bundle is incompatible or cannot cover the panel.
+    Stop old writers and call before training. Repeating the same declaration is safe.
+    Earlier releases remain readable, but cannot be rollback targets.
     """
-    bundle = ArtifactStore(workspace / "artifacts").load_object_trusted(artifact)
+    model = ModelContract.model_validate(model)
     if (
-        not isinstance(bundle, ForecastArtifact)
-        or model.forecast is None
-        or bundle.forecast.digest() != model.forecast.digest()
+        not model.forecast
+        or model.model_id != policy.model_id
+        or model.promotion_policy_ref != policy.policy_id
     ):
-        raise ValueError("incumbent forecast contract/bundle is incompatible")
-    if len(bundle.models) != len(bundle.cutoffs) or len(source_evidence.folds) != len(
-        bundle.models
-    ):
-        raise ValueError("invalid forecast origin bundle metadata")
-    rows = ForecastStore(workspace / "analytics.duckdb").read(
-        result.model_id, result.model_version, result.run_id
+        raise ValueError("Forecast support requires a matching model and policy")
+    rule = ForecastSupportRule(
+        policy=policy,
+        series=series,
+        min_series=min_series,
+        dependence=dependence,
+        forecast_digest=model.forecast.digest(),
+        dataset_digest=model.dataset.digest(),
+        backtest_digest=plan.digest(),
     )
-    data = result.candidate.model_dump(mode="json")
-    all_errors = []
-    for fold_data, fold in zip(data["folds"], result.candidate.folds, strict=True):
-        origin = pd.Timestamp(fold.cutoff)
-        observed = rows[rows.cutoff == origin]
-        predictions, index = frozen_forecast(bundle, origin, model.forecast.horizon)
-        merged = observed.merge(
-            predictions,
-            on=["unique_id", "ds"],
-            suffixes=("_candidate", ""),
-            how="left",
-            validate="one_to_one",
-        )
-        if len(predictions) != len(observed) or merged.prediction.isna().any():
-            raise ValueError("incumbent cannot cover candidate forecast panel")
-        merged["error"] = np.abs(merged.actual - merged.prediction) / merged.scale
-        all_errors.append(merged[["unique_id", "error"]])
-        fold_data["trained_through"] = bundle.cutoffs[index].isoformat()
-        fold_data["training_rows"] = source_evidence.folds[index].training_rows
-        for item in fold_data["series"]:
-            item["mase"] = float(merged[merged.unique_id == item["series_id"]].error.mean())
-    per_series = pd.concat(all_errors).groupby("unique_id").error.mean().sort_index()
-    data["score"] = float(per_series.mean())
-    data["artifact_sha256"] = artifact
-    data["evaluated_at"] = datetime.now(UTC).isoformat()
-    return ForecastEvaluationRecord.model_validate_json(json.dumps(data)), per_series
+    with model_job_lock(workspace), coordinator_lock(workspace):
+        with RunJournal(workspace / "control.sqlite")._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            forecast_support.declare(db, rule)
+    return rule
+
+
+def _support_plan(
+    workspace: Path,
+    rule: ForecastSupportRule,
+    model: ModelContract,
+    result: Result,
+    frame: pd.DataFrame,
+    incumbent: Release | None,
+) -> ForecastSupportPlan:
+    """Pin the verified run and the selected release before rescoring."""
+    if not isinstance(result, ForecastRunResult):
+        raise ValueError("The model requires forecast support")
+    return forecast_support.bind_plan(
+        workspace,
+        rule,
+        model,
+        result.candidate,
+        result.plan,
+        frame,
+        incumbent.artifact_sha256 if incumbent else result.baseline.artifact_sha256,
+    )
 
 
 def _seed_material(candidate: Evidence, reference: Evidence) -> JsonValue:
@@ -378,28 +385,28 @@ def _validation_evidence(
     reference: Evidence
     gain: GainEstimate | None = None
     if isinstance(result, ForecastRunResult):
-        candidate, candidate_errors = _forecast_evidence(
-            workspace, result, model, result.candidate.artifact_sha256, result.candidate
+        candidate, candidate_errors = forecast_support.rescore(
+            workspace,
+            result.candidate,
+            result.prediction_digest,
+            model,
+            result.candidate,
+            predict=frozen_forecast,
         )
         source = incumbent.evaluation if incumbent else result.baseline
         if not isinstance(source, ForecastEvaluationRecord):
             raise ValueError("incumbent is not forecast evidence")
-        reference, reference_errors = _forecast_evidence(
+        reference, reference_errors = forecast_support.rescore(
             workspace,
-            result,
+            result.candidate,
+            result.prediction_digest,
             model,
-            incumbent.artifact_sha256 if incumbent else result.baseline.artifact_sha256,
             source,
+            predict=frozen_forecast,
         )
         if tested:
-            if list(candidate_errors.index) != list(reference_errors.index):
-                raise ValueError("candidate and incumbent forecast different series")
-            gain = forecast_gain(
-                policy,
-                candidate_errors.to_numpy(dtype=np.float64),
-                reference_errors.to_numpy(dtype=np.float64),
-                candidate.expected_rows,
-                _seed_material(candidate, reference),
+            gain = forecast_support.paired_gain(
+                policy, candidate, candidate_errors, reference, reference_errors
             )
     else:
         if not isinstance(result.candidate, EvaluationRecord) or not isinstance(
@@ -549,12 +556,17 @@ def _review_promotion(
     operation_id: str,
     active: ActiveModel | None,
     incumbent: Release | None,
-) -> tuple[ReleaseReceipt, tuple[str, ...]]:
+) -> tuple[ReleaseReceipt, tuple[str, ...], str | None]:
     """Propose a receipt and claims under the caller's locks after authority checks.
 
     Only promote_run submits this proposal to the registry. A positive decision
     here cannot spend approval, consume a panel or change the active generation.
     """
+    with RunJournal(workspace / "control.sqlite")._connect() as db:
+        db.execute("BEGIN")
+        saved = forecast_support.declaration(db, model.model_id)
+    plan = _support_plan(workspace, saved.rule, model, result, frame, incumbent) if saved else None
+    plan_digest = plan.digest() if plan else None
     validation, split = _validation_evidence(workspace, model, policy, result, frame, incumbent)
     candidate, reference = validation.candidate, validation.reference
     decision = validation.decide(policy)
@@ -570,6 +582,22 @@ def _review_promotion(
         else "frozen-tabular",
     )
     activated = decision.status == "eligible"
+    support = None
+    if saved:
+        assert plan and plan_digest
+        assert isinstance(candidate, ForecastEvaluationRecord)
+        assert isinstance(reference, ForecastEvaluationRecord)
+        support = forecast_support.assess(
+            saved.rule,
+            plan,
+            canonical_digest(result.model_dump(mode="json")),
+            candidate,
+            reference,
+            decision,
+            plan_digest,
+            decision.digest(),
+        )
+        activated = support.status == "recommend"
     holdout = None
     claims: tuple[str, ...] = ()
     if activated and model.lifecycle == "active" and isinstance(candidate, EvaluationRecord):
@@ -597,8 +625,9 @@ def _review_promotion(
         candidate=release,
         reference_evaluation=reference,
         holdout=holdout,
+        support=support,
     )
-    return receipt, claims
+    return receipt, claims, receipt.digest() if support else None
 
 
 def proposed_change(
@@ -655,6 +684,8 @@ def promote_run(
     bootstrap lower bound of the gain above zero and at least the minimum
     improvement (see :mod:`ml_contracts.promotion`). A 0.1.0 policy is
     ``blocked`` (``policy_outdated``) and activates nothing.
+    A declared forecast support rule can withhold an eligible comparison.
+    Inspect receipt.support and receipt.activated before reporting a switch.
     The decision, release and any activation commit in one registry
     transaction, idempotently under ``operation_id``.
 
@@ -740,7 +771,7 @@ def promote_run(
         incumbent = (
             registry.authorized_release(model.model_id, active.release_id) if active else None
         )
-        receipt, claims = _review_promotion(
+        receipt, claims, reviewed_support = _review_promotion(
             workspace, model, policy, result, frame, operation_id, active, incumbent
         )
         return registry._commit(
@@ -750,6 +781,7 @@ def promote_run(
             fence=fence,
             policy=policy,
             recomputed=True,
+            reviewed_support=reviewed_support,
             claims=claims,
             runtime=runtime_digest,
             change=change,
