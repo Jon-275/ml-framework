@@ -27,3 +27,26 @@ def test_paired_density_and_reconciliation() -> None:
     assert len(schedule()) == 24
     with pytest.raises(ValueError):
         summary([dense])
+
+
+def test_matrix_readback_and_pressure(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import json
+    from dataclasses import replace
+
+    from examples import capacity_profiles
+    from examples.allocation import trials
+
+    host = capacity_profiles.Host("Apple M5 Pro", "26.7.3", "arm64", "3.12.16", 15, 24, 8, 30, 1, 1)
+    monkeypatch.setattr(trials, "schedule", lambda: ((1, 12, 4, "dense"),))
+    monkeypatch.setattr(trials, "observe", lambda: host)
+    assert trials.main(["--case", "0"]) == 0
+    rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert len(summary(rows)) == 2
+    rows[1]["signature"] = "different"
+    with pytest.raises(ValueError):
+        summary(rows)
+    monkeypatch.setattr(trials, "observe", lambda: replace(host, pressure=2))
+    assert trials.main(["--case", "0"]) == 2
+    assert "memory pressure" in capsys.readouterr().out
