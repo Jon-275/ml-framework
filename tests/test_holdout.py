@@ -4,18 +4,21 @@ import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
+import pandas as pd
 import pytest
-from hypothesis import given, settings
+from hypothesis import example, given, settings
 from hypothesis import strategies as st
+from ml_adapters import authority
 from ml_adapters.registry import ReleaseRegistry
-from ml_contracts import ModelContract, PromotionPolicy, RetrainingNotice
+from ml_contracts import DatasetSpec, ModelContract, PromotionPolicy, RetrainingNotice, SplitSpec
 from ml_delivery.demo import demo_model, demo_policy, synthetic_dataset
 from ml_delivery.public_data import freeze_public
-from ml_delivery.releases import freeze_reference, promote_run
+from ml_delivery.releases import freeze_reference, promote_run, proposed_change
 from ml_delivery.runner import run_experiment
 from ml_delivery.scheduling import Scheduler, ScheduleSpec
-from ml_framework.data import split_dataset
+from ml_framework.data import DatasetSplit, normalize, scoring_spec, split_dataset
 
 
 def _fit(
@@ -255,3 +258,91 @@ def test_incumbent_training_scope(tmp_path: Path, strategy: str, case: str) -> N
     else:
         decision = promote_run(tmp_path, model, policy, "next")
         assert decision.reference_evaluation is not None
+
+
+def _temporal(horizon: int = 3) -> tuple[DatasetSpec, pd.DataFrame]:
+    """Allow missing observation times at ingestion, keeping identity separate."""
+    spec, frame = synthetic_dataset(300)
+    columns = tuple(
+        c.model_copy(update={"nullable": True}) if c.name == spec.time_column else c
+        for c in spec.columns
+    )
+    split = spec.split.model_copy(update={"strategy": "temporal", "label_horizon": horizon})
+    return DatasetSpec.model_validate(
+        spec.model_copy(update={"columns": columns, "split": split})
+    ), frame
+
+
+@settings(deadline=None, max_examples=4)
+@given(st.lists(st.integers(0, 59), min_size=1, max_size=3))
+@example([0, 59])
+def test_undated_reserved_retry_preserves_approval(faults: list[int]) -> None:
+    """Lose dates after recomputation, then retry the approved operation on clean rows."""
+    spec, frame = _temporal()
+    with TemporaryDirectory() as folder:
+        root = Path(folder)
+        snap = freeze_public(root, spec, frame, {}, datetime(2022, 1, 1, tzinfo=UTC))[
+            "csv_snapshot"
+        ]
+        draft = demo_model(spec)
+        policy = demo_policy(10).model_copy(update={"bootstrap_resamples": 200})
+        run_experiment(root, draft, policy, snap, "draft")
+        model = freeze_reference(root, draft, policy, "draft").model_copy(
+            update={"lifecycle": "active"}
+        )
+        run_experiment(root, model, policy, snap, "fit")
+        authority.enroll(root, model.model_id)
+        change = proposed_change(root, model, "fit", "fit")
+        authority.approve(root, change, "reviewer", datetime.now(UTC) + timedelta(hours=1))
+
+        def saved() -> list[str]:
+            """Read approval, generation, claims and receipts on a new connection."""
+            with sqlite3.connect(root / "control.sqlite") as db:
+                return list(db.iterdump())
+
+        def lose_date(rows: pd.DataFrame, dataset: DatasetSpec) -> DatasetSplit:
+            """Change a real split after normalization, preserving its keys and digest."""
+            split = split_dataset(rows, dataset)
+            split.test.loc[_position, "observed_at"] = pd.NaT
+            return split
+
+        before = saved()
+        for _position in faults:
+            with (
+                patch("ml_delivery.releases.split_dataset", lose_date),
+                pytest.raises(ValueError, match="temporal.*1 missing"),
+            ):
+                promote_run(root, model, policy, "fit", reviewer="reviewer")
+            assert saved() == before
+        receipt = promote_run(root, model, policy, "fit", reviewer="reviewer")
+        assert receipt.activated and receipt.holdout and receipt.holdout.rows == 60
+        assert promote_run(root, model, policy, "fit", reviewer="reviewer") == receipt
+        with sqlite3.connect(root / "control.sqlite") as db:
+            assert db.execute("SELECT state FROM release_approvals").fetchall() == [("spent",)]
+            assert db.execute("SELECT count(*) FROM reserved_claims").fetchone() == (60,)
+
+
+@pytest.mark.parametrize("horizon", [0, 3])
+@pytest.mark.parametrize("missing", [1, 100, 300])
+def test_undated_temporal_groups(horizon: int, missing: int) -> None:
+    """Even a single unknown time at a purge boundary invalidates the whole split."""
+    spec, frame = _temporal(horizon)
+    frame.loc[1, "observed_at"] = datetime(2020, 1, 1, tzinfo=UTC)
+    frame.loc[178 if missing == 1 else frame.index[:missing], "observed_at"] = pd.NaT
+    frame = frame.sample(frac=1, random_state=11)
+    for dataset in (spec, scoring_spec(spec)):
+        rows = normalize(frame[[c.name for c in dataset.columns]], dataset)
+        with pytest.raises(ValueError, match=f"temporal.*{missing} missing"):
+            split_dataset(rows, dataset)
+    random = spec.model_copy(update={"split": SplitSpec(strategy="random")})
+    assert len(split_dataset(frame, random).test) == 60
+
+
+def test_temporal_membership_readback() -> None:
+    """Preserve the historical digest including rows purged from both windows."""
+    spec, frame = _temporal()
+    split = split_dataset(frame.iloc[::-1], spec)
+    assert split.digest == "cb2e3793353f9364a625290df6835155ca49a925415a7eb7cc878de452a3b811"
+    assert split.train.account_id.tolist() == list(range(178))
+    assert split.validation.account_id.tolist() == list(range(180, 238))
+    assert split.test.account_id.tolist() == list(range(240, 300))
