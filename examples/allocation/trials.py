@@ -8,11 +8,12 @@ import sys
 from collections import Counter
 from dataclasses import asdict
 from hashlib import sha256
+from math import isfinite
 from statistics import median
 from time import perf_counter, process_time
 from typing import Any
 
-from examples.capacity_profiles import MAX_PEAK_MIB, MAX_SECONDS, observe
+from examples.capacity_profiles import MAX_PEAK_MIB, MAX_SECONDS, Host, observe
 
 from .assign import Rows, assign
 from .edges import build_edges
@@ -181,26 +182,78 @@ def summary(records: list[Record]) -> list[Record]:
     """Require complete ordered evidence and identical pair identities before summarizing."""
     groups: dict[tuple[int, int, str, str], list[Record]] = {}
     inputs: dict[tuple[int, int], str] = {}
-    signatures: dict[tuple[int, int, str], str] = {}
+    decisions: dict[tuple[int, int, str], Record] = {}
+    counts = (
+        "generated",
+        "rejected",
+        "scarce",
+        "locks",
+        "capacity",
+        "demand",
+        "examined",
+        "unresolved",
+        "queue_bound",
+        "shortfall",
+        "retained_queue",
+        "retained_lost",
+        "queue",
+        "repaired",
+        "lost",
+        "moves",
+        "worst_minutes",
+        "blocks_in",
+        "blocks_out",
+    )
+    measures = (
+        "prepare_ms",
+        "indexed_ms",
+        "dense_ms",
+        "search_ms",
+        "check_ms",
+        "wall_ms",
+        "cpu_ms",
+        "peak_mib",
+    )
+    varying = {
+        *measures,
+        "blocks_in",
+        "blocks_out",
+        "host",
+        "after",
+        "repeat",
+        "run",
+        "indexed_first",
+    }
     if len(records) != 2 * len(schedule()):
         raise ValueError("incomplete evidence")
     for index, (i, n, k, m) in enumerate(schedule()):
         for j, run in enumerate(("cold", "warm")):
             r = records[index * 2 + j]
+            decision = {key: value for key, value in r.items() if key not in varying}
             if (
                 (r["repeat"], r["accounts"], r["sellers"], r["market"], r["run"])
                 != (i, n, k, m, run)
+                or any(type(r[f]) is not int or r[f] < 0 for f in counts)
+                or any(not isfinite(r[f]) or r[f] <= 0 for f in measures)
+                or r["possible"] != n * k
+                or r["scarce"] > n
+                or r["locks"] > n
+                or r["moves"] > r["repaired"]
+                or r["examined"] > r["budget"]
+                or not r["queue_bound"] <= r["unresolved"] <= n
+                or not r["queue_bound"] <= r["retained_queue"] <= n
+                or r["queue_bound"] > r["queue"]
                 or r["generated"] + r["rejected"] != n * k
                 or r["queue"] + r["repaired"] != n
                 or r["seed"] != SEED
                 or r["budget"] != 1
                 or r["indexed_first"] != (i % 2 == 0)
-                or r["host"]["pressure"] != 1
-                or r["after"]["pressure"] != 1
+                or Host(**r["host"]).holds()
+                or Host(**r["after"]).holds()
                 or not 0 < r["wall_ms"] <= MAX_SECONDS * 1000
                 or not 0 < r["peak_mib"] <= MAX_PEAK_MIB
                 or inputs.setdefault((n, k), r["inputs"]) != r["inputs"]
-                or signatures.setdefault((n, k, m), r["signature"]) != r["signature"]
+                or decisions.setdefault((n, k, m), decision) != decision
             ):
                 raise ValueError("mismatched trial")
             groups.setdefault((n, k, m, run), []).append(r)
