@@ -624,7 +624,14 @@ class ReleaseRegistry:
                 authority.check(conn, fresh, reviewer, spend=True)
             elif change is not None:
                 raise ValueError("Missing enrollment")
-            forecast_support.record(conn, model_id, receipt, reviewed_support)
+            incumbent = (
+                self.authorized_release(model_id, observed.release_id, conn=conn)
+                if receipt.support and observed
+                else None
+            )
+            forecast_support.record(
+                conn, model_id, receipt, reviewed_support, self.journal.database.parent, incumbent
+            )
             guarded = _guarded_models(conn)
             if receipt.activated and model_id in guarded:
                 target = receipt.candidate
