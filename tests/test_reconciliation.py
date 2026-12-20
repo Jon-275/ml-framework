@@ -606,3 +606,17 @@ def test_parquet_retries_bind_exact_keys_after_read_failures(attempts: list[str]
                 manifest, frame = store.load("one")
                 assert manifest == saved
                 pd.testing.assert_frame_equal(frame, expected)
+
+
+def test_external_parquet_requires_declared_physical_columns(tmp_path: Path) -> None:
+    """A producer's saved index must never hide an undeclared physical field."""
+    csv, _, parquet = ledger_sources(tmp_path, IDS, 0)
+    source = csv.read(LEDGER)
+    indexed = source.set_index(pd.Index(range(5, 5 + len(source)), name="offset"))
+    indexed.to_parquet(parquet.path, index=True)
+    with pytest.raises(ValueError, match="Parquet"):
+        parquet.read(LEDGER)
+    with pytest.raises(ValueError, match="Parquet"):
+        list(parquet.batches(LEDGER, batch_size=2))
+    indexed.to_parquet(parquet.path, index=False)
+    pd.testing.assert_frame_equal(parquet.read(LEDGER), source)
