@@ -245,6 +245,34 @@ def exercise(build: Path, mode: str) -> None:
         )
     with TemporaryDirectory() as temp:
         binary = build / f"{mode}-tabular/bin"
+        projected = json.loads(
+            run(
+                Path(temp),
+                binary / "python",
+                "-BI",
+                str(ROOT / "examples/score_batch.py"),
+                "--new-workspace",
+                "scoring",
+            ).stdout
+        )
+        require(projected["refused"] is True and projected["rows"] == 8, "feature drift")
+        reopened = cli(
+            Path(temp),
+            binary,
+            "scoring",
+            "score-active",
+            "--model-id",
+            projected["model"],
+            "--snapshot",
+            projected["snapshot"],
+            "--run-id",
+            projected["batch"],
+        )
+        require(
+            reopened["prediction_rows"] == 8
+            and reopened["prediction_digest"] == projected["digest"],
+            "reopened scoring batch",
+        )
         model = cli(
             Path(temp),
             binary,

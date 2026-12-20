@@ -3,6 +3,7 @@
 | What you have | Start here | What to check |
 | --- | --- | --- |
 | Two sets of predictions | [Compare predictions](#compare-two-sets-of-predictions) | Paired losses, independent units and blockers |
+| Accounts without outcomes | [Score eight new accounts](#score-eight-new-accounts) | Feature order and recovered batch identity |
 | A new table | [Profile training rows](#profile-the-training-rows) | Mapping errors and hidden future data |
 | A time series | [Run the synthetic forecast](forecasting-demo.md#synthetic-quick-start) | Origins, seasonal baseline and independent series |
 | A revised observation | [Replay a correction](#replay-a-correction) | Which version was available on the decision date |
@@ -144,6 +145,36 @@ The example retains the original inputs in memory. In an application,
 reopen the matching source and queries. Pass the revision the reader
 reports. Never relabel a different extract to make it pass.
 See [historical evidence and replay](history.md#check-a-replay).
+
+## Score eight new accounts
+
+Use the development checkout with projected scoring support. For version 1.1.0,
+keep the complete declared schema. The [worked example](../examples/score_batch.py)
+uses a synthetic classifier. Start with a path that does not exist.
+
+```sh
+.venv/bin/python -BI examples/score_batch.py --new-workspace work/incoming-example
+```
+
+The example fits a baseline and candidate and checks activation. It deliberately
+reverses the feature order and expects rejection before a batch is reserved.
+It then removes only the target using `scoring_spec(model.dataset)`, freezes
+the corrected input under a new snapshot ID and retries the same batch. Expect
+`refused` to be true and `rows` to be 8. Use the printed snapshot ID below.
+
+```sh
+.venv/bin/ml-delivery --workspace work/incoming-example score-active --model-id synthetic-renewal --snapshot "$snapshot" --run-id incoming
+```
+
+Check that `prediction_digest` matches the printed digest. In Python call
+`ml_delivery.serving.score_with_detail` with the workspace path, model,
+snapshot and batch IDs. Its result matches `score_active`. New detail records
+include the issuance time, input cutoff, key digest and, for a forecast, actual
+fit cutoff and exclusions. Historical detail can be absent. A pinned ID stays
+with its authorized release. Use a fresh ID for a different valid request.
+Stop on a changed digest or lost pin and restore a verified workspace copy.
+A predicted probability is not evidence of improvement. Use the [paired
+comparison](#compare-two-sets-of-predictions) with mature outcomes for that.
 
 ## Check fresh installations
 
