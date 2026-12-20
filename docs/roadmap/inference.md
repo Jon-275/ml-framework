@@ -189,3 +189,52 @@ sampling. Require five per group, no harm in either group and one look.
 Verify both probability bins against outcomes. Keep a safe independent
 control. For a two-entity ranking panel, count one-class draws as exclusions
 without replacing them. These fixed diagnostics carry no population claim.
+
+### Reproduce the conditional check
+
+From a synced Python 3.12 checkout, keep every run in a fresh private
+directory. The [runner](../../scripts/check_conditional_inference.py)
+writes one JSON line per panel plus a start record, four case summaries
+and the final disposition.
+
+```sh
+set -eu
+umask 077
+run=$(mktemp -d)
+echo "$run"
+.venv/bin/python -m scripts.check_conditional_inference > "$run/study.jsonl"
+.venv/bin/python -m pytest -q tests/test_resampling.py tests/test_group_assessment.py
+```
+
+Require 512 panel records in order and a final `complete` record with
+`passed` true. On a failure, retain the incomplete file, check the first
+failed panel against the frozen seed and draw counts, and withhold inference.
+Never replace a failed panel.
+
+### Observations from the registered run
+
+At `b47e419`, Python 3.12.16 and NumPy 2.5.4 produced the following counts.
+The recommendation rates use all 128 panels per case. Parentheses give
+95% Wilson limits. Coverage counts bounds at or below the true mean among
+supported panels.
+
+| Case | Supported | Recommended | Rate over all | Rate among supported | Coverage |
+| --- | ---: | ---: | --- | --- | --- |
+| Null | 128 | 1 | 0.78% (0.14–4.29) | 0.78% (0.14–4.29) | 124/128 |
+| Benefit | 128 | 122 | 95.31% (90.15–97.83) | 95.31% (90.15–97.83) | 119/128 |
+| Harm | 128 | 0 | 0% (0–2.91) | 0% (0–2.91) | 122/128 |
+| Common shock | 0 | 0 | 0% (0–2.91) | Unknown | Unknown |
+
+Each supported case used all 255,872 draws with zero exclusions. The
+dependence check withheld all 128 shock panels before attempting their
+255,872 draws. Falsely declaring independence on those same panels used
+255,872 diagnostic draws and produced 69 false recommendations, or
+53.91% (45.28–62.30). The observed screen passed its registered targets.
+The shock result depends on declaring the dependence correctly.
+
+In the separate ranking control, 486 of 1,000 draws contained only one
+class, leaving 514 usable. In the six-entity harm control, the aggregate
+Brier reduction was 0.15 and the small group lost 0.75. Among 30 scores
+of zero, three outcomes were positive. Among 30 scores of one, 27 were
+positive. The harm safeguard withheld the comparison. The four-entity
+version also failed the group floor.
