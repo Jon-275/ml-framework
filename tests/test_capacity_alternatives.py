@@ -110,3 +110,33 @@ def test_paired_publication_and_thresholds() -> None:
             ]
             assert len(original) == len(alternative) == 3
             assert median(alternative) > 0.85 * median(original)
+
+
+def test_revision_and_temporal_replay() -> None:
+    from itertools import permutations
+    from examples.capacity_alternatives import Point, replay_partitions
+
+    rows = (
+        Point("a", 0, 0, 0, 3, 0),
+        Point("b", 1, 1, 0, 1, 0),
+        Point("c", 2, 2, 0, 2, 1),
+        Point("d", 3, 3, 0, 2, 0),
+        Point("b", 1, 5, 1, 9, 1),
+    )
+    start = replay_partitions((rows[:3], rows[3:]), through=4, split=2, purge=1)
+    assert start.train == ("a",) and start.purged == ("b",) and start.test == ("c", "d")
+    assert start.order == ("a", "c", "d", "b") and start.total == 8
+    assert start.auc == (1, 3)
+    assert start == replay_partitions((rows[:4],), through=4, split=2, purge=1)
+    later = replay_partitions((rows,), through=5, split=2, purge=1)
+    assert later.total == 16 and later.order == ("b", "a", "c", "d")
+    assert later.auc == (5, 8) and later.digest != start.digest
+    for order in permutations(rows):
+        assert (
+            replay_partitions((order[:1], order[1:3], order[3:]), through=5, split=2, purge=1)
+            == later
+        )
+    with pytest.raises(ValueError, match="duplicate"):
+        replay_partitions((rows, rows[2:3]), through=5, split=2, purge=1)
+    with pytest.raises(ValueError, match="event"):
+        replay_partitions((rows, (Point("a", 1, 4, 2, 3, 1),)), through=5, split=2, purge=1)
