@@ -116,10 +116,13 @@ def _score(s: Scenario, layout: Layout, market: Market, rows: Rows) -> Result | 
     except ValueError:
         return None
     available = {x.key: x.capacity for x in s.part.sellers if x.eligible and x.capacity is not None}
+    primary = {x for _, x in rows if x is not None}
+    serving = primary | {role.seller for role in s.roles}
     peak = max(
-        (Fraction(m, available[x]) for x, m in coverage.loads if available.get(x)), default=None
+        (Fraction(m, available[x]) for x, m in coverage.loads if x in serving and available.get(x)),
+        default=None,
     )
-    values = dict.fromkeys(available, 0)
+    values = dict.fromkeys(primary, 0)
     lost = 0
     missing = False
     for a in s.part.accounts:
@@ -133,7 +136,7 @@ def _score(s: Scenario, layout: Layout, market: Market, rows: Rows) -> Result | 
         else:
             values[owner] += a.potential
     deviation = None
-    capacity = sum(available.values())
+    capacity = sum(available[x] for x in primary)
     if capacity and not missing and (total := sum(values.values())):
         deviation = max(
             abs(Fraction(v, total) - Fraction(available[x], capacity)) for x, v in values.items()
