@@ -18,7 +18,8 @@ from scripts import (
     generation_probe as probe,
 )
 from scripts.check_generation import copy_stopped, fingerprint
-from scripts.verify_install import ROOT
+from scripts.qualify_candidate import Release, wheel
+from scripts.verify_install import PACKAGES, ROOT
 
 
 def test_changed_generation(tmp_path: Path) -> None:
@@ -90,10 +91,8 @@ def test_prior_inventory_survives_reopen(tmp_path: Path, fault: str) -> None:
         probe.verify_inventory(tmp_path, receipt, "1.0.0", None)
 
 
-@pytest.mark.parametrize("version", ["1.1.0", "1.1.1", "1.2.0"])
-def test_retained_release(tmp_path: Path, version: str) -> None:
-    """Bind prior artifacts and installed profiles to an independently kept record."""
-    build = tmp_path / "build"
+def _build(build: Path, version: str) -> Path:
+    """Construct inert artifact sets and installed metadata without running an installer."""
     for kind in ("direct", "rebuilt"):
         directory = build / kind
         directory.mkdir(parents=True)
@@ -108,8 +107,17 @@ def test_retained_release(tmp_path: Path, version: str) -> None:
                 package.mkdir(parents=True)
                 (package / "METADATA").write_text(f"Name: {name}\nVersion: {pin}\n")
     record = check.measure(build, version, "a" * 40, "b" * 64)
-    manifest = tmp_path / "retained.json"
+    manifest = build.with_suffix(".json")
     manifest.write_text(json.dumps(record))
+    return manifest
+
+
+@pytest.mark.parametrize("version", ["1.1.0", "1.1.1", "1.2.0"])
+def test_retained_release(tmp_path: Path, version: str) -> None:
+    """Bind prior artifacts and installed profiles to an independently kept record."""
+    build = tmp_path / "build"
+    manifest = _build(build, version)
+    record = json.loads(manifest.read_bytes())
     sha = check.digest(manifest)
     assert check.retained(build, version, manifest, sha) == record
     with pytest.raises(ValueError):
@@ -143,3 +151,58 @@ def test_explicit_generations() -> None:
     assert (
         check.VERSION == tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
     )
+
+
+def test_pair_stages_both_verified_generations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reject mixed pins before installing anything. Check the bytes at the installer boundary."""
+    old = tmp_path / "old"
+    new = tmp_path / "new"
+    first = _build(old, "1.1.0")
+    second = _build(new, "1.1.1")
+    historical = check.digest(first)
+    candidate = check.digest(second)
+    staged: list[tuple[str, str]] = []
+
+    def inspect(folder: Path) -> dict[str, object]:
+        """Stand in for the clean source identity of a future 1.1.1 checkout."""
+        return check.measure(folder, "1.1.1", "a" * 40, "b" * 64)
+
+    def verify_staged(root: Path, previous: Release, current: Release) -> None:
+        """Read both sets from the disposable staging area."""
+        for label, release in (("previous", previous), ("candidate", current)):
+            target = root.parent / label
+            assert {file.name for file in target.iterdir()} == {
+                wheel(name, release.version) for name in PACKAGES
+            }
+            for name in PACKAGES:
+                assert check.digest(target / wheel(name, release.version)) == release.pins[name]
+        staged.append((previous.version, current.version))
+
+    monkeypatch.setattr(driver, "VERSION", "1.1.1")
+    monkeypatch.setattr(driver, "inspect_build", inspect)
+    monkeypatch.setattr(driver, "exercise", verify_staged)
+
+    def run(prior_pin: str, current_pin: str) -> None:
+        driver.rehearse(
+            old,
+            new,
+            second,
+            current_pin,
+            previous_version="1.1.0",
+            previous_manifest=first,
+            previous_sha256=prior_pin,
+            candidate_version="1.1.1",
+        )
+
+    for before, after in (
+        (candidate, historical),
+        (historical, historical),
+        (historical, "0" * 64),
+    ):
+        with pytest.raises(ValueError):
+            run(before, after)
+    assert not staged
+    run(historical, candidate)
+    assert staged == [("1.1.0", "1.1.1")]
