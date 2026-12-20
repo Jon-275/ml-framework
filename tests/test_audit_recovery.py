@@ -342,3 +342,196 @@ def test_no_disclosure_after_silent_write_loss(tmp_path: Path, fault: str) -> No
         assert not db.execute("SELECT * FROM claims").fetchall()
         db.execute("DROP TRIGGER fault")
     assert assessment.evaluate(tmp_path, key, rows).digest() == EXAMPLE_RESULT
+
+
+def test_lost_audit_across_monitoring_and_rollback(tmp_path: Path) -> None:
+    """Seal once. Reopening pinned scores or returning to an earlier release grants no look."""
+    import json
+    from datetime import timedelta
+    from random import Random
+
+    from ml_adapters import SnapshotStore, authority
+    from ml_adapters.predictions import PredictionStore
+    from ml_delivery.demo import synthetic_dataset
+    from ml_delivery.public_data import freeze_public
+    from ml_delivery.releases import promote_run, proposed_change
+    from ml_delivery.serving import score_with_detail
+    from ml_framework.data import scoring_spec, split_dataset
+    from tests.test_monitoring import verify_late_labels
+    from tests.test_release_authority import (
+        END,
+        NOW,
+        READER,
+        check,
+        prepare,
+        saved,
+        verify_reviewed_restore,
+    )
+
+    model, policy = prepare(tmp_path)
+    with patch.object(authority, "_now", return_value=NOW):
+        authority.approve(tmp_path, proposed_change(tmp_path, model, "first", "first"), READER, END)
+        first = promote_run(tmp_path, model, policy, "first", reviewer=READER)
+    assert first.activated and first.candidate and first.active
+    release = first.candidate
+    store = SnapshotStore(tmp_path / "snapshots")
+    _, train = store.load(release.snapshot_id)
+    training = split_dataset(train, model.dataset).train
+    spec, frame = synthetic_dataset(200, seed=987)
+    frame["account_id"] += 30000
+    # Inject a score shift without adjusting the simulated labels. All review clocks
+    # follow the synthetic snapshot times, independent of real receipt creation time.
+    frame.loc[100:, "usage"] += 2.0
+    day = timedelta(days=1)
+    cutoff = END + 31 * day
+    # The two observation windows use the same classifier on separate, unseen accounts.
+    snapshots = {}
+    for name, rows, when in (
+        ("prior", frame.iloc[:100], cutoff - 31 * day),
+        ("audit", frame.iloc[100:], cutoff),
+    ):
+        snapshots[name] = freeze_public(
+            tmp_path,
+            scoring_spec(spec),
+            rows.drop(columns="renewed"),
+            {"name": name},
+            when,
+        )["database_snapshot"]
+    manifest, features = store.load(snapshots["audit"])
+    assert "renewed" not in features
+    members = tuple(
+        assessment.Member(
+            key=f"row-{n}",
+            entity=f"account-{n}",
+            group="all",
+            cutoff=cutoff,
+            available=cutoff,
+            outcome_at=cutoff + day,
+            mature_at=cutoff + 30 * day,
+        )
+        for n in features.account_id
+    )
+    plan = assessment.Plan(
+        population=members,
+        training_end=NOW,
+        evaluation_time=cutoff + 31 * day,
+        split="entity",
+        train_entities=tuple(f"account-{n}" for n in training.account_id),
+        snapshot_digest=manifest.digest(),
+        model_digest=release.artifact_sha256,
+        reference_digest=canonical_digest({"constant": 0.5}),
+        metric="brier",
+        unit="probability",
+        gain_required=0.01,
+        required_groups=("all",),
+        min_units=100,
+        min_rows=100,
+        min_group_units=100,
+        seed=7,
+    )
+    plan_id = assessment.freeze(tmp_path, plan)
+    jobs = {}
+    scores: dict[str, dict[str, float]] = {}
+    for key, snapshot in snapshots.items():
+        batch = score_with_detail(tmp_path, model.model_id, snapshot, key)
+        assert batch.detail and batch.result.active == first.active
+        assert batch.detail.snapshot_as_of == (cutoff if key == "audit" else cutoff - 31 * day)
+        assert batch.result.artifact_sha256 == plan.model_digest
+        jobs[key] = batch.model_dump_json()
+        output = PredictionStore(tmp_path / "analytics.duckdb").read(
+            model.model_id, model.model_version, key
+        )
+        scores[key] = {
+            f"row-{json.loads(key_json)[0]}": prob
+            for key_json, prob in zip(
+                output.row_key.tolist(), output.probability.tolist(), strict=True
+            )
+        }
+    labels = {
+        f"row-{n}": int(y)
+        for n, y in zip(frame.account_id.tolist()[100:], frame.renewed.tolist()[100:], strict=True)
+    }
+    before = saved(tmp_path)
+    expected = verify_late_labels(scores["prior"], scores["audit"], labels, cutoff)
+    assert before == saved(tmp_path)
+    panel = tuple(
+        assessment.Prediction(
+            key=m.key, actual=float(labels[m.key]), candidate=scores["audit"][m.key], reference=0.5
+        )
+        for m in members
+    )
+    exported: list[bytes] = []
+
+    def fail_export(path: Path, data: str) -> None:
+        exported.append(data.encode())
+        raise OSError("lost report")
+
+    with (
+        patch.object(assessment, "_save", fail_export),
+        pytest.raises(OSError, match="lost report"),
+    ):
+        assessment.evaluate(tmp_path, plan_id, panel)
+    (raw,) = exported
+    result = assessment.Assessment.model_validate_json(raw)
+    assert result.candidate_loss == pytest.approx(expected) and result.reference_loss == 0.25
+    assert result.rows == result.units == 100
+    root = tmp_path / "assessments"
+    destination = root / "results" / result.digest()
+    assert not destination.exists()
+    claims = {
+        (
+            canonical_digest([m.entity, cutoff.isoformat(), m.outcome_at.isoformat()]),
+            plan_id,
+            result.digest(),
+        )
+        for m in members
+    }
+
+    def verify_seal() -> None:
+        with closing(connect_sqlite(root / "audit.sqlite", read_only=True)) as db:
+            assert set(db.execute("SELECT member,plan,result FROM claims")) == claims
+            assert db.execute("SELECT plan,result,body FROM reports").fetchall() == [
+                (plan_id, result.digest(), raw)
+            ]
+
+    verify_seal()
+    with patch.object(assessment, "compare", side_effect=AssertionError("second look")):
+        with pytest.raises(ValueError, match="consumed"):
+            assessment.evaluate(tmp_path, plan_id, panel)
+        with verify_reviewed_restore(
+            tmp_path, model, policy, plan.evaluation_time + day
+        ) as replacement:
+            assert check(tmp_path, model.model_id, 2, 120) == replacement
+            still_first = score_with_detail(tmp_path, model.model_id, snapshots["audit"], "audit")
+            assert still_first.model_dump_json() == jobs["audit"]
+            changed = assessment.freeze(
+                tmp_path, plan.model_copy(update={"reference_digest": replacement})
+            )
+            assert changed != plan_id
+            with pytest.raises(ValueError, match="consumed"):
+                assessment.evaluate(tmp_path, changed, panel)
+            assert not destination.exists()
+            verify_seal()
+        prior = saved(tmp_path)
+        assert not destination.exists()
+        steps = ["inspect", "recover", "changed", "repeat", "score"] * 2
+        Random(3004).shuffle(steps)
+        assert assessment.recover(tmp_path, plan_id) == result
+        inode = destination.stat().st_ino
+        for action in steps:
+            if action == "recover":
+                assert assessment.recover(tmp_path, plan_id) == result
+            elif action == "inspect":
+                assert assessment.inspect_result(tmp_path, result.digest()) == result
+            elif action == "score":
+                for job, snapshot in snapshots.items():
+                    cached = score_with_detail(tmp_path, model.model_id, snapshot, job)
+                    assert cached.model_dump_json() == jobs[job]
+            else:
+                key = changed if action == "changed" else plan_id
+                with pytest.raises(ValueError, match="consumed"):
+                    assessment.evaluate(tmp_path, key, panel)
+            verify_seal()
+            assert destination.stat().st_ino == inode and destination.read_bytes() == raw
+        assert check(tmp_path, model.model_id, 3, 120) == first.active.release_id
+        assert prior == saved(tmp_path)

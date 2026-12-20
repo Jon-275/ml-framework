@@ -574,3 +574,61 @@ def test_commit_reconciles_operation_and_reserved_keys(tmp_path: Path) -> None:
             registry.receipt("another", binding)
         with pytest.raises(ValueError):
             registry.authorized_release(key, identifier)
+
+
+@contextmanager
+def verify_reviewed_restore(
+    root: Path, model: ModelContract, policy: PromotionPolicy, clock: datetime
+) -> Iterator[str]:
+    """A monitoring finding cannot renew an expired grant or follow an incumbent switch."""
+    registry = ReleaseRegistry(root / "control.sqlite")
+    key = model.model_id
+    first = check(root, key, 1, 60)
+    expires = clock + timedelta(hours=1)
+    with patch.object(a, "_now", return_value=clock):
+        a.approve(
+            root, proposed_change(root, model, "old", "next"), READER, expires + timedelta(hours=1)
+        )
+        a.approve(root, proposed_change(root, model, "next", "next"), READER, expires)
+        second = promote_run(root, model, policy, "next", reviewer=READER)
+        assert second.activated and second.active
+        assert check(root, key, 2, 120) == second.active.release_id != first
+        with registry.journal._connect() as db:
+            members = db.execute("SELECT * FROM reserved_claims ORDER BY member").fetchall()
+        yield second.active.release_id
+        a.approve(root, proposed_change(root, model, "expires"), READER, expires)
+        pending = saved(root)
+        with pytest.raises(ValueError, match="withheld"):
+            rollback(root, key, "monitor", reviewer=READER)
+        with (
+            patch.object(a, "_now", side_effect=[clock, expires]),
+            pytest.raises(ValueError, match="withheld"),
+        ):
+            rollback(root, key, "expires", reviewer=READER)
+        assert saved(root) == pending
+        assert check(root, key, 2, 120) == second.active.release_id
+    with patch.object(a, "_now", return_value=expires):
+        for op in ("stale", "restore"):
+            a.approve(root, proposed_change(root, model, op), READER, expires + timedelta(hours=1))
+        restored = rollback(root, key, "restore", reviewer=READER)
+        assert restored.active and restored.active.release_id == first
+        state = saved(root)
+        with pytest.raises(ValueError, match="withheld"):
+            rollback(root, key, "stale", reviewer=READER)
+        # The same release is active again, under a different generation.
+        with pytest.raises(ValueError, match="withheld"):
+            promote_run(root, model, policy, "next", "old", reviewer=READER)
+        assert rollback(root, key, "restore", reviewer=READER) == restored
+        assert promote_run(root, model, policy, "next", reviewer=READER) == second
+        assert saved(root) == state
+    assert check(root, key, 3, 120) == first
+    with registry.journal._connect() as db:
+        assert members == db.execute("SELECT * FROM reserved_claims ORDER BY member").fetchall()
+        assert dict(db.execute("SELECT operation,state FROM release_approvals")) == {
+            "first": "spent",
+            "next": "spent",
+            "expires": "approved",
+            "stale": "approved",
+            "old": "approved",
+            "restore": "spent",
+        }

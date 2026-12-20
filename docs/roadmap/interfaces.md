@@ -135,3 +135,24 @@ public. This list also names helpers so a maintainer can trace a failure.
 
 Run the [installed guide checks](enhancements/install.md#exercise-the-installed-guides)
 to check the commands against both builds.
+
+### Check the scoring client and optional provider
+
+For a matched development installation, run the
+[frozen import client](../../tests/test_consumer_interfaces.py) with
+`python -BI tests/test_consumer_interfaces.py bare` in the tabular environment.
+It checks the saved import surface except the optional transport, verifies
+the expected missing dependency and reads schedule status in a new workspace.
+Run the same command with `requests` in place of `bare` after installing the
+matching adapters requests extra. That path also opens and closes a local
+session without sending a request. These are compatibility checks against the
+saved calls. They do not change a consumer pin.
+
+The [installed estimator trial](../../tests/test_estimator_wheel.py) runs a
+disposable provider wheel in isolated processes using the locked development
+dependencies. Removing the provider must direct the operator to inspect the
+environment. Changing a constructor default must invalidate the old runtime
+binding even when the explicitly configured offset gives identical predictions.
+Reinstall the reviewed version and restart before reusing a job ID. The
+[scoring walkthrough](../onboarding.md#score-eight-new-accounts) verifies the
+separate model activation and batch recovery path.

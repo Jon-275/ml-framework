@@ -28,7 +28,7 @@ class ReviewedGuide(unittest.TestCase):
         blocks = re.findall(r"^```sh\n(.*?)^```$", GUIDE.read_text(), re.MULTILINE | re.DOTALL)
         self.assertEqual(
             hashlib.sha256("\0".join(blocks).encode()).hexdigest(),
-            "2dd99c14c841b7e6f2a0781b919c6f9afd483248088209ff869829bf55c04667",
+            "18509d32f2af800655d6f006ce31cfcb597f135569a3d8a529ed072a23933c5d",
             "Onboarding commands changed. Verify each example on both clean builds.",
         )
 
