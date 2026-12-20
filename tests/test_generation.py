@@ -3,9 +3,11 @@
 import json
 import sqlite3
 import tomllib
+from contextlib import closing
 from pathlib import Path
 
 import pytest
+from ml_delivery import __version__
 from scripts import (
     check_enhancement as check,
 )
@@ -16,6 +18,7 @@ from scripts import (
     generation_probe as probe,
 )
 from scripts.check_generation import copy_stopped, fingerprint
+from scripts.verify_install import ROOT
 
 
 def test_changed_generation(tmp_path: Path) -> None:
@@ -66,10 +69,10 @@ def test_prior_inventory_survives_reopen(tmp_path: Path, fault: str) -> None:
     assert original and original.inventory == capture_inventory()
     expected = original.digest()
     for _ in range(2):
-        probe.verify_inventory(tmp_path, receipt, probe.__version__, expected)
+        probe.verify_inventory(tmp_path, receipt, __version__, expected)
     with pytest.raises(ValueError):
         probe.verify_inventory(tmp_path, receipt, "1.0.0", None)
-    with sqlite3.connect(db) as conn:
+    with closing(sqlite3.connect(db)) as conn, conn:
         if fault == "missing":
             conn.execute("DELETE FROM run_inventories")
         else:
@@ -80,10 +83,10 @@ def test_prior_inventory_survives_reopen(tmp_path: Path, fault: str) -> None:
             )
     for _ in range(2):
         with pytest.raises(ValueError):
-            probe.verify_inventory(tmp_path, receipt, probe.__version__, expected)
+            probe.verify_inventory(tmp_path, receipt, __version__, expected)
     if fault == "missing":
         with pytest.raises(ValueError):
-            probe.verify_inventory(tmp_path, receipt, probe.__version__, None)
+            probe.verify_inventory(tmp_path, receipt, __version__, None)
         probe.verify_inventory(tmp_path, receipt, "1.0.0", None)
 
 
@@ -138,6 +141,5 @@ def test_explicit_generations() -> None:
     driver.check_pair("1.1.0", "1.1.1")
     driver.check_pair("1.1.1", "1.2.0")
     assert (
-        check.VERSION
-        == tomllib.loads((check.ROOT / "pyproject.toml").read_text())["project"]["version"]
+        check.VERSION == tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
     )

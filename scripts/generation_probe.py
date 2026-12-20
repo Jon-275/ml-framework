@@ -33,6 +33,43 @@ def pin(root: Path, result: RunResult) -> Receipt:
     return Receipt(result.run_id, saved.attempt, saved.binding, result.digest())
 
 
+def recorded_inventory(root: Path, receipt: Receipt) -> str | None:
+    """Read the bound inventory without importing newer APIs on the legacy interpreter."""
+    if __version__ == "1.0.0":
+        return None
+    from ml_adapters.control import saved_inventory
+
+    saved = saved_inventory(root / "control.sqlite", receipt.run_id, receipt.attempt)
+    if saved is None:
+        return None
+    if saved.binding != receipt.binding or saved.result_digest != receipt.digest:
+        raise ValueError("Inventory refers to another training attempt")
+    return saved.digest()
+
+
+def verify_inventory(root: Path, receipt: Receipt, version: str, expected: str | None) -> None:
+    """Preserve an inventoried run exactly and never backfill a legacy one."""
+    if (expected is None) != (version == "1.0.0"):
+        raise ValueError("Inventory pin inconsistent with producing version")
+    if recorded_inventory(root, receipt) != expected:
+        raise ValueError("Historical inventory changed")
+    if expected is not None:
+        from ml_delivery.run_evidence import inspect_inventory
+
+        review = inspect_inventory(
+            root, receipt, attempt_inventory_digest=expected, qualified_inventory_digest=None
+        )
+        packages = ("ml-adapters", "ml-contracts", "ml-delivery", "ml-framework", "ml-http")
+        changed = tuple((name, version, __version__) for name in packages if version != __version__)
+        if (
+            review.changed != changed
+            or review.added
+            or review.removed
+            or review.environment != (("runtime",) if changed else ())
+        ):
+            raise ValueError("Unexpected environment change")
+
+
 def create(root: Path) -> None:
     """Save a spent approval, a binary run and a legacy audit before the upgrade."""
     spec, frame = synthetic_dataset(300)
@@ -52,10 +89,14 @@ def create(root: Path) -> None:
     assert event.activated and event.active
     plan, rows = assessment.example()
     audit = assessment.evaluate(root, assessment.freeze(root, plan), rows)
+    receipt = pin(root, old)
+    inventory = recorded_inventory(root, receipt)
+    verify_inventory(root, receipt, __version__, inventory)
     Path("prior.json").write_text(
         json.dumps(
             dict(
-                receipt=asdict(pin(root, old)),
+                receipt=asdict(receipt),
+                inventory=inventory,
                 snapshot=snap,
                 release=event.active.release_id,
                 approval=change.digest(),
@@ -142,12 +183,13 @@ def interrupt_or_retry(root: Path, mode: str) -> None:
         )
 
 
-def reconcile(root: Path, mode: str) -> None:
+def reconcile(root: Path, mode: str, previous: str) -> None:
     """Read both generations using retained identities and refuse historical backfill."""
     prior = json.loads(Path("prior.json").read_bytes())
     registry = ReleaseRegistry(root / "control.sqlite")
     original = Receipt(**prior["receipt"])
     old = inspect_run(root, original)
+    verify_inventory(root, original, previous, prior["inventory"])
     active = registry.active(old.model_id)
     assert active and active.release_id == prior["release"] and active.generation == 1
     model = registry.authorized_release(old.model_id, active.release_id).model
@@ -167,7 +209,6 @@ def reconcile(root: Path, mode: str) -> None:
     from ml_adapters.run_inventory import capture_inventory
 
     database = root / "control.sqlite"
-    assert saved_inventory(database, original.run_id, original.attempt) is None
     new = plan.model_copy(
         update={
             "population": tuple(
@@ -175,7 +216,7 @@ def reconcile(root: Path, mode: str) -> None:
             )
         }
     )
-    if mode == "upgrade":
+    if mode == "interrupt":
         result = run_experiment(root, model, demo_policy(10), prior["snapshot"], "current")
         report = assessment.evaluate(root, assessment.freeze(root, new), rows)
         Path("new.json").write_text(
@@ -184,8 +225,12 @@ def reconcile(root: Path, mode: str) -> None:
         path = root / "assessments/results" / report.digest()
         Path("new.bytes").write_bytes(path.read_bytes())
         path.unlink()
+        return
     saved = json.loads(Path("new.json").read_bytes())
     receipt = Receipt(**saved["receipt"])
+    if mode == "upgrade":
+        retried = run_experiment(root, model, demo_policy(10), prior["snapshot"], "current")
+        assert pin(root, retried) == receipt
     current = inspect_run(root, receipt)
     assert current.runtime_digest != old.runtime_digest and current.run_id != old.run_id
     inventory = saved_inventory(database, receipt.run_id, receipt.attempt)
@@ -202,21 +247,28 @@ def reconcile(root: Path, mode: str) -> None:
     ).read_bytes()
 
 
-def main(mode: str) -> None:
+def main(mode: str, previous: str, candidate: str) -> None:
     """Use only private trial paths in an isolated, assertion-enabled interpreter."""
     if not __debug__ or not sys.flags.isolated or not Path(".generation-trial").is_file():
         raise ValueError("Use scripts.check_generation")
-    assert __version__ == ("1.0.0" if mode in ("create", "restore") else "1.1.0")
+    assert __version__ == (previous if mode in ("create", "restore") else candidate)
     root = Path(
-        {"create": "backup", "upgrade": "current", "restore": "restored", "reopen": "current"}[mode]
+        {
+            "create": "backup",
+            "interrupt": "current",
+            "upgrade": "current",
+            "restore": "restored",
+            "reopen": "current",
+        }[mode]
     ).resolve()
     if mode == "create":
         create(root)
     else:
-        reconcile(root, mode)
-    interrupt_or_retry(root, mode)
+        reconcile(root, mode, previous)
+    if mode != "interrupt":
+        interrupt_or_retry(root, mode)
 
 
 if __name__ == "__main__":
     with patch.object(authority, "_now", return_value=DUE):
-        main(sys.argv[1])
+        main(*sys.argv[1:])
