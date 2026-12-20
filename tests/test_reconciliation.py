@@ -411,3 +411,137 @@ def test_csv_rewritten_midstream_cannot_pass_as_one_revision(tmp_path: Path) -> 
     with pytest.raises(ValueError):
         reconcile(Rewritten(), DECLARED, EXPECTED, batch_size=1)
     assert reconcile(source(tmp_path), DECLARED, EXPECTED).logical_digest == DIGEST
+
+
+LEDGER = DatasetSpec(
+    dataset_id="ledger",
+    columns=(
+        ColumnSpec(name="id", dtype="integer"),
+        ColumnSpec(name="cents", dtype="integer", nullable=True),
+    ),
+    primary_key=("id",),
+    features=("cents",),
+    split=SplitSpec(strategy="random"),
+)
+REVISION = SourceDeclaration(
+    source_version="v1", preparation_revision="extract", units={"id": "id", "cents": "usd-cent"}
+)
+AS_OF = datetime(2026, 1, 1, tzinfo=UTC)
+IDS = (-(2**63), -(2**53) - 1, -(2**53), 2**53, 2**53 + 1, 2**63 - 1)
+
+
+def ledger_sources(
+    root: Path, ids: tuple[int, ...], scale: int
+) -> tuple[FileSource, DuckDBSource, FileSource]:
+    """Write independently typed sources, including Parquet without pandas metadata."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    rows = [(key, key if key != 2**53 else None) for key in reversed(ids)]
+    csv = source(root, "id,cents\n" + "".join(f"{k},{'' if v is None else v}\n" for k, v in rows))
+    sql = DuckDBSource(root / "ledger.db", "ledger")
+    with connect_duckdb(sql.database) as db:
+        db.execute(f"CREATE TABLE ledger (id DECIMAL(22,{scale}), cents BIGINT)")
+        db.executemany("INSERT INTO ledger VALUES (?, ?)", rows)
+    parquet = FileSource(root / "ledger.parquet")
+    pq.write_table(
+        pa.table({"id": [key for key, _ in rows], "cents": [v for _, v in rows]}),
+        parquet.path,
+        row_group_size=2,
+    )
+    return csv, sql, parquet
+
+
+@pytest.mark.parametrize("kind", ["csv", "sql", "scaled", "parquet"])
+def test_exact_source_keys_and_nullable_cents_survive_reload(tmp_path: Path, kind: str) -> None:
+    csv, sql, parquet = ledger_sources(tmp_path, IDS, 2 if kind == "scaled" else 0)
+    adapter = {"csv": csv, "sql": sql, "scaled": sql, "parquet": parquet}[kind]
+    expected = csv.read(LEDGER)
+    assert keys(expected, LEDGER) == [f"[{key}]" for key in IDS]
+    assert expected["cents"].to_list() == [v if v != 2**53 else pd.NA for v in IDS]
+    controls = Expectations(
+        dataset=LEDGER,
+        declaration=REVISION,
+        expected_rows=len(IDS),
+        controls=(ControlTotal(column="id", expected="-1"),),
+        logical_digest=table_digest(expected, LEDGER),
+    )
+    store = SnapshotStore(tmp_path / "snapshots")
+    pd.testing.assert_frame_equal(adapter.read(LEDGER), expected)
+    direct = store.freeze(
+        adapter, LEDGER, "direct", source_version="v1", preparation_revision="extract", as_of=AS_OF
+    )
+    assert direct.logical_digest == controls.logical_digest
+    pd.testing.assert_frame_equal(store.load("direct")[1], expected)
+    for size in (1, 4, 20):
+        checked = reconcile(adapter, REVISION, controls, batch_size=size)
+        pd.testing.assert_frame_equal(checked.read(LEDGER), expected)
+        frozen = freeze_batches(
+            tmp_path, adapter, REVISION, controls, "checked", as_of=AS_OF, batch_size=size
+        )
+        manifest, actual = store.load("checked")
+        assert manifest == frozen and manifest.logical_digest == direct.logical_digest
+        pd.testing.assert_frame_equal(actual, expected)
+
+
+@pytest.mark.parametrize(
+    "value", ["9007199254740993.1", "9223372036854775808", "-9223372036854775809"]
+)
+def test_invalid_decimal_cannot_publish(tmp_path: Path, value: str) -> None:
+    sql = DuckDBSource(tmp_path / "ledger.db", "ledger")
+    parquet = FileSource(tmp_path / "ledger.parquet")
+    with connect_duckdb(sql.database) as db:
+        db.execute("CREATE TABLE ledger AS SELECT ?::DECIMAL(22,1) AS id, 250 AS cents", [value])
+        db.execute("COPY ledger TO ? (FORMAT PARQUET)", [str(parquet.path)])
+    store = SnapshotStore(tmp_path / "snapshots")
+    for adapter in (sql, parquet):
+        with pytest.raises(ValueError):
+            store.freeze(
+                adapter, LEDGER, "bad", source_version="v1", preparation_revision="r", as_of=AS_OF
+            )
+        assert store.snapshot_ids() == ()
+
+
+def test_duckdb_direct_read_cannot_follow_external_views(tmp_path: Path) -> None:
+    _, sql, parquet = ledger_sources(tmp_path, (1,), 0)
+    with connect_duckdb(sql.database) as db:
+        db.read_parquet(str(parquet.path)).create_view("external_ledger")
+    view = DuckDBSource(sql.database, "external_ledger")
+    with pytest.raises(ValueError) as failed:
+        view.read(LEDGER)
+    assert str(parquet.path) not in "".join(format_exception(failed.value))
+
+
+def test_parquet_revision_change_invalidates_all_batches(tmp_path: Path) -> None:
+    _, _, parquet = ledger_sources(tmp_path, IDS, 0)
+    batches = parquet.batches(LEDGER, batch_size=1)
+    assert len(next(batches)) == 1
+    with parquet.path.open("ab") as stream:
+        stream.write(b"PRIVATE")
+    with pytest.raises(ValueError) as failed:
+        list(batches)
+    assert "PRIVATE" not in "".join(format_exception(failed.value))
+    with pytest.raises(ValueError) as malformed:
+        parquet.read(LEDGER)
+    assert str(parquet.path) not in "".join(format_exception(malformed.value))
+
+
+def test_single_decimal_key_never_reuses_adjacent_snapshot(tmp_path: Path) -> None:
+    sql = DuckDBSource(tmp_path / "ledger.db", "ledger")
+    store = SnapshotStore(tmp_path / "snapshots")
+
+    def freeze(key: int) -> None:
+        with connect_duckdb(sql.database) as db:
+            db.execute(
+                "CREATE OR REPLACE TABLE ledger AS SELECT ?::DECIMAL(18,0) AS id, 250 AS cents",
+                [key],
+            )
+        store.freeze(
+            sql, LEDGER, "prior", source_version="v1", preparation_revision="r", as_of=AS_OF
+        )
+
+    freeze(2**53 + 1)
+    with pytest.raises(ValueError, match="different data"):
+        freeze(2**53)
+    freeze(2**53 + 1)
+    assert keys(store.load("prior")[1], LEDGER) == ["[9007199254740993]"]
