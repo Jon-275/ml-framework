@@ -31,12 +31,17 @@ def test_consumer_imports() -> None:
 def test_delivery_commands_are_discoverable(capsys: pytest.CaptureFixture[str]) -> None:
     commands = """
     report init inspect-data freeze-data profile-data plan export-scores freeze-plan
-    evaluate inspect prepare-demo demo run status forecast-demo forecast-run prepare-electricity
+    evaluate inspect recover-assessment prepare-demo demo run status forecast-demo forecast-run
+    prepare-electricity
     prepare-public public-demo cluster-demo tabular-run activate active-model freeze-reference
     rollback schedule-add schedule-pause schedule-resume schedule-run schedule-start
     schedule-status schedule-stop schedule-tick score-active
     """
+    from argparse import _SubParsersAction
+
     parser = build_parser()
+    (subcommands,) = [a for a in parser._actions if isinstance(a, _SubParsersAction)]
+    assert set(commands.split()) == set(subcommands.choices)
     for command in commands.split():
         with pytest.raises(SystemExit) as exit_info:
             parser.parse_args(["--workspace", "unused", command, "--help"])

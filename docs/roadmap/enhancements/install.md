@@ -2,7 +2,7 @@
 
 Use this guide on the exact clean candidate source with Python 3.12, uv,
 the matching build tools and a prepared local cache. Keep a separate copy
-of the reviewed manifest and its checksum. For 1.0.0 use its
+of the reviewed manifest and its checksum. For 1.0.0 use checkout `81d93cf` with its
 [original guide and pins](../stable.md). Never mix the two generations.
 
 From the candidate checkout, build in a new private directory.

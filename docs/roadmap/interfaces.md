@@ -76,7 +76,7 @@ the inventory from GTM Toolkit revision `1f04451d` and the
 
 ## Command line and data formats
 
-The [interface tests](../../tests/test_consumer_interfaces.py) exercise help for all 34
+The [interface tests](../../tests/test_consumer_interfaces.py) exercise help for all 35
 current `ml-delivery` commands. Help checks that the names resolve without executing a job.
 The tests also parse a new workspace’s `schedule-status` output, check that
 `ml-contracts validate model` grants no activation, and compare `ml-contracts schema forecast` with the

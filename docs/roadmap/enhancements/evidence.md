@@ -70,3 +70,53 @@ The combined recheck at a3e33c6 passed 71 cases covering recovery, inventory,
 group decisions, submission identity and 1.x signatures. The capacity summary
 matched its retained trial data. Independent forecast rechecks, the public
 inputs and finance replays used the same designs, data and thresholds.
+
+## Combined replay
+
+Operations review at 69daaed exposed three faults in disposable workspaces.
+The coordinator reopened twelve rows at 40a7488, retaining the original
+results. Frozen plan reads now refuse pipes and links (8269bf5). A result
+with an inventory must arrive as a typed value. The journal checks the
+digest of the value it will persist (7102658). Legacy writes without
+inventory still accept strings.
+
+A simulated fault after the release event could leave a spent approval
+with no active model. The last read now checks the complete pointer,
+release, approval and claims, including the empty set on rollback
+(a8e7e18). Deleting the pointer or approval and replacing the release
+each left zero committed events, pointers, spent approvals and claims.
+All three retries succeeded. These checks assume a trusted local store.
+
+At d05c0af, 183 focused cases passed. Run the following from the
+locked checkout with the [pinned inputs](../public-inputs.md) in
+`work/sources`. Run the tests listed in the application section above
+and `tests/test_submission_identity.py`, `test_compatibility_baseline.py`
+and `test_consumer_interfaces.py` under `tests/`.
+
+```sh
+.venv/bin/python -m scripts.check_opportunities
+.venv/bin/python -m examples.bike_validation
+.venv/bin/python -m scripts.check_repeated_measures
+```
+
+All three outputs matched the first integrated run byte for byte.
+The ranking replay withheld week five and lost 0.003171285 in paired
+Brier gain despite higher list yield. The finance replay matched the
+600 to 250 cent reduction. Two centers cannot support wider inference.
+Equal weighting across the eleven entities gave −19/11 dollars. Pooling
+the 110 rows gave +80/110. No decision changed. The bike replay left
+165 absent hours unfilled and 3,476 reserved hours unused for fitting.
+Ridge beat the calendar reference by 6.422376 rentals in validation MAE.
+
+All 128 supported signatures and the four contract digests matched the
+1.0.0 wheels. Binary classification, regression, clustering and forecasting
+retained predictions through interruption and retry. All 35 CLI commands
+passed help checks, including the new recovery command. The binary runtime
+digest changed from `8874f125a9fe` to `0b060a9a9d35`, and forecasting from
+`7615a399422f` to `9a7e445aef5d` (prefixes from the two local environments).
+Both include code and version identity. Start new work with new IDs.
+Historical runs keep their own identity and unknown inventory.
+
+The offline build on 394c81f passed the [installation and guide checks](install.md)
+for both wheel paths. AutoARIMA logged six fit warnings per horizon on each path. Qualification
+repeats these checks on the frozen revision.
