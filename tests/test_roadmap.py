@@ -341,3 +341,18 @@ def test_real_publication_record() -> None:
     assert result.returncode == 0
     assert result.stdout.count("Included in 1.0.0") == 9
     assert result.stdout.count("Recorded") == 1 and "81/81 done" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "[Retired][old]\n\n[old]: stable.md",
+        "<https://example.org/v1.0.0>",
+        "https://example.org/v1.0.0",
+    ],
+)
+def test_extra_active_installation_links_are_rejected(extra: str) -> None:
+    """A second link must not evade the inline check through alternate markup."""
+    page = (ROOT / "docs/roadmap/README.md").read_text()
+    with pytest.raises(AssertionError, match="designated stable guide"):
+        check_installation_route(page.replace("Follow the guide", extra + "\nFollow the guide"))
