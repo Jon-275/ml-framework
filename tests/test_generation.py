@@ -1,9 +1,24 @@
 """Guard the stopped backup and qualify the installed upgrade before execution."""
 
+import json
+import sqlite3
+import tomllib
+from contextlib import closing
 from pathlib import Path
 
 import pytest
+from ml_delivery import __version__
+from scripts import (
+    check_enhancement as check,
+)
+from scripts import (
+    check_generation as driver,
+)
+from scripts import (
+    generation_probe as probe,
+)
 from scripts.check_generation import copy_stopped, fingerprint
+from scripts.verify_install import ROOT
 
 
 def test_changed_generation(tmp_path: Path) -> None:
@@ -34,3 +49,97 @@ def test_changed_generation(tmp_path: Path) -> None:
         fingerprint(saved)
     with pytest.raises(FileExistsError):
         copy_stopped(fresh, fresh, old)
+
+
+@pytest.mark.parametrize("fault", ["missing", "changed"])
+def test_prior_inventory_survives_reopen(tmp_path: Path, fault: str) -> None:
+    """A completed, inventoried attempt cannot become legacy on a later read."""
+    from ml_adapters.control import saved_inventory
+    from ml_adapters.run_inventory import capture_inventory
+    from ml_delivery.demo import demo_model, demo_policy, synthetic_dataset
+    from ml_delivery.public_data import freeze_public
+    from ml_delivery.runner import run_experiment
+
+    spec, frame = synthetic_dataset(300)
+    snap = freeze_public(tmp_path, spec, frame, {}, probe.DUE)["csv_snapshot"]
+    result = run_experiment(tmp_path, demo_model(spec), demo_policy(10), snap, "prior")
+    receipt = probe.pin(tmp_path, result)
+    db = tmp_path / "control.sqlite"
+    original = saved_inventory(db, receipt.run_id, receipt.attempt)
+    assert original and original.inventory == capture_inventory()
+    expected = original.digest()
+    for _ in range(2):
+        probe.verify_inventory(tmp_path, receipt, __version__, expected)
+    with pytest.raises(ValueError):
+        probe.verify_inventory(tmp_path, receipt, "1.0.0", None)
+    with closing(sqlite3.connect(db)) as conn, conn:
+        if fault == "missing":
+            conn.execute("DELETE FROM run_inventories")
+        else:
+            other = original.model_copy(update={"binding": "a" * 64})
+            conn.execute(
+                "UPDATE run_inventories SET payload=?, digest=?",
+                (other.model_dump_json(), other.digest()),
+            )
+    for _ in range(2):
+        with pytest.raises(ValueError):
+            probe.verify_inventory(tmp_path, receipt, __version__, expected)
+    if fault == "missing":
+        with pytest.raises(ValueError):
+            probe.verify_inventory(tmp_path, receipt, __version__, None)
+        probe.verify_inventory(tmp_path, receipt, "1.0.0", None)
+
+
+@pytest.mark.parametrize("version", ["1.1.0", "1.1.1", "1.2.0"])
+def test_retained_release(tmp_path: Path, version: str) -> None:
+    """Bind prior artifacts and installed profiles to an independently kept record."""
+    build = tmp_path / "build"
+    for kind in ("direct", "rebuilt"):
+        directory = build / kind
+        directory.mkdir(parents=True)
+        for name in check.files(kind, version):
+            (directory / name).write_text(name)
+    (build / "constraints.txt").write_text(check.export())
+    for profile, inventory in check.expected_profiles(version).items():
+        for kind in ("direct", "rebuilt"):
+            site = build / f"{kind}-{profile}" / "lib" / "python3.12" / "site-packages"
+            for name, pin in inventory.items():
+                package = site / f"{name}-1.dist-info"
+                package.mkdir(parents=True)
+                (package / "METADATA").write_text(f"Name: {name}\nVersion: {pin}\n")
+    record = check.measure(build, version, "a" * 40, "b" * 64)
+    manifest = tmp_path / "retained.json"
+    manifest.write_text(json.dumps(record))
+    sha = check.digest(manifest)
+    assert check.retained(build, version, manifest, sha) == record
+    with pytest.raises(ValueError):
+        check.retained(build, version, manifest, "0" * 64)
+    with pytest.raises(ValueError):
+        check.retained(build, "1.3.0", manifest, sha)
+    archive = next((build / "direct").glob("*.tar.gz"))
+    saved = archive.read_bytes()
+    archive.write_bytes(b"changed")
+    with pytest.raises(ValueError):
+        check.retained(build, version, manifest, sha)
+    archive.write_bytes(saved)
+    next((build / "rebuilt-tabular").rglob("METADATA")).unlink()
+    with pytest.raises(ValueError):
+        check.retained(build, version, manifest, sha)
+
+
+@pytest.mark.parametrize(
+    ("previous", "candidate"),
+    [("1.1.0", "1.1.0"), ("1.2.0", "1.1.1"), ("../old", "1.1.1"), ("1.0.0", "1.1.1")],
+)
+def test_invalid_pair(previous: str, candidate: str) -> None:
+    with pytest.raises(ValueError):
+        driver.check_pair(previous, candidate)
+
+
+def test_explicit_generations() -> None:
+    driver.check_pair("1.0.0", "1.1.0")
+    driver.check_pair("1.1.0", "1.1.1")
+    driver.check_pair("1.1.1", "1.2.0")
+    assert (
+        check.VERSION == tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
+    )
