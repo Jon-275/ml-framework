@@ -150,7 +150,8 @@ def test_silent_score_loss_rolls_back(tmp_path: Path, fault: str) -> None:
     request = demonstrate(tmp_path)
     args = (tmp_path, str(request["model"]), str(request["snapshot"]), "silent")
     sql = {
-        "skip": "BEFORE INSERT ON scoring_pins WHEN NEW.run_id='silent' BEGIN SELECT RAISE(IGNORE); END",
+        "skip": """BEFORE INSERT ON scoring_pins WHEN NEW.run_id='silent'
+                BEGIN SELECT RAISE(IGNORE); END""",
         "result": """AFTER UPDATE ON runs WHEN NEW.run_id='silent' AND NEW.state='succeeded'
                   BEGIN UPDATE runs SET result_json=NULL WHERE run_id='silent'; END""",
         "pin": """AFTER UPDATE ON attempts WHEN NEW.run_id='silent' AND NEW.state='succeeded'
