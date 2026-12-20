@@ -257,3 +257,21 @@ def test_rate_sensitivity_keeps_complete_pairs(actions: list[str]) -> None:
         assert summary.plan.lower_tail_ticks == 10027
         assert (summary.reference_tail, summary.candidate_tail) == tails
     assert reconcile(SCENARIO, LEDGER) == original
+
+
+def test_changed_seed_on_one_policy_invalidates_equal_balances() -> None:
+    """Challenge the comparator after both ledgers have passed reconciliation."""
+    from examples.simulated_cashflow import reconcile_rate_sensitivity
+    from ml_framework.simulation import compare_policies
+
+    with patch("examples.simulated_cashflow.compare_policies", wraps=compare_policies) as observed:
+        result = reconcile_rate_sensitivity(*higher_rate_fixture())
+    plan, reference, candidate = observed.call_args.args
+    changed = candidate.inputs.model_copy(update={"seed": 18})
+    stale = candidate.model_copy(update={"inputs": changed})
+    with pytest.raises(ValueError, match="frozen scenario"):
+        compare_policies(plan, reference, stale, expected_digest=result.report.plan_digest)
+    assert (
+        compare_policies(plan, reference, candidate, expected_digest=result.report.plan_digest)
+        == result
+    )
