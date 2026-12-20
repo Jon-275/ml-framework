@@ -9,8 +9,8 @@ continue to apply. Leave 1.0.0 environments and their backups intact.
 
 Download the five wheels, five source archives and `SHA256SUMS` from
 [GitHub release v1.1.0](https://github.com/Jon-275/ml-framework/releases/tag/v1.1.0)
-into a new empty directory. Verify the checksums against the reviewed
-1.1.0 record on main. Only use files from a trusted source.
+into a new empty directory. Check the SHA-256 of the checksum file against the reviewed
+1.1.0 record on main before running these commands. Only use files from a trusted source.
 The record and manifest follow the package commit in Git history.
 
 From the download directory, check the ten files and install the tabular
@@ -18,11 +18,16 @@ profile in a fresh environment. The example assumes a trusted dependency
 source or prepared cache.
 
 ```sh
-shasum -a 256 -c SHA256SUMS
-uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python ./*.whl
-uv pip check --python .venv/bin/python
-.venv/bin/ml-delivery --workspace trial demo --algorithm logistic-regression --run-id first
+shasum -a 256 -c SHA256SUMS &&
+uv venv --python 3.12 .venv &&
+uv pip install --python .venv/bin/python \
+  ./ml_contracts-1.1.0-py3-none-any.whl \
+  ./ml_framework-1.1.0-py3-none-any.whl \
+  ./ml_http-1.1.0-py3-none-any.whl \
+  ./ml_adapters-1.1.0-py3-none-any.whl \
+  ./ml_delivery-1.1.0-py3-none-any.whl &&
+uv pip check --python .venv/bin/python &&
+.venv/bin/ml-delivery --workspace trial demo --algorithm logistic-regression --run-id first &&
 .venv/bin/ml-delivery --workspace trial status --run-id first
 ```
 
@@ -43,8 +48,8 @@ outside this checkout. Set `sha256` to the independent digest in the
 1.1.0 record. Keep the prior release and candidate manifests separate.
 
 ```sh
-export UV_OFFLINE=1
-uv sync --locked
+export UV_OFFLINE=1 &&
+uv sync --locked &&
 .venv/bin/python scripts/verify_install.py
 ```
 
@@ -53,8 +58,8 @@ file. Set `previous` to the verified 1.0.0 build directory including
 both wheel sets, the archives and the constraints file.
 
 ```sh
-.venv/bin/python -m scripts.check_enhancement "$build" "$manifest" --sha256 "$sha256"
-.venv/bin/python -m scripts.check_guides "$build"
+.venv/bin/python -m scripts.check_enhancement "$build" "$manifest" --sha256 "$sha256" &&
+.venv/bin/python -m scripts.check_guides "$build" &&
 .venv/bin/python -m scripts.check_generation "$previous" "$build" "$manifest" --sha256 "$sha256"
 ```
 
