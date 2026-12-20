@@ -38,8 +38,83 @@ def serial_pins() -> dict[tuple[int, str, int], tuple[str, str]]:
         return reference_trials(list(csv.DictReader(stream)))
 
 
+def storage_summary(records: list[dict[str, str]]) -> str:
+    """Require matched source, outcome, population and eligibility before comparing stores."""
+    clocks = (
+        "fixture_ms",
+        "freeze_ms",
+        "cold_ms",
+        "warm_ms",
+        "validate_ms",
+        "fit_ms",
+        "predict_ms",
+        "compare_ms",
+        "search_ms",
+        "write_ms",
+        "retry_ms",
+    )
+    measures = (
+        *clocks,
+        "wall_ms",
+        "cpu_ms",
+        "peak_mib",
+        "durable_bytes",
+        "scratch_bytes",
+        "input_blocks",
+        "output_blocks",
+    )
+    controls: dict[tuple[int, str, int], tuple[str, str, float]] = {}
+    groups: dict[tuple[int, str, int, str], list[dict[str, str]]] = {}
+    for trial, r in zip(trials("storage"), records, strict=True):
+        _, rows, name, width, mode = trial
+        if (
+            (int(r["repeat"]), int(r["rows"]), r["name"], int(r["width"]), r["mode"]) != trial
+            or r["status"] != "ok"
+            or r["pressure"] != "1"
+            or int(r["evaluated"]) != rows // 5
+            or int(r["edges"]) != 10 * (rows // 5)
+            or not math.isfinite(float(r["loss"]))
+            or any(not re.fullmatch("[a-f0-9]{64}", r[k]) for k in ("source", "digest"))
+            or any(int(r[k]) < 0 for k in ("input_blocks", "output_blocks"))
+            or any(int(r[k]) <= 0 for k in ("durable_bytes", "scratch_bytes"))
+        ):
+            raise ValueError("invalid storage trial")
+        if (
+            _positive(r["available_gib"]) < 4
+            or _positive(r["disk_gib"]) < 8
+            or not 0 <= float(r["load"]) <= 12
+            or _positive(r["peak_mib"]) > MAX_PEAK_MIB
+            or not sum(_positive(r[k]) for k in clocks)
+            <= _positive(r["wall_ms"])
+            <= MAX_SECONDS * 1000
+            or _positive(r["cpu_ms"]) > MAX_SECONDS * 1000 * 15
+        ):
+            raise ValueError("invalid storage measurements")
+        identity = r["source"], r["digest"], float(r["loss"])
+        if controls.setdefault((rows, name, width), identity) != identity:
+            raise ValueError("storage methods disagree")
+        groups.setdefault((rows, name, width, mode), []).append(r)
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\n")
+    writer.writerow(
+        [
+            "rows",
+            "name",
+            "width",
+            "mode",
+            *(f"{k}_{stat}" for k in measures for stat in ("median", "min", "max")),
+        ]
+    )
+    for profile, group in groups.items():
+        values = [[float(r[k]) for r in group] for k in measures]
+        writer.writerow([*profile, *(f(v) for v in values for f in (median, min, max))])
+    return buf.getvalue()
+
+
 def summary(records: list[dict[str, str]], study: str = "stages") -> str:
     """Check order, receipt parity, stage accounting and resource limits before grouping."""
+    if study == "storage":
+        return storage_summary(records)
     if study not in ("stages", "alternatives"):
         raise ValueError("unknown study")
     paired = study == "alternatives"
