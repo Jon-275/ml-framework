@@ -3,10 +3,9 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from examples.allocation.scope import Scope
 from hypothesis import given
 from hypothesis import strategies as st
-
-from examples.allocation.scope import Scope
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 END = NOW + timedelta(days=7)
