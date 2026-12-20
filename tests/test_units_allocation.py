@@ -1,6 +1,5 @@
 """Exemptions concern named sites, never implicit shortcuts between neighbors."""
 
-
 import pytest
 from examples.allocation.inputs import Account, Control, Seller, Slice, Territory, freeze
 from examples.allocation.units import Adjacency, Remote, build_units
