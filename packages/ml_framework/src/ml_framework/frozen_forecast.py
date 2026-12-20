@@ -35,6 +35,7 @@ class ForecastGrid:
             or list(ordered.horizon_step) != list(range(1, len(times) + 1)) * len(self.series)
             or not (ordered.cutoff == self.origin).all()
             or ordered.cutoff.isna().any()
+            or ordered.prediction.isna().any()
             or not np.isfinite(ordered.prediction).all()
             or not (ordered.groupby("unique_id").size() == len(times)).all()
         ):
@@ -57,7 +58,7 @@ def serving_grid(
     cutoffs = tuple(pd.Timestamp(f.trained_through or f.cutoff) for f in evaluation.folds)
     index, _ = _selection(cutoffs, origin, forecast, MAXIMUM_LEAD)
     targets = pd.date_range(
-        origin, periods=forecast.horizon + 1, freq=FREQUENCIES[forecast.frequency]
+        origin.tz_convert("UTC"), periods=forecast.horizon + 1, freq=FREQUENCIES[forecast.frequency]
     )[1:]
     return ForecastGrid(cohort, origin, tuple(targets), cutoffs[index])
 

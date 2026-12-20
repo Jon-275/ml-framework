@@ -19,6 +19,7 @@ from ml_delivery.runner import run_experiment
 from ml_delivery.scheduling import Scheduler, ScheduleSpec
 from ml_delivery.serving import score_active
 from ml_framework.forecasting import BacktestPlan, ForecastArtifact
+from ml_framework.frozen_forecast import frozen_forecast
 
 
 def test_binary_automatic_activation_and_active_scoring(tmp_path: Path) -> None:
@@ -176,13 +177,12 @@ def test_frozen_population_and_unspent_request(
     run_forecast(tmp_path, draft, policy, snap, "base", plan)
     model = freeze_reference(tmp_path, draft, policy, "base")
     run_forecast(tmp_path, model, policy, snap, "fit", plan)
-    original = releases.frozen_forecast
 
     def extra_series(
         bundle: ForecastArtifact, origin: pd.Timestamp, horizon: int
     ) -> tuple[pd.DataFrame, int]:
         """Return a valid grid plus a hidden extra incumbent series."""
-        complete, index = original(bundle, origin, horizon)
+        complete, index = frozen_forecast(bundle, origin, horizon)
         extra = complete[complete.unique_id == "meter-000"].assign(unique_id="unexpected")
         return pd.concat([complete, extra]), index
 
