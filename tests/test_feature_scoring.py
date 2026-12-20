@@ -99,6 +99,11 @@ def test_unseen_accounts(tmp_path: Path, binary: bool, monkeypatch: pytest.Monke
     wrong = expected.copy()
     wrong.loc[0, "row_key"] = keys(frame.head(1), spec)[0]
     with monkeypatch.context() as patch:
+        patch.setattr(PredictionStore if binary else TabularStore, "read", lambda *_: wrong)
+        with pytest.raises(ValueError, match="keys"):
+            score_active(tmp_path, model.model_id, clean, "serve")
+    assert score_active(tmp_path, model.model_id, clean, "serve") == result
+    with monkeypatch.context() as patch:
         patch.setattr(serving, "score_binary" if binary else "score_regression", lambda *_: wrong)
         with pytest.raises(ValueError, match="keys"):
             score_active(tmp_path, model.model_id, clean, "substitution")
