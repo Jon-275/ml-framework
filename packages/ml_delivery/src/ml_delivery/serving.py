@@ -61,6 +61,7 @@ class ScoreDetail(Contract):
 class ScoreReceipt(Contract):
     """Historical batches may have no independently recorded scoring detail."""
 
+    kind: Literal["active-score"] = "active-score"
     result: ActiveScoreResult
     detail: ScoreDetail | None
     detail_digest: Digest | None = None
