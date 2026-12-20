@@ -134,3 +134,29 @@ def test_factory_replacement_at_same_alias() -> None:
         assert runtime_digest() != runtime
     finally:
         catalog.unregister(name)
+
+
+def test_unavailable_factory_import(tmp_path: Path) -> None:
+    """Distinguish an absent extra from changes in a present but unloadable helper."""
+    from importlib.machinery import ModuleSpec
+
+    def build() -> int:
+        from math import floor
+
+        return floor(1.5)
+
+    loaded = catalog.factory_fingerprint(build)
+    helper = tmp_path / "extra.py"
+    with (
+        patch(
+            "importlib.util.find_spec", return_value=ModuleSpec("math", None, origin=str(helper))
+        ),
+        patch("importlib.import_module", side_effect=ImportError),
+    ):
+        absent = catalog.factory_fingerprint(build)
+        helper.write_text("raise ImportError('one')\n")
+        first = catalog.factory_fingerprint(build)
+        helper.write_text("raise ImportError('two')\n")
+        second = catalog.factory_fingerprint(build)
+    assert len({loaded, absent, first, second}) == 4
+    assert catalog.factory_fingerprint(build) == loaded
