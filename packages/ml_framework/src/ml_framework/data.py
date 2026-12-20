@@ -176,14 +176,25 @@ def split_dataset(frame: pd.DataFrame, spec: DatasetSpec) -> DatasetSplit:
     partition begins.
 
     Raises:
-        ValueError: Fewer than two training units, or a purge that leaves fewer
-            than two training periods or no validation period.
+        ValueError: Any missing timestamp in a temporal split, fewer than two
+            training units, or a purge that leaves fewer than two training
+            periods or no validation period.
     """
     return _partition(normalize(frame, spec), spec)
 
 
+def require_temporal_times(frame: pd.DataFrame, spec: DatasetSpec) -> None:
+    """Reject unknown periods before grouping or using normalized temporal evidence."""
+    if spec.split.strategy == "temporal":
+        assert spec.time_column is not None
+        missing = frame[spec.time_column].isna().sum()
+        if missing:
+            raise ValueError(f"temporal split has {missing} missing observation timestamps")
+
+
 def _partition(frame: pd.DataFrame, spec: DatasetSpec) -> DatasetSplit:
     """Assign already normalized rows, applying the declared purge once."""
+    require_temporal_times(frame, spec)
     rng = np.random.default_rng(spec.split.seed)
     if spec.split.strategy == "temporal":
         assert spec.time_column is not None

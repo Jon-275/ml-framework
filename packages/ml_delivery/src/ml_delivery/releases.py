@@ -36,7 +36,13 @@ from ml_contracts import (
     canonical_digest,
 )
 from ml_framework.algorithms import Classifier, probabilities
-from ml_framework.data import DatasetSplit, keys, split_dataset, table_digest
+from ml_framework.data import (
+    DatasetSplit,
+    keys,
+    require_temporal_times,
+    split_dataset,
+    table_digest,
+)
 from ml_framework.forecasting import ForecastArtifact, forecast_rows_digest
 from ml_framework.frozen_forecast import frozen_forecast
 from ml_framework.outputs import prediction_digest
@@ -303,7 +309,7 @@ def _forecast_evidence(
             how="left",
             validate="one_to_one",
         )
-        if len(merged) != len(observed) or merged.prediction.isna().any():
+        if len(predictions) != len(observed) or merged.prediction.isna().any():
             raise ValueError("incumbent cannot cover candidate forecast panel")
         merged["error"] = np.abs(merged.actual - merged.prediction) / merged.scale
         all_errors.append(merged[["unique_id", "error"]])
@@ -442,6 +448,7 @@ def _reserved_evidence(
     """Collect scores and membership without committing any reserved observations."""
     spec = model.dataset
     frame = split.test
+    require_temporal_times(frame, spec)
     row_keys = keys(frame, spec)
     if incumbent:
         _, old_frame = SnapshotStore(workspace / "snapshots").load(incumbent.snapshot_id)

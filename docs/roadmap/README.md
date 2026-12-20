@@ -1,9 +1,18 @@
 # ML Framework execution roadmap
 
 Plan work after 1.1 with the [next-generation roadmap](next-generation/README.md).
-For current installation use the [stable guide](enhancements/stable.md).
 The [enhancement roadmap](enhancements/README.md) records the 1.1 work.
-The original registers below preserve the 1.0 scope, evidence and publication history.
+
+Read the [local integrity patch record](releases/1.1.1.md) for candidate checks and migration risks.
+
+## Current installation
+
+[Install and verify ML Framework 1.1.0](enhancements/stable.md).
+Follow the guide to verify the downloads and install all five packages together.
+
+## Original 1.0 plan
+
+The registers below preserve the 1.0 scope, evidence and publication history.
 
 The goal for 1.0 is a local Python engine that three independent teams can install, use and audit.
 GTM must reproduce weekly rankings, finance must reconcile forecasts and scenarios, and a research

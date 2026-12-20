@@ -1,15 +1,17 @@
-"""Upgrade a stopped synthetic 1.0.0 copy and independently restore the prior pair."""
+"""Upgrade a stopped synthetic copy and independently restore the prior pair."""
 
 import argparse
+import re
 import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from packaging.utils import canonicalize_name
+from packaging.version import Version
 
-from scripts.check_enhancement import VERSION, digest, export, inspect_build, match, pins
+from scripts.check_enhancement import VERSION, digest, export, inspect_build, match, pins, retained
 from scripts.check_stable import verify
-from scripts.qualify_candidate import LOCK, Release, install, run, same, stage, wheel
+from scripts.qualify_candidate import Release, install, run, same, stage, wheel
 from scripts.verify_install import PACKAGES
 
 PROBE = Path(__file__).with_name("generation_probe.py").resolve()
@@ -52,34 +54,82 @@ def exercise(root: Path, previous: Release, candidate: Release) -> None:
     (root / ".generation-trial").touch()
     python = root / "upgraded/bin/python"
     software(root, python, "previous", previous)
-    run(root, python, "-BI", PROBE, "create")
+
+    def probe(interpreter: Path, mode: str) -> None:
+        """Start an isolated process for each recovery step with both intended versions."""
+        run(root, interpreter, "-BI", PROBE, mode, previous.version, candidate.version)
+
+    probe(python, "create")
     backup = root / "backup"
     saved = fingerprint(backup)
     copy_stopped(backup, root / "current", saved)
     software(root, python, "candidate", candidate)
-    run(root, python, "-BI", PROBE, "upgrade")
+    probe(python, "interrupt")
+    probe(python, "upgrade")
     current = fingerprint(root / "current")
     copy_stopped(backup, root / "restored", saved)
     restored = root / "original/bin/python"
     software(root, restored, "previous", previous)
-    run(root, restored, "-BI", PROBE, "restore")
+    probe(restored, "restore")
     if fingerprint(backup) != saved or fingerprint(root / "current") != current:
         raise ValueError("Restore altered another generation")
-    run(root, python, "-BI", PROBE, "reopen")
+    for _ in range(2):
+        probe(python, "reopen")
 
 
-def rehearse(old: Path, new: Path, manifest: Path, sha256: str) -> None:
-    """Stage only verified wheels and use identical external constraints."""
-    previous = verify(old)
-    observed = inspect_build(new)
-    match(manifest, sha256, observed)
+def check_pair(previous: str, candidate: str) -> None:
+    """Keep the legacy control separate and allow only forward stable 1.x pairs."""
+    for version in (previous, candidate):
+        if not re.fullmatch(r"1\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", version):
+            raise ValueError("Expected stable 1.x versions")
+    if previous == "1.0.0" and candidate == "1.1.0":
+        return
+    if not Version("1.1.0") <= Version(previous) < Version(candidate):
+        raise ValueError("Expected an explicit forward pair or the legacy control")
+
+
+def verified_release(version: str, observed: dict[str, object]) -> Release:
+    """Bind each wheel to the verified manifest for this generation."""
     hashes = observed["artifacts"]
-    if not isinstance(hashes, dict):
-        raise ValueError("Missing artifacts")
-    candidate = Release(VERSION, {n: hashes["direct/" + wheel(n, VERSION)] for n in PACKAGES})
+    if observed["version"] != version or not isinstance(hashes, dict):
+        raise ValueError("Missing or mismatched release artifacts")
+    return Release(version, {n: hashes["direct/" + wheel(n, version)] for n in PACKAGES})
+
+
+def rehearse(
+    old: Path,
+    new: Path,
+    manifest: Path,
+    sha256: str,
+    *,
+    previous_version: str = "1.0.0",
+    candidate_version: str = VERSION,
+    previous_manifest: Path | None = None,
+    previous_sha256: str | None = None,
+) -> None:
+    """Stage only verified wheels and use identical external constraints."""
+    check_pair(previous_version, candidate_version)
+    if previous_version == "1.0.0":
+        if previous_manifest is not None or previous_sha256 is not None:
+            raise ValueError("The legacy control uses the fixed 1.0.0 pins")
+        previous = verify(old)
+        observed = retained(new, candidate_version, manifest, sha256)
+    else:
+        if candidate_version != VERSION:
+            raise ValueError("Candidate version differs from workspace")
+        if previous_manifest is None or previous_sha256 is None or previous_sha256 == sha256:
+            raise ValueError("Supply independent previous and candidate manifest pins")
+        historical = retained(old, previous_version, previous_manifest, previous_sha256)
+        previous = verified_release(previous_version, historical)
+        observed = inspect_build(new)
+        match(manifest, sha256, observed)
+    candidate = verified_release(candidate_version, observed)
+    constraints = observed["constraints"]
+    if not isinstance(constraints, str) or digest(old / "constraints.txt") != constraints:
+        raise ValueError("Expected identical external constraints")
     with TemporaryDirectory() as folder:
         base = Path(folder).resolve()
-        stage(new / "constraints.txt", base / "constraints.txt", LOCK)
+        stage(new / "constraints.txt", base / "constraints.txt", constraints)
         for source, name, release in ((old, "previous", previous), (new, "candidate", candidate)):
             target = base / name
             target.mkdir()
@@ -96,8 +146,23 @@ def main() -> None:
     parser.add_argument("candidate", type=Path)
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--sha256", required=True)
+    parser.add_argument("--previous-version", default="1.0.0")
+    parser.add_argument("--candidate-version")
+    parser.add_argument("--previous-manifest", type=Path)
+    parser.add_argument("--previous-sha256")
     args = parser.parse_args()
-    rehearse(args.previous, args.candidate, args.manifest, args.sha256)
+    rehearse(
+        args.previous,
+        args.candidate,
+        args.manifest,
+        args.sha256,
+        previous_version=args.previous_version,
+        candidate_version=args.candidate_version
+        if args.candidate_version is not None
+        else ("1.1.0" if args.previous_version == "1.0.0" else VERSION),
+        previous_manifest=args.previous_manifest,
+        previous_sha256=args.previous_sha256,
+    )
     print("Upgrade, prior-pair restore and current reopen passed")
 
 

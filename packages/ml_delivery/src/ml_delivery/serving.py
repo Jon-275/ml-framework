@@ -11,16 +11,16 @@ from ml_adapters import authority
 from ml_adapters.artifacts import ArtifactStore
 from ml_adapters.control import coordinator_lock, model_job_lock
 from ml_adapters.predictions import PredictionStore
-from ml_adapters.registry import ActiveModel, ReleaseRegistry
+from ml_adapters.registry import ActiveModel, Release, ReleaseRegistry
 from ml_adapters.serving_forecasts import ServingForecastStore, serving_digest
 from ml_adapters.snapshots import SnapshotStore
 from ml_adapters.tabular import TabularStore
-from ml_contracts import Contract, canonical_digest
+from ml_contracts import Contract, ForecastEvaluationRecord, canonical_digest
 from ml_contracts.base import Digest, Identifier
 from ml_contracts.errors import withheld_error
 from ml_framework.algorithms import Classifier
-from ml_framework.forecasting import ForecastArtifact
-from ml_framework.frozen_forecast import frozen_forecast
+from ml_framework.forecasting import ForecastArtifact, panel_from_dataset, validate_grid
+from ml_framework.frozen_forecast import ForecastGrid, frozen_forecast, serving_grid
 from ml_framework.outputs import prediction_digest
 from ml_framework.tabular import Regressor, score_regression
 from ml_framework.tabular_outputs import tabular_digest
@@ -43,6 +43,27 @@ class ActiveScoreResult(Contract):
     prediction_digest: Digest
     prediction_rows: int
     forecast_origin: AwareDatetime | None = None
+
+
+def _forecast_request(
+    workspace: Path, release: Release, frame: pd.DataFrame, as_of: datetime, origin: pd.Timestamp
+) -> ForecastGrid:
+    """Check the requested snapshot against both the original source and its evaluation."""
+    spec = release.model.forecast
+    evidence = release.evaluation
+    if spec is None or not isinstance(evidence, ForecastEvaluationRecord):
+        raise ValueError("missing forecast release evidence")
+    dataset = release.model.dataset
+    panel = panel_from_dataset(frame, dataset, spec)
+    calendar = validate_grid(panel, spec)
+    if calendar[-1] > pd.Timestamp(as_of) or calendar[-1] > origin:
+        raise ValueError("forecast history exceeds the snapshot or origin")
+    prior, history = SnapshotStore(workspace / "snapshots").load(release.snapshot_id)
+    if prior.spec.digest() != dataset.digest():
+        raise ValueError("incompatible fitted forecast snapshot")
+    return serving_grid(
+        evidence, spec, origin, set(panel.unique_id), set(history[spec.series_column]), calendar[-1]
+    )
 
 
 def score_active(
@@ -83,15 +104,20 @@ def score_active(
             if pin and pin[0] != input_binding:
                 raise ValueError("batch ID already pins different scoring inputs")
             release = registry.authorized_release(model_id, active.release_id, conn=conn)
+            model = release.model
+            if model.dataset.digest() != manifest.spec.digest():
+                raise ValueError("scoring snapshot schema does not match active model")
+            task = model.algorithm.task
+            grid = None
+            if task == "forecasting":
+                as_of = manifest.reference.as_of
+                origin = origin if origin is not None else pd.Timestamp(as_of)
+                grid = _forecast_request(workspace, release, frame, as_of, origin)
             if not pin:
                 conn.execute(
                     "INSERT INTO scoring_pins VALUES (?,?,?)",
                     [run_id, input_binding, active.model_dump_json()],
                 )
-        model = release.model
-        if model.dataset.digest() != manifest.spec.digest():
-            raise ValueError("scoring snapshot schema does not match active model")
-        task = model.algorithm.task
         runtime = forecast_runtime_digest() if task == "forecasting" else runtime_digest()
         binding = canonical_digest(
             {"input": input_binding, "active": active.digest(), "runtime": runtime}
@@ -119,20 +145,32 @@ def score_active(
         if attempt.cached_json:
             cached = ActiveScoreResult.model_validate_json(attempt.cached_json)
             rows = store.read(model.model_id, model.model_version, run_id)
+            if grid is not None:
+                grid.verify(rows)
+                if cached.forecast_origin != grid.origin:
+                    raise ValueError("cached forecast origin does not match grid")
             if len(rows) != cached.prediction_rows or digest(rows) != cached.prediction_digest:
                 raise ValueError("active batch output no longer matches evidence")
             return cached
         try:
             loaded = artifacts.load_object_trusted(release.artifact_sha256)
             if task == "forecasting":
-                if not isinstance(loaded, ForecastArtifact) or model.forecast is None:
+                if (
+                    not isinstance(loaded, ForecastArtifact)
+                    or model.forecast is None
+                    or grid is None
+                    or loaded.forecast.digest() != model.forecast.digest()
+                    or len(loaded.models) != len(loaded.cutoffs)
+                ):
                     raise ValueError("active artifact is not a forecast bundle")
-                origin = origin if origin is not None else pd.Timestamp(manifest.reference.as_of)
-                rows, _ = frozen_forecast(loaded, origin, model.forecast.horizon)
+                rows, index = frozen_forecast(loaded, grid.origin, model.forecast.horizon)
+                if loaded.cutoffs[index] != grid.fit:
+                    raise ValueError("forecast fit differs from release evidence")
                 rows = rows.sort_values(["unique_id", "ds"]).copy()
                 rows["cutoff"] = origin
                 rows["horizon_step"] = rows.groupby("unique_id").cumcount() + 1
                 rows = rows[["unique_id", "cutoff", "ds", "horizon_step", "prediction"]]
+                grid.verify(rows)
             elif task == "classification":
                 rows = score_binary(cast(Classifier, loaded), frame, model)
             elif task == "regression":

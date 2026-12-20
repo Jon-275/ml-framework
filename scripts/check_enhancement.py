@@ -5,6 +5,7 @@ import hashlib
 import json
 import re
 import subprocess
+import tomllib
 from importlib import metadata
 from pathlib import Path
 
@@ -13,7 +14,7 @@ from packaging.utils import canonicalize_name
 
 from scripts.verify_install import PACKAGES, ROOT
 
-VERSION = "1.1.0"
+VERSION: str = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
 PROFILES = {
     "contracts": "ml-contracts",
     "engine": "ml-framework",
@@ -30,24 +31,26 @@ def digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def files(kind: str) -> set[str]:
+def files(kind: str, version: str = VERSION) -> set[str]:
     """Name the exact artifacts expected for this version."""
-    names = {f"{pkg}-{VERSION}-py3-none-any.whl" for pkg in PACKAGES}
+    names = {f"{pkg}-{version}-py3-none-any.whl" for pkg in PACKAGES}
     if kind == "direct":
-        names.update(f"{pkg}-{VERSION}.tar.gz" for pkg in PACKAGES)
+        names.update(f"{pkg}-{version}.tar.gz" for pkg in PACKAGES)
     return names
 
 
-def artifacts(folder: Path) -> dict[str, str]:
+def artifacts(folder: Path, version: str = VERSION) -> dict[str, str]:
     """Require exactly five archives and identical pairs of wheels."""
     pins: dict[str, str] = {}
     if folder.is_symlink():
         raise ValueError("Linked build")
     for kind in ("direct", "rebuilt"):
         root = folder / kind
-        if root.is_symlink() or {p.name for p in root.iterdir()} - {".gitignore"} != files(kind):
+        if root.is_symlink() or {p.name for p in root.iterdir()} - {".gitignore"} != files(
+            kind, version
+        ):
             raise ValueError("Unexpected package set")
-        for name in files(kind):
+        for name in files(kind, version):
             value = digest(root / name)
             if kind == "rebuilt" and pins["direct/" + name] != value:
                 raise ValueError("Rebuilt wheel differs")
@@ -110,29 +113,61 @@ def inspect_build(folder: Path) -> dict[str, object]:
     if subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT):
         raise ValueError("Expected clean source")
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    hashes = artifacts(folder)
-    constraints = folder / "constraints.txt"
-    if digest(constraints) != hashlib.sha256(export().encode()).hexdigest():
-        raise ValueError("Constraints differ from locked export")
+    return measure(folder, VERSION, revision, digest(ROOT / "uv.lock"))
+
+
+def expected_profiles(version: str) -> dict[str, dict[str, str]]:
+    """Keep transitive dependencies fixed and change only the workspace distributions."""
     profiles = {}
     for profile, package in PROFILES.items():
         extra = ["--extra", "forecast"] if profile == "forecast" else []
         expected = pins(export("--package", package, *extra))
         for name in PACKAGES[: {"contracts": 1, "engine": 2}.get(profile, 5)]:
-            expected[canonicalize_name(name)] = VERSION
+            expected[canonicalize_name(name)] = version
+        profiles[profile] = expected
+    return profiles
+
+
+def measure(folder: Path, version: str, revision: str, lock: str) -> dict[str, object]:
+    """Measure local artifacts and profiles for a separately identified source."""
+    hashes = artifacts(folder, version)
+    constraints = folder / "constraints.txt"
+    if digest(constraints) != hashlib.sha256(export().encode()).hexdigest():
+        raise ValueError("Constraints differ from locked export")
+    profiles = expected_profiles(version)
+    for profile, expected in profiles.items():
         for kind in ("direct", "rebuilt"):
             directory = folder / f"{kind}-{profile}" / "lib" / "python3.12" / "site-packages"
             if directory.resolve() != directory.absolute() or installed(directory) != expected:
                 raise ValueError(f"Unexpected inventory in {kind} {profile}")
-        profiles[profile] = expected
     return dict(
-        version=VERSION,
+        version=version,
         revision=revision,
-        lock=digest(ROOT / "uv.lock"),
+        lock=lock,
         constraints=digest(constraints),
         artifacts=hashes,
         profiles=profiles,
     )
+
+
+def retained(folder: Path, version: str, manifest: Path, sha256: str) -> dict[str, object]:
+    """Verify a historical build using its pinned source identity and local measurements."""
+    if digest(manifest) != sha256:
+        raise ValueError("Historical manifest differs from retained pin")
+    record = json.loads(manifest.read_bytes())
+    if not isinstance(record, dict) or record.get("version") != version:
+        raise ValueError("Wrong historical version")
+    revision, lock = record.get("revision"), record.get("lock")
+    if (
+        not isinstance(revision, str)
+        or not re.fullmatch("[0-9a-f]{40}", revision)
+        or not isinstance(lock, str)
+        or not re.fullmatch("[0-9a-f]{64}", lock)
+    ):
+        raise ValueError("Missing historical source identity")
+    observed = measure(folder, version, revision, lock)
+    match(manifest, sha256, observed)
+    return observed
 
 
 def match(manifest: Path, sha256: str, observed: object) -> None:

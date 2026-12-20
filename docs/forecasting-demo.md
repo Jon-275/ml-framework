@@ -36,3 +36,13 @@ uv run --locked ml-delivery --workspace work/my-forecast forecast-run --snapshot
 ```
 
 That replays the recorded run; change the contract and use a new run ID to try a variation. Use `--source csv` to replay the equivalent file snapshot. Reusing an unchanged run ID returns verified saved results. Changed code/dependency/configuration/data bindings require a new ID; corrupted artifacts or saved rows fail verification. The small Python example is `examples/forecast_demo.py`.
+
+## Score a frozen release
+
+For an authorized release, supply a complete regular snapshot with the original
+series roster, including any excluded for zero initial scale. The forecast uses
+the most recent eligible frozen fit. Later loads do not update it. Output covers
+only the original evaluated series, once per requested future step. A changed
+roster needs a new evaluation. Correct an invalid roster or off-grid origin before
+retrying the batch. Preserve prior receipts and quarantine historical batches
+whose series or timestamps cannot be reconciled to their inputs.

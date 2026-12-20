@@ -3,9 +3,9 @@
 The promotion test (decision D3, 2026-11-17). A schema 0.2.0
 :class:`PromotionPolicy` makes a candidate eligible only when all of these hold:
 
-- the evaluation panel has at least ``min_events`` events: the rarer class's
-  count for a classifier (positive events, when positives are rarer) and
-  scored rows for a regressor or forecaster;
+- the evaluation panel has at least ``min_events`` events. Classification
+  counts distinct units per class and takes the smaller count, regression
+  counts distinct units and forecasts count scored rows;
 - the score is a proper metric: ``log_loss`` or ``brier`` for a model whose
   probabilities are calibrated (``calibrated: true``), ``roc_auc``
   otherwise, ``mae`` for a regressor and ``mase`` for a forecaster;
@@ -24,6 +24,7 @@ hashes as before). An automatic 0.1.0 policy is no longer acted on: its comparis
 
 from __future__ import annotations
 
+import math
 from datetime import datetime
 from typing import Annotated, Any, ClassVar, Literal, Self
 
@@ -384,6 +385,39 @@ def _point_gain(policy: PromotionPolicy, candidate: Evidence, reference: Evidenc
     return -improvement if policy.direction == "minimize" else improvement
 
 
+def _consistent_support(candidate: Evidence, gain: GainEstimate) -> bool:
+    """Check paired support using only counts present in the shared panel."""
+    rows = candidate.expected_rows
+    if not 2 <= gain.units <= rows:
+        return False
+    if candidate.task == "classification":
+        # A mixed history contributes one unit to each class, using at least two rows.
+        return 0 < gain.events <= gain.units and 2 * gain.events <= rows
+    if candidate.task == "regression":
+        return gain.events == gain.units
+    # Rolling forecasts validate the same included cohort at every origin.
+    return gain.events == rows and (
+        not isinstance(candidate, ForecastEvaluationRecord)
+        or gain.units == len(candidate.folds[0].series)
+    )
+
+
+def _consistent_gain(
+    policy: PromotionPolicy, candidate: Evidence, reference: Evidence, gain: GainEstimate
+) -> bool:
+    """Allow rounding from averaging paired losses without moving a decision boundary."""
+    point = _point_gain(policy, candidate, reference)
+    # Match describe_promotion: subtracting two large means can lose low bits.
+    tolerance = 8 * math.ulp(max(candidate.score, reference.score))
+    return (
+        gain.lower_bound <= gain.gain
+        and math.isclose(gain.gain, point, abs_tol=tolerance, rel_tol=1e-12)
+        and (gain.gain > 0) == (point > 0)
+        and (gain.gain >= policy.minimum_improvement) == (point >= policy.minimum_improvement)
+        and _consistent_support(candidate, gain)
+    )
+
+
 def assess_candidate(
     policy: PromotionPolicy,
     candidate: EvaluationRecord | ForecastEvaluationRecord,
@@ -394,8 +428,9 @@ def assess_candidate(
 ) -> PromotionDecision:
     """Compare caller-supplied facts; eligibility is not actual activation.
 
-    Future delivery code must verify artifact bytes and dataset/panel lineage before
-    constructing records. These local records do not authenticate their own claims.
+    Contradictory paired gains or panel counts block eligibility with
+    ``incomparable_evidence``. Delivery must still verify artifact bytes, panel
+    lineage and paired estimates independently.
 
     Args:
         policy: The promotion policy.
@@ -443,6 +478,8 @@ def assess_candidate(
     elif gain is None or not _meets_policy(policy, gain):
         # Absent, or weaker than the policy asks (a larger alpha, fewer draws).
         reason = "missing_gain_evidence"
+    elif not _consistent_gain(policy, candidate, reference, gain):
+        reason = "incomparable_evidence"
     elif gain.events < (policy.min_events or DEFAULT_MIN_EVENTS):
         status, reason = "retain", "insufficient_events"
     elif _point_gain(policy, candidate, reference) <= 0:
