@@ -52,7 +52,7 @@ import sqlite3
 import threading
 import uuid
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from importlib.metadata import EntryPoint, entry_points
@@ -642,17 +642,31 @@ class Scheduler:
         """Store ``notice`` as pending in the caller's transaction; queue it for sending.
 
         A fixed ``notice_id`` makes the write idempotent: a notice already
-        stored under it (sent or not) is not stored again. ``queue=False``
-        leaves it for the caller (or the next delivery pass) to send.
+        stored under it (sent or not) is not stored again. A different payload
+        under that ID raises sqlite3.IntegrityError. ``queue=False`` leaves
+        delivery to the caller or the next pass.
         """
         key = notice_id or f"ntc-{uuid.uuid4().hex}"
         stored = notice.model_copy(update={"notice_id": key})
-        inserted = conn.execute(
-            "INSERT OR IGNORE INTO notices (notice_id,created_at,payload,state) "
-            "VALUES (?,?,?,'pending')",
-            [key, _stamp(self._now()), stored.model_dump_json()],
-        ).rowcount
-        if inserted and queue:
+        record = notifiers.NoticeRecord(_stamp(self._now()), stored.model_dump_json())
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
+        existing = notifiers.read_notice(conn, key)
+        if existing is not None:
+            if notice_id is None or existing.payload != record.payload:
+                raise sqlite3.IntegrityError("notice id already identifies another message")
+            return key
+        with (
+            leases.preserve_attempt(conn, notice.run_id, notice.attempt)
+            if notice.run_id is not None and notice.attempt
+            else nullcontext()
+        ):
+            conn.execute(
+                "INSERT INTO notices (notice_id,created_at,payload,state) VALUES (?,?,?,'pending')",
+                [key, record.created_at, record.payload],
+            )
+            record.verify(conn, key)
+        if queue:
             (self._queued if batch is None else batch).append(key)
         return key
 
@@ -1132,14 +1146,21 @@ class Scheduler:
         after commit.
         """
         now = self._now()
+        batch: list[str] = []
         with self.journal._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             if not leases.finish(conn, lease, outcome, now):
                 return False
-            if str(outcome["state"]) == "succeeded" and isinstance(spec, ScheduleSpec):
+            baseline = None
+            if outcome["state"] == "succeeded" and isinstance(spec, ScheduleSpec):
                 labelled = outcome.get("labelled_rows")
+                previous = conn.execute(
+                    "SELECT last_labelled FROM schedules WHERE schedule_id=?", [spec.schedule_id]
+                ).fetchone()
+                if previous is None:
+                    raise sqlite3.IntegrityError("missing retraining schedule")
                 stored = (
-                    None
+                    previous[0]
                     if labelled is None
                     else json.dumps(
                         {
@@ -1149,14 +1170,25 @@ class Scheduler:
                         }
                     )
                 )
-                conn.execute(
-                    "UPDATE schedules SET last_input=?,last_labelled=COALESCE(?,last_labelled) "
-                    "WHERE schedule_id=?",
-                    [outcome["input_fingerprint"], stored, spec.schedule_id],
-                )
+                baseline = (outcome["input_fingerprint"], stored)
+                with leases.preserve_attempt(conn, lease.occurrence_id, lease.attempt):
+                    conn.execute(
+                        "UPDATE schedules SET last_input=?,last_labelled=? WHERE schedule_id=?",
+                        (*baseline, spec.schedule_id),
+                    )
             notice = self._outcome_notice(lease, spec, outcome)
             if notice is not None:
-                self._record_notice(conn, notice)
+                self._record_notice(conn, notice, batch=batch)
+            if (
+                baseline is not None
+                and conn.execute(
+                    "SELECT last_input,last_labelled FROM schedules WHERE schedule_id=?",
+                    [spec.schedule_id],
+                ).fetchone()
+                != baseline
+            ):
+                raise sqlite3.IntegrityError("retraining baseline was not stored")
+        self._queued.extend(batch)
         return True
 
     def _fail(
