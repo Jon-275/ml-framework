@@ -70,7 +70,7 @@ def _receipt(db: sqlite3.Connection, operation: str) -> Receipt | None:
     row = db.execute(
         """SELECT r.operation,r.proposal,r.digest,r.generation,r.inverse_of,
         a.digest,l.draft,p.draft,l.owners,p.target, a.authority,p.authority,
-        a.prior_generation,p.expected,l.revision,p.inverse_of,p.before,b.owners
+        a.prior_generation,p.expected,l.revision,p.inverse_of,p.before,b.owners,p.prior_revision,b.revision
         FROM receipts r
         LEFT JOIN audit a ON a.operation=r.operation
         LEFT JOIN ledger l ON l.generation=r.generation
@@ -92,6 +92,7 @@ def _receipt(db: sqlite3.Connection, operation: str) -> Receipt | None:
         or row[14] != row[1]
         or row[15] != row[4]
         or row[16] != row[17]
+        or row[18] != row[19]
     ):
         raise ValueError("inconsistent history")
     return Receipt(*row[:5])
@@ -145,7 +146,8 @@ class Receiver:
             db.execute("""CREATE TABLE ledger (generation INTEGER PRIMARY KEY,
                        revision TEXT UNIQUE, owners BLOB, draft BLOB)""")
             db.execute("""CREATE TABLE approvals(proposal TEXT PRIMARY KEY, expected INTEGER,
-                       before BLOB,target BLOB,draft BLOB,authority TEXT,inverse_of TEXT)""")
+                       before BLOB,target BLOB,draft BLOB,authority TEXT,inverse_of TEXT,
+                       prior_revision TEXT,boundary BLOB)""")
             db.execute("""CREATE TABLE receipts(operation TEXT PRIMARY KEY,proposal TEXT UNIQUE,
                        digest TEXT,generation INTEGER UNIQUE,inverse_of TEXT)""")
             db.execute("""CREATE TABLE audit(operation TEXT PRIMARY KEY, digest TEXT,authority TEXT,
@@ -217,13 +219,15 @@ class Receiver:
             data,
             authority,
             inverse,
+            current.revision,
+            _boundary(s),
         )
         existing = db.execute("SELECT * FROM approvals WHERE proposal=?", (proposal,)).fetchone()
         if existing and existing != expected:
             raise ValueError("changed proposal requires new approval")
         if not existing:
             self.fault("before-approval")
-            db.execute("INSERT INTO approvals VALUES (?,?,?,?,?,?,?)", expected)
+            db.execute("INSERT INTO approvals VALUES (?,?,?,?,?,?,?,?,?)", expected)
             self.fault("after-approval")
 
     def approve(self, s: Scenario, data: bytes, proposal: str, authority: str) -> None:
@@ -315,12 +319,13 @@ class Receiver:
             ).fetchone()
             if not row:
                 raise ValueError("missing approval")
-            _, expected, before, target, draft, authority, inverse = row
+            _, expected, before, target, draft, authority, inverse, revision, boundary = row
             if (
                 expected != current.version
+                or revision != current.revision
                 or before != _serialize(current.owners)
                 or draft != data
-                or db.execute("SELECT authority FROM policy").fetchone() != (authority,)
+                or db.execute("SELECT * FROM policy").fetchall() != [(authority, boundary)]
             ):
                 raise ValueError("stale approval or changed payload")
             path = self._path(proposal)
