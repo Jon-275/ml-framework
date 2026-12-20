@@ -48,15 +48,29 @@ def serving_grid(
     origin: pd.Timestamp,
     requested: set[str],
     fitted: set[str],
+    history_end: pd.Timestamp,
 ) -> ForecastGrid:
     """Reconcile the complete roster, then project only the evaluated series."""
     cohort = frozenset(item.series_id for item in evaluation.folds[0].series)
     if requested != fitted or fitted != cohort.union(evaluation.excluded_zero_scale_series):
         raise ValueError(
-            "Scoring withheld. The requested population differs from the fitted roster."
+            "Scoring withheld. The requested population differs from the fitted roster. "
+            f"Missing {len(fitted - requested)}, unexpected {len(requested - fitted)}. "
+            "Check the fitted and requested snapshot IDs before retrying."
         )
     cutoffs = tuple(pd.Timestamp(f.trained_through or f.cutoff) for f in evaluation.folds)
     index, _ = _selection(cutoffs, origin, forecast, MAXIMUM_LEAD)
+    fit = cutoffs[index].tz_convert("UTC")
+    # validate_grid has already checked spacing, so compare one instant for phase.
+    if forecast.frequency == "monthly":
+        aligned = (
+            history_end.day == 1 and history_end - history_end.normalize() == fit - fit.normalize()
+        )
+    else:
+        period = pd.tseries.frequencies.to_offset(FREQUENCIES[forecast.frequency])
+        aligned = (history_end - fit).value % period.nanos == 0
+    if not aligned:
+        raise ValueError("forecast history calendar is off the fitted grid")
     targets = pd.date_range(
         origin.tz_convert("UTC"), periods=forecast.horizon + 1, freq=FREQUENCIES[forecast.frequency]
     )[1:]
