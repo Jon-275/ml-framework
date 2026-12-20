@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, cast
 
@@ -19,6 +19,7 @@ from ml_contracts import Contract, ForecastEvaluationRecord, canonical_digest
 from ml_contracts.base import Digest, Identifier
 from ml_contracts.errors import withheld_error
 from ml_framework.algorithms import Classifier
+from ml_framework.data import keys, scoring_spec
 from ml_framework.forecasting import ForecastArtifact, panel_from_dataset, validate_grid
 from ml_framework.frozen_forecast import ForecastGrid, frozen_forecast, serving_grid
 from ml_framework.outputs import prediction_digest
@@ -43,6 +44,26 @@ class ActiveScoreResult(Contract):
     prediction_digest: Digest
     prediction_rows: int
     forecast_origin: AwareDatetime | None = None
+
+
+class ScoreDetail(Contract):
+    """Scoring evidence kept separately from the stable public result."""
+
+    version: Literal["1"] = "1"
+    issued_at: AwareDatetime
+    snapshot_as_of: AwareDatetime
+    fit_cutoff: AwareDatetime | None
+    excluded: tuple[str, ...]
+    output_keys: Digest
+    result_digest: Digest
+
+
+class ScoreReceipt(Contract):
+    """Historical batches may have no independently recorded scoring detail."""
+
+    result: ActiveScoreResult
+    detail: ScoreDetail | None
+    detail_digest: Digest | None = None
 
 
 def _forecast_request(
@@ -74,6 +95,17 @@ def score_active(
     forecast_origin: datetime | None = None,
 ) -> ActiveScoreResult:
     """Score a snapshot against the active release pinned for this batch."""
+    return score_with_detail(workspace, model_id, snapshot_id, run_id, forecast_origin).result
+
+
+def score_with_detail(
+    workspace: Path,
+    model_id: str,
+    snapshot_id: str,
+    run_id: str,
+    forecast_origin: datetime | None = None,
+) -> ScoreReceipt:
+    """Score or verify a batch with its original evidence, leaving legacy detail unknown."""
     RunIdentity(run_id=run_id, snapshot_id=snapshot_id)
     with model_job_lock(workspace), coordinator_lock(workspace):
         registry = ReleaseRegistry(workspace / "control.sqlite")
@@ -101,19 +133,27 @@ def score_active(
                 raise ValueError("model has no active release")
             if authority.enrolled(conn, model_id):
                 input_binding = canonical_digest([input_binding, active.digest()])
+            legacy = bool(pin and pin[0] == input_binding)
+            if not legacy:
+                input_binding = canonical_digest(["score-v1", input_binding, active.digest()])
             if pin and pin[0] != input_binding:
                 raise ValueError("batch ID already pins different scoring inputs")
             release = registry.authorized_release(model_id, active.release_id, conn=conn)
             model = release.model
-            if model.dataset.digest() != manifest.spec.digest():
-                raise ValueError("scoring snapshot schema does not match active model")
             task = model.algorithm.task
+            supervised = task in ("classification", "regression")
+            if manifest.spec.digest() != model.dataset.digest() and not (
+                supervised and manifest.spec.digest() == scoring_spec(model.dataset).digest()
+            ):
+                raise ValueError("scoring snapshot schema does not match active model")
             grid = None
             if task == "forecasting":
                 as_of = manifest.reference.as_of
                 origin = origin if origin is not None else pd.Timestamp(as_of)
                 grid = _forecast_request(workspace, release, frame, as_of, origin)
             if not pin:
+                if conn.execute("SELECT 1 FROM runs WHERE run_id=?", [run_id]).fetchone():
+                    raise ValueError("run ID already binds another job or lost its scoring pin")
                 conn.execute(
                     "INSERT INTO scoring_pins VALUES (?,?,?)",
                     [run_id, input_binding, active.model_dump_json()],
@@ -142,14 +182,72 @@ def score_active(
                 else tabular_digest(rows, "regression")
             )
 
-        if attempt.cached_json:
-            cached = ActiveScoreResult.model_validate_json(attempt.cached_json)
-            rows = store.read(model.model_id, model.model_version, run_id)
+        def verify_keys(output: pd.DataFrame) -> None:
+            """Compare the output with the complete input key set before use."""
             if grid is not None:
-                grid.verify(rows)
-                if cached.forecast_origin != grid.origin:
-                    raise ValueError("cached forecast origin does not match grid")
-            if len(rows) != cached.prediction_rows or digest(rows) != cached.prediction_digest:
+                grid.verify(output)
+            elif supervised and (
+                len(frame) != len(output) or set(output.row_key) != set(keys(frame, model.dataset))
+            ):
+                raise ValueError("scoring output keys differ from requested snapshot")
+
+        def receipt(rows: pd.DataFrame, issued: datetime) -> ScoreReceipt:
+            """Reconstruct every result field from the authorized request and verified output."""
+            result = ActiveScoreResult(
+                run_id=run_id,
+                model_id=model.model_id,
+                model_version=model.model_version,
+                snapshot_id=snapshot_id,
+                active=active,
+                artifact_sha256=release.artifact_sha256,
+                runtime_digest=runtime,
+                prediction_digest=digest(rows),
+                prediction_rows=len(rows),
+                forecast_origin=origin.to_pydatetime()
+                if task == "forecasting" and origin is not None
+                else None,
+            )
+            if legacy:
+                return ScoreReceipt(result=result, detail=None)
+            evidence = release.evaluation
+            excluded = (
+                evidence.excluded_zero_scale_series
+                if isinstance(evidence, ForecastEvaluationRecord)
+                else ()
+            )
+            if grid is None:
+                key_digest = canonical_digest(sorted(rows.row_key))
+            else:
+                key_digest = canonical_digest(
+                    {
+                        "series": [key for key in sorted(grid.series)],
+                        "targets": [t.isoformat() for t in grid.targets],
+                        "steps": list(range(1, len(grid.targets) + 1)),
+                    }
+                )
+            detail = ScoreDetail(
+                issued_at=issued,
+                snapshot_as_of=manifest.reference.as_of,
+                fit_cutoff=grid.fit.to_pydatetime() if grid is not None else None,
+                excluded=excluded,
+                output_keys=key_digest,
+                result_digest=result.digest(),
+            )
+            return ScoreReceipt(result=result, detail=detail, detail_digest=detail.digest())
+
+        if attempt.cached_json is not None:
+            if legacy:
+                cached = ScoreReceipt(
+                    result=ActiveScoreResult.model_validate_json(attempt.cached_json), detail=None
+                )
+            else:
+                cached = ScoreReceipt.model_validate_json(attempt.cached_json)
+                if cached.detail is None:
+                    raise ValueError("missing scoring evidence")
+            rows = store.read(model.model_id, model.model_version, run_id)
+            verify_keys(rows)
+            issued = cached.detail.issued_at if cached.detail else datetime.now(UTC)
+            if cached != receipt(rows, issued):
                 raise ValueError("active batch output no longer matches evidence")
             return cached
         try:
@@ -170,30 +268,22 @@ def score_active(
                 rows["cutoff"] = origin
                 rows["horizon_step"] = rows.groupby("unique_id").cumcount() + 1
                 rows = rows[["unique_id", "cutoff", "ds", "horizon_step", "prediction"]]
-                grid.verify(rows)
             elif task == "classification":
                 rows = score_binary(cast(Classifier, loaded), frame, model)
             elif task == "regression":
                 rows = score_regression(cast(Regressor, loaded), frame, model)
             else:
                 raise ValueError("clustering has no active accuracy-selected release")
+            verify_keys(rows)
             output_digest = store.write(model.model_id, model.model_version, run_id, rows)
-            result = ActiveScoreResult(
-                run_id=run_id,
-                model_id=model.model_id,
-                model_version=model.model_version,
-                snapshot_id=snapshot_id,
-                active=active,
-                artifact_sha256=release.artifact_sha256,
-                runtime_digest=runtime,
-                prediction_digest=output_digest,
-                prediction_rows=len(rows),
-                forecast_origin=origin.to_pydatetime()
-                if task == "forecasting" and origin is not None
-                else None,
-            )
-            journal.finish(run_id, attempt.attempt, result.model_dump_json())
-            return result
+            stored = store.read(model.model_id, model.model_version, run_id)
+            verify_keys(stored)
+            saved = receipt(stored, datetime.now(UTC))
+            if saved.result.prediction_digest != output_digest:
+                raise ValueError("written score digest differs from verified output")
+            payload = saved.result.model_dump_json() if legacy else saved.model_dump_json()
         except BaseException as error:
             journal.fail(run_id, attempt.attempt, withheld_error(error))
             raise
+        journal.finish(run_id, attempt.attempt, payload)
+        return saved
