@@ -72,3 +72,14 @@ def test_unobserved_outcomes_and_unavailable_seller() -> None:
     assert missing["selection"] is None and missing["withheld"] == 1
     with pytest.raises(ValueError):
         review(frozen, (*LABELS, LABELS[1]), NOW + 40 * DAY)
+
+
+def test_unscored_account_needs_no_outcome_and_stays_in_denominator() -> None:
+    frozen = freeze(scenario("S04"), SCORES, slots=2)
+    result = review(frozen, LABELS[:-1], NOW + 30 * DAY)
+    assert result["eligible"] == 4 and result["scored"] == 3
+    assert result["withheld"] == 0 and result["unscored"] == 1
+    assert result == review(frozen, LABELS, NOW + 30 * DAY)
+    totals = result["selection"]["segments"]
+    for name, count in result["segments"].items():
+        assert totals[name]["unscored"] + totals[name]["scored"] == count
