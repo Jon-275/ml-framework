@@ -141,5 +141,37 @@ def test_segmented_windows_retain_unscored_and_repeat_controls() -> None:
         assert second["repeated"] == 2 and second["inactive"] == 1
         assert first["selection"]["segments"]["unmapped"]["unscored"] == 1
         assert late["selection"] is None and late["withheld"] == 4
-        assert first["signed_close"] == 30000
-        assert first["stage_weighted"] == 25000 and first["last_close"] == 26000
+        assert first["signed_close"] == (20000 if endpoint == "churn" else 30000)
+        assert first["stage_weighted"] == 25000
+        assert first["last_close"] == (24000 if endpoint == "churn" else 26000)
+
+
+@pytest.mark.parametrize("week", range(3))
+def test_churn_is_the_complement_of_renewal(week: int) -> None:
+    from examples.replay_opportunities import synthetic_panel
+
+    day, renewal = synthetic_panel("renewal", week)
+    mirror, churn = synthetic_panel("churn", week)
+    assert day == mirror
+    for left, right in zip(renewal, churn, strict=True):
+        assert left.key == right.key and left.event != right.event
+        assert left.reference + right.reference == pytest.approx(1)
+        if left.candidate is None:
+            assert right.candidate is None
+        else:
+            assert right.candidate is not None
+            assert left.candidate + right.candidate == pytest.approx(1)
+
+
+def test_segments_only_count_actual_selections() -> None:
+    from examples.replay_opportunities import synthetic_windows
+
+    for endpoint in ("conversion", "renewal", "churn"):
+        for window in synthetic_windows()[endpoint][:2]:
+            report = window["selection"]
+            for side in ("reference", "candidate"):
+                parts = [s["methods"][side] for s in report["segments"].values()]
+                selected = [k for part in parts for k in part["keys"]]
+                assert sorted(selected) == sorted(report[side]["keys"])
+                assert sum(part["hits"] for part in parts) == report[side]["hits"]
+                assert sum(n for part in parts for _, n, _ in part["calibration"]) == 4

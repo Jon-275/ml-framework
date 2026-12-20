@@ -5,7 +5,7 @@ import hashlib
 import json
 import sys
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from statistics import fmean
@@ -263,7 +263,6 @@ def synthetic_panel(endpoint: str, week: int) -> tuple[int, tuple[Observation, .
     ):
         segment = "small" if key in "ABEF" else "large"
         event = key in "ACEG"
-        retained = not event if endpoint == "churn" else event
         rows.append(
             Observation(
                 key,
@@ -273,7 +272,7 @@ def synthetic_panel(endpoint: str, week: int) -> tuple[int, tuple[Observation, .
                 True,
                 0.55 if segment == "small" else 0.45,
                 prob,
-                not retained if endpoint == "churn" else retained,
+                event,
                 cents,
                 5000,
                 6500,
@@ -288,6 +287,18 @@ def synthetic_panel(endpoint: str, week: int) -> tuple[int, tuple[Observation, .
         rows.append(
             Observation("Z", "small", day - 2, day + 30, False, 0.55, 0.9, False, 4000, 0, 0)
         )
+    if endpoint == "churn":
+        rows = [
+            replace(
+                r,
+                event=not r.event,
+                reference=1 - r.reference,
+                candidate=None if r.candidate is None else 1 - r.candidate,
+                previous=r.cents - r.previous,
+                stage_bp=10000 - r.stage_bp,
+            )
+            for r in rows
+        ]
     return day, tuple(rows)
 
 
@@ -333,9 +344,15 @@ def score_window(
     if withheld or not scored:
         return result
 
+    sides = ("reference", "candidate")
+    lists = {
+        side: sorted(scored, key=lambda r: (-getattr(r, side), r.key))[:slots] for side in sides
+    }
+
     def metrics(group: list[Observation], side: str) -> dict[str, Any]:
-        """Use the same capacity with a stable key tie break for both rankings."""
-        selected = sorted(group, key=lambda r: (-getattr(r, side), r.key))[:slots]
+        """Restrict the global list to the segment. Calibrate over all scored members."""
+        members = {r.key for r in group}
+        selected = [r for r in lists[side] if r.key in members]
         hits = sum(r.event for r in selected)
         events = sum(r.event for r in group)
         bins: dict[float, list[bool]] = defaultdict(list)
@@ -350,7 +367,6 @@ def score_window(
             calibration=[(p, len(labels), fmean(labels)) for p, labels in sorted(bins.items())],
         )
 
-    sides = ("reference", "candidate")
     report = {side: metrics(scored, side) for side in sides}
     segments = {}
     for name in sorted({r.segment for r in eligible}):
