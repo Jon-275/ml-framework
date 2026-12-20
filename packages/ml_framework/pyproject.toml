@@ -4,10 +4,10 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ml-framework"
-version = "1.1.0"
+version = "1.1.1"
 requires-python = ">=3.12,<3.13"
 license = "Apache-2.0"
-dependencies = ["ml-contracts==1.1.0", "numpy>=2,<3", "pandas>=2.2,<4"]
+dependencies = ["ml-contracts==1.1.1", "numpy>=2,<3", "pandas>=2.2,<4"]
 
 [project.optional-dependencies]
 tabular = ["scikit-learn>=1.6,<2", "joblib>=1.4,<2", "threadpoolctl>=3,<4", "xgboost>=3.4,<4; sys_platform == 'darwin'", "xgboost-cpu>=3.4,<4; sys_platform != 'darwin'", "lightgbm>=4.6,<5", "catboost>=1.2.8,<2"]
