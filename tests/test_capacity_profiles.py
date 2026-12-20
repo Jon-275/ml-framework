@@ -135,3 +135,68 @@ def test_storage_bindings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
         with pytest.raises(ValueError, match="revision"):
             verified_read(folder, mode, sample.source)
     assert len(controls) == 1
+
+
+def test_storage_report_rejects_unmatched_trials(monkeypatch: pytest.MonkeyPatch) -> None:
+    from examples.capacity_summary import summary
+
+    monkeypatch.setattr(profiles, "SIZES", (100,))
+    records = [
+        dict(
+            repeat=str(repeat),
+            rows=str(rows),
+            name=name,
+            width=str(width),
+            mode=mode,
+            source="a" * 64,
+            digest="b" * 64,
+            status="ok",
+            pressure="1",
+            load="2",
+            available_gib="6",
+            disk_gib="100",
+            edges="200",
+            evaluated="20",
+            loss="0.5",
+            cpu_ms="30",
+            peak_mib="42",
+            wall_ms="50",
+            scratch_bytes="1000",
+            durable_bytes="10",
+            input_blocks="0",
+            output_blocks="0",
+            **dict.fromkeys(
+                (
+                    "fixture_ms",
+                    "freeze_ms",
+                    "cold_ms",
+                    "warm_ms",
+                    "validate_ms",
+                    "fit_ms",
+                    "predict_ms",
+                    "compare_ms",
+                    "search_ms",
+                    "write_ms",
+                    "retry_ms",
+                ),
+                "1",
+            ),
+        )
+        for repeat, rows, name, width, mode in profiles.trials("storage")
+    ]
+    assert len(summary(records, "storage").splitlines()) == 17
+    for field, bad in (
+        ("source", "c" * 64),
+        ("digest", "d" * 64),
+        ("edges", "0"),
+        ("cold_ms", "nan"),
+        ("loss", "0.4"),
+        ("status", "timeout"),
+        ("load", "13"),
+        ("durable_bytes", "-1"),
+        ("peak_mib", "2000"),
+    ):
+        with pytest.raises(ValueError):
+            summary([*records[:-1], records[-1] | {field: bad}], "storage")
+    with pytest.raises(ValueError):
+        summary(records[:-1], "storage")
