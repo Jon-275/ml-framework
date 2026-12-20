@@ -97,10 +97,6 @@ def _state(db: sqlite3.Connection) -> State:
     ).fetchone()
     if not row:
         raise ValueError("missing current generation")
-    if row[0]:
-        link = db.execute("SELECT operation FROM receipts WHERE generation=?", (row[0],)).fetchone()
-        if not link or not _receipt(db, link[0]):
-            raise ValueError("unverified generation")
     return State(row[0], row[1], TypeAdapter(tuple[Row, ...]).validate_json(row[2], strict=True))
 
 
@@ -140,6 +136,34 @@ def _receipt(db: sqlite3.Connection, operation: str) -> Receipt | None:
     return Receipt(*row[:5])
 
 
+def _history(db: sqlite3.Connection) -> tuple[Receipt, ...]:
+    """Require the complete chain, including the original ledger and no orphan audit rows."""
+    generations = [
+        row[0] for row in db.execute("SELECT generation FROM ledger ORDER BY generation")
+    ]
+    audit = db.execute("SELECT COUNT(*) FROM audit").fetchone()[0]
+    if (
+        not generations
+        or generations != list(range(len(generations)))
+        or audit != len(generations) - 1
+    ):
+        raise ValueError("inconsistent history")
+    result: list[Receipt] = []
+    for (op,) in db.execute("SELECT operation FROM receipts ORDER BY generation"):
+        receipt = _receipt(db, op)
+        if (
+            not receipt
+            or receipt.version != len(result) + 1
+            or receipt.inverse_of is not None
+            and (not result or receipt.inverse_of != result[-1].operation)
+        ):
+            raise ValueError("inconsistent history")
+        result.append(receipt)
+    if len(result) != audit:
+        raise ValueError("inconsistent history")
+    return tuple(result)
+
+
 class Receiver:
     """Open by private directory. Each call obtains a new local SQLite connection."""
 
@@ -150,14 +174,18 @@ class Receiver:
         self.fault = fault
 
     @contextmanager
-    def _transaction(self) -> Iterator[sqlite3.Connection]:
+    def _transaction(self, *, creating: bool = False) -> Iterator[sqlite3.Connection]:
         """Serialize compare-and-append with replay in a single transaction."""
         if self.root.is_symlink() or self.file.is_symlink() or not self.file.is_file():
             raise ValueError("missing or unsafe receiver")
         with closing(connect_sqlite(self.file, synchronous="FULL", isolation_level=None)) as db:
             with db:
                 db.execute("BEGIN IMMEDIATE")
+                if not creating:
+                    _history(db)
                 yield db
+                if db.total_changes:
+                    _history(db)
 
     def initialize(
         self, s: Scenario, authority: str, *, prior: tuple[Scenario, bytes] | None = None
@@ -182,7 +210,7 @@ class Receiver:
                     break
         self.root.mkdir(mode=0o700)
         self.file.touch(mode=0o600, exist_ok=False)
-        with self._transaction() as db:
+        with self._transaction(creating=True) as db:
             db.execute("CREATE TABLE superseded (prior TEXT PRIMARY KEY, replacement TEXT UNIQUE)")
             db.execute("CREATE TABLE policy (authority TEXT, boundary BLOB)")
             db.execute("""CREATE TABLE ledger (generation INTEGER PRIMARY KEY,
@@ -208,15 +236,7 @@ class Receiver:
     def history(self) -> tuple[Receipt, ...]:
         """Read every operation, refusing gaps in the audit."""
         with self._transaction() as db:
-            result: list[Receipt] = []
-            for (op,) in db.execute("SELECT operation FROM receipts ORDER BY generation"):
-                receipt = _receipt(db, op)
-                if not receipt or receipt.version != len(result) + 1:
-                    raise ValueError("missing history")
-                result.append(receipt)
-            if len(result) != _state(db).version:
-                raise ValueError("missing generation")
-            return tuple(result)
+            return _history(db)
 
     def receipt(self, operation: str) -> Receipt | None:
         """Reopen a committed operation after a lost acknowledgement."""
