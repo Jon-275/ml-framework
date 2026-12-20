@@ -28,16 +28,19 @@ def test_reject_changed_or_missing_table(field: str) -> None:
 
 
 def test_reconcile_swap_and_reversal(tmp_path: Path) -> None:
-    s = sample()
+    s = scenario("S04")
+    assert len(s.rules) == 4
     data = pack(s, "swap", 0)
     checked = read(s, data, "swap", 0)
     assert checked.diff.moves == ("B", "D")
     assert checked.diff.moved_potential == 8
     assert sorted(m.potential for m in checked.balances.sellers.rows) == [10, 10]
     assert len(checked.reasons) == 4
-    assert pack(replace(s, rules=s.rules[::-1]), "swap", 0) == data
+    other = replace(s, rules=s.rules[::-1])
+    assert pack(other, "swap", 0) == data
+    assert read(other, data, "swap", 0).draft == checked.draft
     path = tmp_path / "client"
-    result = rehearse(path, s, data, "swap")
+    result = rehearse(path, other, data, "swap")
     assert result.restored and result.generations == (1, 2)
     assert len(Receiver(path).history()) == 2
 
@@ -82,3 +85,49 @@ def test_reissued_digest_does_not_replace_receiver_input() -> None:
     manifest["digest"] = _hash(manifest)
     with pytest.raises(ValueError):
         read(s, _serialize(body), "swap", 0)
+
+
+def test_material_policy_change_still_rejected() -> None:
+    s = scenario("S04")
+    changed = replace(s, rules=(s.rules[0].model_copy(update={"revision": "2"}), *s.rules[1:]))
+    assert pack(changed, "swap", 0) != pack(s, "swap", 0)
+    with pytest.raises(ValueError):
+        read(changed, pack(s, "swap", 0), "swap", 0)
+
+
+def test_unordered_policy_tables_and_ordered_labels() -> None:
+    from examples.allocation.rules import ExceptionGrant
+    from tests.test_scope_allocation import END, NOW
+
+    s = scenario("S04")
+    rule = s.rules[1].model_copy(update={"accounts": ("B", "C"), "authority": "lead"})
+    grants = tuple(
+        ExceptionGrant(
+            start=NOW,
+            end=END,
+            available=NOW,
+            decision=s.part.scope.decision,
+            account=k,
+            rule=rule.key,
+            revision=rule.revision,
+            approved_by="lead",
+            rationale="test",
+        )
+        for k in ("B", "C")
+    )
+    sample = replace(
+        s, counts=(1, 2), rules=(s.rules[0], rule), grants=grants, territories=("T0", "T1")
+    )
+    other = replace(
+        sample,
+        counts=(2, 1),
+        rules=(
+            rule.model_copy(update={"accounts": ("C", "B"), "allowed": rule.allowed[::-1]}),
+            s.rules[0],
+        ),
+        grants=grants[::-1],
+    )
+    data = pack(sample, "swap", 0)
+    assert data == pack(other, "swap", 0)
+    with pytest.raises(ValueError):
+        read(replace(sample, territories=("T1", "T0")), data, "swap", 0)

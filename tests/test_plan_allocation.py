@@ -63,3 +63,17 @@ def test_reject_omitted_unit_even_when_bytes_are_reissued() -> None:
     result = search(s).joint
     with pytest.raises(ValueError, match="membership"):
         _audit(replace(s, graph=replace(s.graph, units=s.graph.units[1:])), result)
+
+
+def test_unordered_edges_and_credits() -> None:
+    s = scenario("S02")
+    assert s.graph.adjacency
+    adjacency = s.graph.adjacency.model_copy(
+        update={"edges": tuple((b, a) for a, b in s.graph.edges[::-1])}
+    )
+    flipped = replace(s, graph=replace(s.graph, adjacency=adjacency))
+    saved = export(s, search(s).joint)
+    assert readback(flipped, saved) == search(s).joint
+    shared = scenario("S11")
+    reordered = replace(shared, credits=shared.credits[::-1])
+    assert export(shared, search(shared).joint) == export(reordered, search(reordered).joint)
