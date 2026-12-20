@@ -1,5 +1,6 @@
 """Reopen pinned jobs after failure and an intervening generation change."""
 
+import json
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -105,6 +106,9 @@ def test_restart_and_legacy_readback(tmp_path: Path, capsys: pytest.CaptureFixtu
             ).fetchone() == (300,)
     assert score_active(*args, "complete") == current
 
+    assert main(["--workspace", str(tmp_path), "status", "--run-id", "complete"]) == 0
+    assert json.loads(capsys.readouterr().out)["kind"] == "active-score"
+
     # Reconstruct the legacy pin, journal binding and unchanged result, never invent detail.
     manifest, _ = SnapshotStore(tmp_path / "snapshots").load(snapshots[0])
     old = canonical_digest(
@@ -130,6 +134,9 @@ def test_restart_and_legacy_readback(tmp_path: Path, capsys: pytest.CaptureFixtu
         assert conn.execute("SELECT result_json FROM runs WHERE run_id='complete'").fetchone() == (
             current.model_dump_json(),
         )
+
+    assert main(["--workspace", str(tmp_path), "status", "--run-id", "complete"]) == 0
+    assert json.loads(capsys.readouterr().out)["kind"] == "active-score"
 
     # Losing a pin or colliding with a training ID cannot grant the new generation that ID.
     with sqlite3.connect(db) as conn:
