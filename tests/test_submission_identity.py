@@ -216,7 +216,12 @@ def test_cached_evidence(tmp_path: Path, task: str) -> None:
     plan = BacktestPlan(audit_steps=24)
     db = tmp_path / "control.sqlite"
 
+    if task == "forecasting":
+        # Keep the candidate distinct from the default seasonal baseline.
+        model.algorithm.parameters["season_length"] = 1
+
     def submit() -> Result:
+        """Replay exactly the same proposal against the saved snapshot."""
         return _submit(tmp_path, model, policy, snapshot, "saved", plan)
 
     original = submit()
@@ -235,6 +240,7 @@ def test_cached_evidence(tmp_path: Path, task: str) -> None:
         )
         digests = (original.artifact_sha256, original.baseline_sha256)
     assert (digests[1] is None) == (task == "clustering")
+    assert digests[0] != digests[1]
 
     with patch.object(Execution, "__enter__", side_effect=AssertionError("unexpected refit")):
         assert submit() == original
