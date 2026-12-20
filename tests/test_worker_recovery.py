@@ -633,3 +633,83 @@ def test_unverified_settlement_reclaims_exact_notice() -> None:
                     ]
 
     check()
+
+
+@pytest.mark.parametrize("operation", ["finish", "fail"])
+def test_old_generation_cannot_close_reused_attempt(tmp_path: Path, operation: str) -> None:
+    from dataclasses import replace
+
+    worker = scheduled_trial(tmp_path).worker
+    plan = worker.plan(DUE)
+    claim = worker._claim(plan.items[0], plan)
+    assert claim
+    lease, spec = claim
+    stale = replace(lease, generation=lease.generation - 1)
+    if operation == "finish":
+        assert not worker._finish(stale, spec, {"state": "succeeded"})
+    else:
+        assert worker._fail(stale, spec, "lost", "job_failed")["state"] == "lease_lost"
+    with worker.journal._connect() as db:
+        assert db.execute("SELECT state,code FROM occurrence_attempts").fetchall() == [
+            ("running", None)
+        ]
+    assert worker._finish(lease, spec, {"state": "succeeded"})
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "BEFORE UPDATE OF last_input ON schedules BEGIN SELECT RAISE(IGNORE); END",
+        "AFTER UPDATE OF last_input ON schedules BEGIN UPDATE occurrences SET result='{}'; END",
+        "AFTER INSERT ON notices BEGIN UPDATE schedules SET last_labelled=NULL; END",
+    ],
+)
+def test_retrain_baseline_and_result_commit_together(tmp_path: Path, fault: str) -> None:
+    from ml_adapters import SnapshotStore
+    from ml_delivery.demo import synthetic_dataset
+    from ml_delivery.models import public_model
+    from ml_delivery.scheduling import FrameSource, ScheduleSpec
+
+    data, frame = synthetic_dataset(rows=180)
+    source = data.model_copy(update={"target": None, "columns": data.columns[:-1]})
+    SnapshotStore(tmp_path / "snapshots").freeze(
+        FrameSource(frame.drop(columns="renewed")),
+        source,
+        "source",
+        source_version="fixture",
+        preparation_revision="fixture",
+        as_of=DUE,
+    )
+    spec = ScheduleSpec(
+        schedule_id="clusters",
+        model=public_model(source, "kmeans"),
+        source_snapshot="source",
+        starts_at=DUE,
+        timezone="UTC",
+    )
+    worker = Trial(tmp_path, "original").worker
+    worker.register(spec)
+    plan = worker.plan(DUE)
+    claim = worker._claim(plan.items[0], plan)
+    assert claim
+    lease, _ = claim
+    outcome: dict[str, object] = {
+        "state": "succeeded",
+        "input_fingerprint": "batch",
+        "labelled_rows": 180,
+        "snapshot_id": "source",
+    }
+    with worker.journal._connect() as db:
+        db.execute("CREATE TRIGGER silent " + fault)
+    with pytest.raises(sqlite3.IntegrityError):
+        worker._finish(lease, spec, outcome)
+    with worker.journal._connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        lease.fence.check(db)
+        assert db.execute("SELECT last_input,last_labelled FROM schedules").fetchall() == [
+            (None, None)
+        ]
+        assert db.execute("SELECT state,result FROM occurrences").fetchall() == [("running", None)]
+        assert not db.execute("SELECT * FROM notices").fetchall()
+        db.execute("DROP TRIGGER silent")
+    assert worker._finish(lease, spec, outcome)
