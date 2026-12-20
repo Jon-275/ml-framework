@@ -52,7 +52,7 @@ from .transport import (
 )
 from .urls import check_redirect, host_of, is_loopback, is_secure_url, require_secure_url
 
-__version__ = "1.1.1"
+__version__ = "1.2.0"
 __all__ = [
     "DEFAULT_FAILURE_THRESHOLD",
     "DEFAULT_HALF_OPEN_MAX_CALLS",
