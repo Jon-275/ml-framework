@@ -44,6 +44,18 @@ def test_matrix_readback_and_pressure(
     assert trials.main(["--case", "0"]) == 0
     rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert len(summary(rows)) == 2
+    for bad in [
+        {"moves": 99},
+        {"lost": -1},
+        {"cpu_ms": -1},
+        {"peak_mib": float("nan")},
+        {"after": rows[1]["after"] | {"available_gib": 1}},
+        {"queue_bound": 13},
+        {"generated": -1},
+        {"moves": rows[1]["moves"] + 1},
+    ]:
+        with pytest.raises(ValueError):
+            summary([rows[0], rows[1] | bad])
     rows[1]["signature"] = "different"
     with pytest.raises(ValueError):
         summary(rows)
