@@ -44,3 +44,16 @@ def test_entrants_exits_and_queues() -> None:
     assert compare(Book(s.part, (), ("F", "L")), after).retained is None
     with pytest.raises(ValueError):
         compare(before, replace(after, rows=after.rows * 2))
+
+
+def test_hidden_omission_or_wrong_period_refused() -> None:
+    from tests.test_inputs_allocation import MID
+
+    s = scenario("S02")
+    before = incumbent(s.part)
+    after = proposed(search(s).joint)
+    with pytest.raises(ValueError):
+        compare(before, replace(after, rows=after.rows[1:]))
+    changed = s.part.model_copy(update={"control": s.part.control.model_copy(update={"end": MID})})
+    with pytest.raises(ValueError):
+        compare(before, replace(after, part=changed))

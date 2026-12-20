@@ -59,3 +59,32 @@ def test_sensitivity_keeps_all_results() -> None:
         )
     with pytest.raises(ValueError):
         stress(s, (replace(s, max_moves=3),))
+
+
+def test_protected_window_and_reduced_headcount() -> None:
+    from examples.allocation.units import build_units
+
+    s = scenario("S04")
+    guarded = s.part.model_copy(
+        update={
+            "accounts": tuple(
+                a.model_copy(update={"protected": True}) if a.key == "B" else a
+                for a in s.part.accounts
+            )
+        }
+    )
+    locked = replace(s, part=guarded, graph=build_units(guarded))
+    assert rebalance(locked).rebuild.result.moves == 0
+    vacancy = perturb(
+        locked,
+        "vacancy",
+        eligible={"X": False},
+        control=guarded.control.model_copy(update={"scenario": "vacancy", "capacity": 120}),
+    )
+    trial = stress(locked, (vacancy,))[0]
+    assert not trial.review.keep and not trial.review.frontier
+    assert "B" in trial.review.rebuild.result.coverage.queue
+    with pytest.raises(ValueError):
+        stress(locked, (vacancy, vacancy))
+    with pytest.raises(ValueError):
+        stress(locked, (replace(vacancy, max_moves=0),))
