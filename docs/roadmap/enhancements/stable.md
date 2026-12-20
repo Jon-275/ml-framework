@@ -10,7 +10,7 @@ continue to apply. Leave 1.0.0 environments and their backups intact.
 Download the five wheels, five source archives and `SHA256SUMS` from
 [GitHub release v1.1.0](https://github.com/Jon-275/ml-framework/releases/tag/v1.1.0)
 into a new empty directory. Check the SHA-256 of the checksum file against the reviewed
-1.1.0 record on main before running these commands. Only use files from a trusted source.
+[1.1.0 record](1.1.0.md) before running these commands. Only use files from a trusted source.
 The record and manifest follow the package commit in Git history.
 
 From the download directory, check the ten files and install the tabular
@@ -45,7 +45,7 @@ Use the exact package source at `v1.1.0` in a separate clean checkout.
 Use the reviewed environment and a prepared uv cache. Set `manifest` to
 the absolute path of `docs/roadmap/enhancements/1.1.0.json` from main
 outside this checkout. Set `sha256` to the independent digest in the
-1.1.0 record. Keep the prior release and candidate manifests separate.
+[1.1.0 record](1.1.0.md). Keep the prior release and candidate manifests separate.
 
 ```sh
 export UV_OFFLINE=1 &&
