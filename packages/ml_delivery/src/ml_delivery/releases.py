@@ -402,6 +402,8 @@ def _forecast_evidence(
     rows = ForecastStore(workspace / "analytics.duckdb").read(
         result.model_id, result.model_version, result.run_id
     )
+    if forecast_rows_digest(rows) != result.prediction_digest:
+        raise ValueError("Forecast panel changed during rescoring")
     data = result.candidate.model_dump(mode="json")
     all_errors = []
     for fold_data, fold in zip(data["folds"], result.candidate.folds, strict=True):

@@ -15,6 +15,7 @@ from ml_framework.promotion_evidence import ForecastSupportPlan, review_forecast
 from pydantic import AwareDatetime
 
 from .control import SAVED_RUN
+from .run_inventory import AttemptInventory
 
 if TYPE_CHECKING:
     from .registry import ReleaseReceipt
@@ -151,10 +152,21 @@ def _recheck(db: sqlite3.Connection, saved: Declaration, receipt: ReleaseReceipt
     ).fetchone()
     if not row or not first or datetime.fromisoformat(first[0]) <= saved.declared_at:
         raise ValueError("Forecast support requires a new run after declaration")
+    original = db.execute(
+        "SELECT payload,digest FROM run_inventories WHERE run_id=? AND attempt=?",
+        (candidate.run_id, row[2]),
+    ).fetchone()
+    if not original:
+        raise ValueError("Missing forecast support run inventory")
+    inventory = AttemptInventory.model_validate_json(original[0])
     result = json.loads(row[3])
     rule = saved.rule
     if (
-        canonical_digest(result) != evidence.run_digest
+        inventory.digest() != original[1]
+        or (inventory.run_id, inventory.binding, inventory.attempt) != row[:3]
+        or canonical_digest({"run": inventory.result_digest, "evaluation": candidate.digest()})
+        != release.release_id
+        or canonical_digest(result) != evidence.run_digest
         or result["model_contract_digest"] != release.model.digest()
         or result["candidate"]["panel_digest"] != candidate.panel_digest
         or result["candidate"]["artifact_sha256"] != candidate.artifact_sha256
