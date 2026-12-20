@@ -13,6 +13,7 @@ from scripts.check_enhancement import artifacts
 from scripts.verify_install import ROOT
 
 GUIDES = {
+    ROOT / "docs/onboarding.md": "18509d32f2af800655d6f006ce31cfcb597f135569a3d8a529ed072a23933c5d",
     ROOT
     / "docs/forecasting-demo.md": "2a6982475989154e2496d827f12a904e42385e0461c5cf3d5211084ab365b99f",
     ROOT / "docs/comparison.md": "281b15c82955b569ac5025c8bbc77f6513937ab7f6818304388e595dfec52a08",
@@ -245,6 +246,14 @@ def exercise(build: Path, mode: str) -> None:
         )
     with TemporaryDirectory() as temp:
         binary = build / f"{mode}-tabular/bin"
+        client = run(
+            Path(temp),
+            binary / "python",
+            "-BI",
+            str(ROOT / "tests/test_consumer_interfaces.py"),
+            "bare",
+        )
+        require("requests extra" in client.stdout, "optional transport diagnostic")
         projected = json.loads(
             run(
                 Path(temp),
