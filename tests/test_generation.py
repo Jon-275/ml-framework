@@ -206,3 +206,40 @@ def test_pair_stages_both_verified_generations(
     assert not staged
     run(historical, candidate)
     assert staged == [("1.1.0", "1.1.1")]
+
+
+def test_restore_reconciles_inventory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An unrelated inventory digest invalidates a real restored workspace."""
+    from ml_adapters import authority
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(authority, "_now", lambda: probe.DUE)
+    root = tmp_path / "restored"
+    probe.create(root)
+    probe.reconcile(root, "restore", __version__)
+    prior = Path("prior.json")
+    saved = prior.read_bytes()
+    record = json.loads(saved)
+    assert record["inventory"] != "a" * 64
+    record["inventory"] = "a" * 64
+    prior.write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="Historical inventory changed"):
+        probe.reconcile(root, "restore", __version__)
+    prior.write_bytes(saved)
+    probe.reconcile(root, "restore", __version__)
+
+
+def test_cli_defaults_preserve_replay(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Omitting both versions selects the original control even after a version bump."""
+    import sys
+    from unittest.mock import Mock
+
+    observe = Mock()
+    monkeypatch.setattr(driver, "VERSION", "1.1.1")
+    monkeypatch.setattr(driver, "rehearse", observe)
+    monkeypatch.setattr(sys, "argv", ["generation", "old", "new", "manifest", "--sha256", "a" * 64])
+    driver.main()
+    assert observe.call_args.kwargs["candidate_version"] == "1.1.0"
+    sys.argv.extend(["--previous-version", "1.1.0"])
+    driver.main()
+    assert observe.call_args.kwargs["candidate_version"] == "1.1.1"
