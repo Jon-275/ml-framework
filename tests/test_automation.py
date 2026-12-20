@@ -761,3 +761,25 @@ def test_negative_notice_limit_cannot_dispatch_all_pending(tmp_path: Path) -> No
     assert not receiver.mock_calls and worker.status()["notices"]["pending"] == 2
     assert worker.deliver_notices(1) == {} and worker.status()["notices"]["pending"] == 1
     assert receiver.notify.call_count == 1
+
+
+def test_notice_payload_cannot_substitute_another_receiver_id(tmp_path: Path) -> None:
+    """Read errors do not claim or publish a misidentified message."""
+    from unittest.mock import Mock
+
+    receiver = Mock()
+    worker = Scheduler(tmp_path, notifier=receiver)
+    with worker.journal._connect() as db:
+        worker._record_notice(
+            db,
+            RetrainingNotice(event="completed", job_id="demo", message="ready"),
+            "one",
+            queue=False,
+        )
+        db.execute("UPDATE notices SET payload=json_set(payload,'$.notice_id','two')")
+        before = db.execute("SELECT * FROM notices").fetchone()
+    with pytest.raises(ValueError, match="notice identity"):
+        worker.deliver_notices()
+    with worker.journal._connect() as db:
+        assert db.execute("SELECT * FROM notices").fetchone() == before
+    assert not receiver.mock_calls
