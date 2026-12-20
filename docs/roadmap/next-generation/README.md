@@ -1,6 +1,15 @@
 # Plan work after ML Framework 1.1
 
-Start with **X01a–d**. The [reproductions](findings.md) show how plausible results can refer to the wrong series, date, key or evidence. Hold affected automatic decisions pending reconciliation. Use the [stable guide](../enhancements/stable.md) for current software. This is a local engineering proposal. No product task, release or adoption has been approved by this plan.
+The [implementation review](implementation.md) covers the four local candidate
+sets. For a runnable example, use [territory and account planning](../../allocation.md)
+with the matching source and the [1.4.0 checks](../releases/1.4.0.md).
+The [published installation guide](../enhancements/stable.md) remains on 1.1.0.
+Local completion covers source, tests, evidence and review. It confers no
+permission to publish a release, update a consumer or change ownership.
+
+Read the [original reproductions](findings.md) before migrating. Reconcile
+historical keys, forecasts, temporal inputs and decision evidence. Keep affected
+automation suspended until its prior state can be verified.
 
 ## Choose and verify a task
 
@@ -14,7 +23,7 @@ From the repository root with Python 3.12, run `uv sync --locked` to prepare a p
 .venv/bin/python scripts/roadmap.py --next
 ```
 
-Expect “Roadmap records consistent.” Then compare the four-slot suggestion with all dependency-ready tasks. The example work order shows fixed-territory ownership, its first failing test and GTM-C. The summary lists open work, active owners, holds, PR members and predecessors, release review gates and elapsed scenarios. On error restore matching CSVs or repair the reported field, rerun the check and run `.venv/bin/python -m pytest -q tests/test_next_roadmap.py`. Never treat missing output as an empty queue.
+Expect “Roadmap records consistent.” A completed register has no further assignments. If a task reopens, compare the four-slot suggestion with all dependency-ready tasks. The example work order shows fixed-territory ownership, its first failing test and GTM-C. The summary lists open work, active owners, holds, PR members and predecessors, release review gates and elapsed scenarios. On error restore matching CSVs or repair the reported field, rerun the check and run `.venv/bin/python -m pytest -q tests/test_next_roadmap.py`. Never treat missing output as an empty queue.
 
 | Decision | Source |
 | --- | --- |
