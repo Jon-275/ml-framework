@@ -206,7 +206,18 @@ def _read_reserved(conn: sqlite3.Connection, receipt: ReleaseReceipt) -> Release
     """Require the original decision and every reserved key before replay or use."""
     panel = receipt.holdout
     release = receipt.candidate
+    ledger = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='reserved_claims'"
+    ).fetchone()
     if panel is None:
+        if (
+            ledger
+            and conn.execute(
+                "SELECT 1 FROM reserved_claims WHERE operation=? OR evidence=? LIMIT 1",
+                (receipt.operation_id, receipt.digest()),
+            ).fetchone()
+        ):
+            raise ValueError("Unexpected reserved evidence. Restore the verified workspace.")
         if (
             receipt.decision
             and receipt.decision.status == "eligible"
@@ -216,9 +227,7 @@ def _read_reserved(conn: sqlite3.Connection, receipt: ReleaseReceipt) -> Release
         ):
             raise ValueError("Missing reserved evidence. Review prior releases offline.")
         return receipt
-    if not conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='reserved_claims'"
-    ).fetchone():
+    if not ledger:
         raise ValueError("Missing reserved claim ledger. Restore the verified workspace.")
     evidence = receipt.digest()
     rows = conn.execute(
@@ -385,8 +394,8 @@ class ReleaseRegistry:
         receipt: ReleaseReceipt,
         observed: ActiveModel | None,
         policy: PromotionPolicy | None,
-    ) -> None:
-        """Validate the exact transition before either the pointer or receipt is persisted."""
+    ) -> Release:
+        """Validate the transition and return the release expected after the last write."""
         after = receipt.active
         if (
             after is None
@@ -403,8 +412,7 @@ class ReleaseRegistry:
                 or receipt.reference_evaluation is not None
             ):
                 raise ValueError("rollback must restore the current predecessor")
-            self.authorized_release(after.model_id, after.release_id, conn=conn)
-            return
+            return self.authorized_release(after.model_id, after.release_id, conn=conn)
         candidate = receipt.candidate
         decision = receipt.decision
         reference = receipt.reference_evaluation
@@ -466,6 +474,7 @@ class ReleaseRegistry:
         artifacts = ArtifactStore(self.journal.database.parent / "artifacts")
         artifacts.verify(baseline)
         artifacts.verify(candidate.artifact_sha256)
+        return candidate
 
     def promoted_run(self, model_id: str, run_id: str) -> bool:
         """Whether a committed comparison, activated or not, used run ``run_id`` of ``model_id``.
@@ -620,8 +629,9 @@ class ReleaseRegistry:
                         "This model requires an active contract with reserved evidence"
                     )
             _claim_reserved(conn, receipt, claims, policy)
+            expected_release = receipt.candidate
             if receipt.activated:
-                self._check_activation(conn, receipt, observed, policy)
+                expected_release = self._check_activation(conn, receipt, observed, policy)
             if receipt.candidate is not None:
                 candidate = receipt.candidate
                 existing = conn.execute(
@@ -651,11 +661,6 @@ class ReleaseRegistry:
                     ),
                     [active.model_id, active.generation, active.release_id, active.predecessor_id],
                 )
-                readback = conn.execute(
-                    "SELECT generation,release_id FROM active_models WHERE model_id=?", [model_id]
-                ).fetchone()
-                if readback != (active.generation, active.release_id):
-                    raise ValueError("activation readback failed")
             payload = receipt.model_dump_json()
             conn.execute(
                 "INSERT INTO release_events VALUES (?,?,?)",
@@ -668,4 +673,27 @@ class ReleaseRegistry:
             if event != (binding, payload):
                 raise ValueError("release operation readback failed")
             _read_reserved(conn, receipt)
+            if authority.enrolled(conn, model_id) != (change is not None):
+                raise ValueError("enrollment readback failed")
+            if change and authority.spent(conn, model_id, receipt.operation_id) != change:
+                raise ValueError("approval readback failed")
+            if self.active(model_id, connection=conn) != (
+                receipt.active if receipt.activated else observed
+            ):
+                raise ValueError("activation readback failed")
+            if expected_release is not None:
+                row = conn.execute(
+                    "SELECT model_id,artifact,payload FROM releases WHERE release_id=?",
+                    (expected_release.release_id,),
+                ).fetchone()
+                if (
+                    row is None
+                    or row[:2] != (model_id, expected_release.artifact_sha256)
+                    or (
+                        receipt.candidate is not None
+                        and row[2] != expected_release.model_dump_json()
+                    )
+                    or Release.model_validate_json(row[2]) != expected_release
+                ):
+                    raise ValueError("release readback failed")
         return receipt

@@ -184,6 +184,32 @@ def test_invalid_seal_never_exports(tmp_path: Path, statement: str) -> None:
     assert not out.exists()
 
 
+@pytest.mark.timeout(5)
+@pytest.mark.parametrize("kind", ["symlink", "fifo"])
+def test_recovery_requires_regular_plan(tmp_path: Path, kind: str) -> None:
+    """Reject a substituted plan without waiting for a writer or exporting a report."""
+    plan, rows = assessment.example()
+    key = assessment.freeze(tmp_path, plan)
+    expected = assessment.evaluate(tmp_path, key, rows)
+    root = tmp_path / "assessments"
+    out = root / "results" / EXAMPLE_RESULT
+    out.unlink()
+    path = root / "plans" / key
+    original = path.rename(tmp_path / "original")
+    if kind == "symlink":
+        path.symlink_to(original)
+    else:
+        os.mkfifo(path)
+
+    with pytest.raises((ValueError, OSError)):
+        assessment.recover(tmp_path, key)
+    assert not out.exists()
+    path.unlink()
+    original.rename(path)
+    assert assessment.recover(tmp_path, key) == expected
+    assert out.read_bytes() == expected.model_dump_json().encode()
+
+
 @pytest.mark.parametrize("conflict", ["equivalent", "symlink", "other"])
 def test_keep_conflicting_destination(tmp_path: Path, conflict: str) -> None:
     """Only a regular file with exactly the sealed bytes can count as a retry."""

@@ -20,24 +20,24 @@ dispatch. The [capacity protocol](enhancements/capacity.md) found no
 reason to replace them on this host. Recheck on a different workload
 or host. Shared scheduling requires a separate study.
 
-The [six trials after corrections](enhancements/recovery-corrected.csv) used 17,379
+The [six final trials](enhancements/recovery-final.csv) used 17,379
 synthetic accounts per process, the same logistic regression and one
 due job. Each column shows the median and minimum–maximum of three
 processes. Only the injected faults differed within each pair.
 
 | Measure | Clean | Interrupted |
 | --- | ---: | ---: |
-| Queue delay, ms | 5.9547 (5.4239–6.2547) | 2.9477 (2.8043–4.2677) |
-| Writer wait, ms | 0.0032 (0.0032–0.0041) | 317.2439 (316.6360–320.1561) |
-| Verified restore, ms | 331.2258 (317.4585–344.2107) | 317.5266 (316.4099–335.7265) |
-| Workflow, ms | 2,373.0788 (2,343.6477–2,780.8846) | 2,713.5482 (2,673.8735–2,876.9487) |
-| Process, ms | 2,763.8915 (2,726.6973–3,451.9775) | 3,095.7301 (3,055.0317–3,283.5158) |
-| Peak RSS, MiB | 266.0781 (265.8906–266.1875) | 266.6719 (265.1562–267.1406) |
+| Queue delay, ms | 5.0296 (4.7805–5.9525) | 4.1450 (2.4928–4.3365) |
+| Writer wait, ms | 0.0030 (0.0028–0.0030) | 314.8164 (297.9899–317.9328) |
+| Verified restore, ms | 309.3841 (309.2917–309.9091) | 307.7595 (300.6174–309.0367) |
+| Workflow, ms | 2,278.9916 (2,271.5062–2,574.2558) | 2,597.4505 (2,563.1184–2,605.0503) |
+| Process, ms | 2,645.4464 (2,638.2946–3,138.0121) | 2,972.0716 (2,934.4731–2,976.9918) |
+| Peak RSS, MiB | 265.2812 (264.9531–265.6406) | 265.4062 (264.5781–269.5469) |
 
 The largest clean queue delay and writer wait were both below the
-one-second investigation threshold. Every restore finished within 345 ms,
-below ten seconds. Interrupted median workflow time was 2,714 ms,
-below twice clean plus 250 ms (4,996 ms). Peak RSS stayed below 268 MiB
+one-second investigation threshold. Every restore finished within 310 ms,
+below ten seconds. Interrupted median workflow time was 2,597 ms,
+below twice clean plus 250 ms (4,808 ms). Peak RSS stayed below 270 MiB
 against a 1,536 MiB limit. The three pairs describe one local
 host. They cannot establish a tail latency or a concurrency limit.
 
@@ -50,7 +50,7 @@ host. They cannot establish a tail latency or a concurrency limit.
 - Writer wait measures `BEGIN IMMEDIATE` after opening the connection.
   A competing transaction met the configured 250 ms busy timeout and
   refused the write in all three interrupted runs. Wall time ranged from
-  317 to 320 ms. Budget for measured overhead. After the lock released,
+  298 to 318 ms. Budget for measured overhead. After the lock released,
   one retry committed. Simulated allocation failure left no partial rows.
 - Restore includes a same-volume copy, file inventory, run and artifact
   verification, attempt inventory, job and notice history, predictions
@@ -67,16 +67,14 @@ host. They cannot establish a tail latency or a concurrency limit.
 ### Repeat the six trials
 
 Use Python 3.12.16 on the [declared Mac](enhancements/capacity.md#check-the-host-first).
-Source `b390ff422ae35da7ed1ae5038173f643bcc19c35` used the local
+Source `394c81fe16a0efe58629e6248b50085eb99d1edc` used the local
 1.1.0rc1 packages and lock SHA-256
 `08458ca000d3b1788acf65138c17c5282fe4f1d01db1827a4e6bdfed3d1b0d77`.
 The earlier stage trials used the previous 1.0.0 workspace. Compare
 clean and interrupted measurements from this recovery series only.
-The first preflight and two rechecks held on memory pressure level 2.
-Estimated available memory was 5.51, 5.23 and 5.41 GiB. No trial started
-under pressure. On December 19, 2026 from 23:50:18 to 23:50:37 UTC,
-all six launches saw normal pressure, 5.59–5.93 GiB estimated available
-RAM, over 199 GiB disk headroom and one-minute load 5.74–6.00.
+On December 19, 2026 from 23:59:04 to 23:59:22 UTC, all six launches saw
+normal pressure, 6.41–6.52 GiB estimated available RAM, over 199 GiB disk
+headroom and one-minute load 4.40–4.48. No preflight holds occurred.
 
 From the locked checkout with the [summary reader](../../examples/capacity_summary.py),
 use a fresh destination. The [runner](../../examples/capacity_stages.py)
@@ -86,8 +84,8 @@ heavy jobs paused until all six processes finish.
 ```sh
 mkdir -p work/capacity
 env -i PATH=/usr/bin:/bin .venv/bin/python -B -m examples.capacity_profiles recovery
-env -i PATH=/usr/bin:/bin .venv/bin/python -B -m examples.capacity_stages work/capacity/recovery-2.csv recovery
-.venv/bin/python -B -m examples.capacity_summary work/capacity/recovery-2.csv recovery
+env -i PATH=/usr/bin:/bin .venv/bin/python -B -m examples.capacity_stages work/capacity/recovery-3.csv recovery
+.venv/bin/python -B -m examples.capacity_summary work/capacity/recovery-3.csv recovery
 .venv/bin/python -m pytest -q tests/test_capacity_recovery.py tests/test_recovery_profile.py
 ```
 
@@ -114,7 +112,26 @@ disk headroom and one-minute load 1.87–2.52. All six completed.
 | Process, ms | 2,507.5556 (2,454.5880–2,525.0533) | 2,798.3894 (2,772.1734–2,848.5907) |
 | Peak RSS, MiB | 265.2969 (264.7031–265.6719) | 265.2031 (264.9844–265.6719) |
 
-The changed package source produced a new runtime binding. The recorded
+The [second series](enhancements/recovery-corrected.csv) at
+`b390ff422ae35da7ed1ae5038173f643bcc19c35` followed the readback and
+group precision corrections. It preceded the final changes to the release
+transaction, plan checks and inventory writes.
+The first preflight and two rechecks held on memory pressure level 2.
+Estimated available memory was 5.51, 5.23 and 5.41 GiB. No trial started
+under pressure. On December 19, 2026 from 23:50:18 to 23:50:37 UTC,
+all six launches saw normal pressure, 5.59–5.93 GiB estimated available
+RAM, over 199 GiB disk headroom and one-minute load 5.74–6.00.
+
+| Measure | Clean | Interrupted |
+| --- | ---: | ---: |
+| Queue delay, ms | 5.9547 (5.4239–6.2547) | 2.9477 (2.8043–4.2677) |
+| Writer wait, ms | 0.0032 (0.0032–0.0041) | 317.2439 (316.6360–320.1561) |
+| Verified restore, ms | 331.2258 (317.4585–344.2107) | 317.5266 (316.4099–335.7265) |
+| Workflow, ms | 2,373.0788 (2,343.6477–2,780.8846) | 2,713.5482 (2,673.8735–2,876.9487) |
+| Process, ms | 2,763.8915 (2,726.6973–3,451.9775) | 3,095.7301 (3,055.0317–3,283.5158) |
+| Peak RSS, MiB | 266.0781 (265.8906–266.1875) | 266.6719 (265.1562–267.1406) |
+
+Each revision produced a distinct runtime binding. The recorded
 distribution inventory, predictions, comparison results and occurrence
 ID matched across revisions. Every receipt matched its own restored
 generation. The local storage recommendation remains unchanged. Host

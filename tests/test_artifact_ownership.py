@@ -52,7 +52,8 @@ def test_trace_after_interruption_and_separate_faults(
     runtime = runtime_digest()
     journal = RunJournal(root / "control.sqlite")
 
-    def interrupt(*args: object) -> None:
+    def interrupt(*args: object, **kwargs: object) -> None:
+        """Stop before the journal saves the result and inventory."""
         raise RuntimeError("before receipt")
 
     with monkeypatch.context() as patch:
