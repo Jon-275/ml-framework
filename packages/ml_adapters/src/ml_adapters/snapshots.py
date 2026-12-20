@@ -76,10 +76,14 @@ def identifier(name: str) -> str:
     return '"' + name + '"'
 
 
+def _check_columns(schema: pa.Schema, spec: DatasetSpec) -> None:
+    """Check physical names even if the reader yields no rows."""
+    if sorted(schema.names) != sorted(c.name for c in spec.columns):
+        raise ValueError("unexpected columns")
+
+
 def _arrow_frame(batch: pa.RecordBatch, spec: DatasetSpec) -> pd.DataFrame:
     """Keep nullable integers and decimals out of pandas float inference."""
-    if sorted(batch.schema.names) != sorted(c.name for c in spec.columns):
-        raise ValueError("unexpected columns")
     columns: dict[str, list[object]] = {}
     for column in spec.columns:
         values = batch.column(column.name).to_pylist()
@@ -126,6 +130,7 @@ class FileSource:
                 before = os.fstat(stream.fileno())
                 if self.path.suffix == ".parquet":
                     with pq.ParquetFile(stream) as reader:
+                        _check_columns(reader.schema_arrow, spec)
                         for record in reader.iter_batches(batch_size=batch_size):
                             yield _arrow_frame(record, spec)
                 else:
@@ -188,6 +193,7 @@ class DuckDBSource:
                 # DuckDB 1.4 exposes the Arrow reader under its earlier name.
                 read = getattr(cursor, "to_arrow_reader", None) or cursor.fetch_record_batch
                 with read(batch_size) as reader:
+                    _check_columns(reader.schema, spec)
                     for batch in reader:
                         yield _arrow_frame(batch, spec)
             return
