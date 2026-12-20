@@ -1,5 +1,6 @@
 """Trusted, disposable simulation. Authority labels are not external authentication."""
 
+import json
 import os
 import sqlite3
 from collections.abc import Callable, Iterator
@@ -55,6 +56,40 @@ def _boundary(s: Scenario) -> bytes:
     return _serialize((s.part.scope.market, c.start, c.end, c.currency, c.scale))
 
 
+def _target(draft: bytes) -> bytes:
+    """Rebuild account, territory and owner from the independently checked draft bytes."""
+    try:
+        doc = json.loads(draft)
+        if (
+            doc["schema"] != "staffed-draft-v1"
+            or doc["status"] != "complete"
+            or _serialize(doc) != draft
+            or doc["gaps"]
+            or doc["coverage"]["queue"]
+        ):
+            raise ValueError("invalid draft")
+        membership = dict(doc["membership"])
+        staff = dict(doc["staff"])
+        excluded = set(doc["coverage"]["excluded"])
+        roster = set(doc["control"]["accounts"])
+        owners = dict(doc["rows"])
+        sites = {k: membership[u["key"]] for u in doc["units"] for k in u["accounts"]}
+        if (
+            len(owners) != len(doc["rows"])
+            or set(owners) != roster
+            or set(sites) != roster - excluded
+            or sum(len(u["accounts"]) for u in doc["units"]) != len(sites)
+            or len(membership) != len(doc["membership"])
+            or len(staff) != len(doc["staff"])
+            or any(owners[k] is not None for k in excluded)
+            or any(owners[k] != staff[t] for k, t in sites.items())
+        ):
+            raise ValueError("draft ownership mismatch")
+        return _serialize(tuple((k, _key(sites[k]), _key(owners[k])) for k in sorted(sites)))
+    except (KeyError, TypeError, ValueError):
+        raise ValueError("invalid ownership draft") from None
+
+
 def _state(db: sqlite3.Connection) -> State:
     """Resolve ownership under the same lock as the next append."""
     row = db.execute(
@@ -62,6 +97,10 @@ def _state(db: sqlite3.Connection) -> State:
     ).fetchone()
     if not row:
         raise ValueError("missing current generation")
+    if row[0]:
+        link = db.execute("SELECT operation FROM receipts WHERE generation=?", (row[0],)).fetchone()
+        if not link or not _receipt(db, link[0]):
+            raise ValueError("unverified generation")
     return State(row[0], row[1], TypeAdapter(tuple[Row, ...]).validate_json(row[2], strict=True))
 
 
@@ -79,6 +118,8 @@ def _receipt(db: sqlite3.Connection, operation: str) -> Receipt | None:
         (operation,),
     ).fetchone()
     if row is None:
+        if db.execute("SELECT 1 FROM audit WHERE operation=?", (operation,)).fetchone():
+            raise ValueError("missing receipt")
         return None
     if (
         row[2] != row[5]
@@ -86,6 +127,7 @@ def _receipt(db: sqlite3.Connection, operation: str) -> Receipt | None:
         or row[6] is None
         or _digest(row[6]) != row[2]
         or row[8] != row[9]
+        or _target(row[6]) != row[8]
         or row[10] != row[11]
         or row[12] != row[13]
         or row[12] != row[3] - 1
@@ -161,14 +203,7 @@ class Receiver:
     def current(self) -> State:
         """Inspect the latest committed owners independently of an operation replay."""
         with self._transaction() as db:
-            current = _state(db)
-            if current.version:
-                row = db.execute(
-                    "SELECT operation FROM receipts WHERE generation=?", (current.version,)
-                ).fetchone()
-                if not row or not _receipt(db, row[0]):
-                    raise ValueError("unverified generation")
-            return current
+            return _state(db)
 
     def history(self) -> tuple[Receipt, ...]:
         """Read every operation, refusing gaps in the audit."""
@@ -205,6 +240,8 @@ class Receiver:
         checked = readback(s, data)
         if not checked.complete:
             raise ValueError("cannot approve a partial draft")
+        if _target(data) != _serialize(proposed(checked).rows):
+            raise ValueError("draft differs from checked assignments")
         if not inverse and (
             s.part.scope.baseline != current.revision or incumbent(s.part).rows != current.owners
         ):
@@ -229,6 +266,11 @@ class Receiver:
             self.fault("before-approval")
             db.execute("INSERT INTO approvals VALUES (?,?,?,?,?,?,?,?,?)", expected)
             self.fault("after-approval")
+            if (
+                db.execute("SELECT * FROM approvals WHERE proposal=?", (proposal,)).fetchone()
+                != expected
+            ):
+                raise ValueError("approval readback failed")
 
     def approve(self, s: Scenario, data: bytes, proposal: str, authority: str) -> None:
         """Approve a complete, verified draft against this exact incumbent."""
@@ -270,6 +312,10 @@ class Receiver:
                 self.fault("before-withdrawal")
                 db.execute("INSERT INTO superseded VALUES (?,?)", (prior, replacement))
                 self.fault("after-withdrawal")
+                if db.execute(
+                    "SELECT replacement FROM superseded WHERE prior=?", (prior,)
+                ).fetchone() != (replacement,):
+                    raise ValueError("withdrawal readback failed")
 
     def _path(self, proposal: str) -> Path:
         """Derive an opaque export filename inside the receiver."""
@@ -325,6 +371,7 @@ class Receiver:
                 or revision != current.revision
                 or before != _serialize(current.owners)
                 or draft != data
+                or target != _target(data)
                 or db.execute("SELECT * FROM policy").fetchall() != [(authority, boundary)]
             ):
                 raise ValueError("stale approval or changed payload")
