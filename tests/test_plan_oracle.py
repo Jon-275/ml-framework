@@ -5,13 +5,15 @@ lists every site once, including excluded and queued sites with no owner.
 """
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
-from itertools import product
+from itertools import permutations, product
 from pathlib import Path
 from typing import Annotated, Self
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -210,3 +212,124 @@ def test_balanced_cannot_be_staffed() -> None:
     for left, right in (("X", "Y"), ("Y", "X")):
         with pytest.raises(ValueError, match="ineligible"):
             validate(case, tuple((k, left if k in "AB" else right) for k in "ABCD"))
+
+
+@pytest.mark.parametrize(
+    "number,count", [*enumerate((0, 1, 0, 3, 1, 0, 0, 0, 6, 1, 1, 2, 0, 1, 1, 5), 1)]
+)
+def test_exhaustive_counts_and_reversal(number: int, count: int) -> None:
+    case = load_case(f"S{number:02}")
+    expected = enumerate_plans(case)
+    assert sum(a.complete for a in expected) == count
+    assert expected == enumerate_plans(
+        Case.model_validate(
+            case.model_dump()
+            | {
+                "rows": case.rows[::-1],
+                "supply": case.supply[::-1],
+                "edges": case.edges[::-1] if case.edges else case.edges,
+            }
+        )
+    )
+    for a in expected:
+        assert a == validate(case, a.rows[::-1])
+        covered = {k for k, x in a.rows if x is not None}
+        assert len(covered) + len(a.queue) + len(a.excluded) == case.control[0]
+        assert sum(dict(a.minutes).values()) == sum(
+            m for k, m, *_ in case.rows if k in covered
+        ) + sum(m for _, _, m in case.support)
+        assert sum(dict(a.potential).values()) + a.uncovered == sum(
+            v for k, _, v, *_ in case.rows if k not in a.excluded and v is not None
+        )
+
+
+def test_chain_in_all_orders() -> None:
+    case = load_case("S02")
+    for rows in permutations(case.rows):
+        for edges in permutations(case.edges or ()):
+            plans = enumerate_plans(
+                Case.model_validate(case.model_dump() | {"rows": rows, "edges": edges})
+            )
+            assert sum(a.complete for a in plans) == 1
+            best = plans[0]
+            assert best.rows == (("A", "X"), ("B", "Y"), ("C", "Y"), ("D", "Y"))
+            assert best.moves == 1 and best.potential == (("X", 30), ("Y", 70))
+            assert best.minutes == (("X", 60), ("Y", 180))
+    assert len(enumerate_plans(load_case("S03"))[0].queue) == 1
+
+
+def test_moves_and_locks() -> None:
+    case = load_case("S04")
+    complete = [a for a in enumerate_plans(case) if a.complete]
+    assert [(a.moves, dict(a.potential)["X"]) for a in complete] == [(2, 10), (2, 12), (0, 16)]
+    assert enumerate_plans(Case.model_validate(case.model_dump() | {"moves": 1}))[0] == complete[-1]
+    assert enumerate_plans(load_case("S10"))[0].rows == (("F", "Y"), ("L", "X"))
+    assert not enumerate_plans(Case.model_validate(load_case("S10").model_dump() | {"moves": 0}))[
+        0
+    ].complete
+    assert enumerate_plans(load_case("S09"))[0].deviation == Fraction(3, 10)
+    assert not enumerate_plans(Case.model_validate(load_case("S05").model_dump() | {"remote": ()}))[
+        0
+    ].complete
+
+
+def test_reject_corrupt_control() -> None:
+    case = load_case("S11")
+    for update in (
+        {"credits": (("B", "X", 7001), ("B", "Y", 3000))},
+        {"support": case.support * 2},
+        {"control": (2, 120, 19)},
+    ):
+        with pytest.raises(ValueError):
+            Case.model_validate(case.model_dump() | update)
+    original = load_case("S12")
+    a, b = original.rows
+    with pytest.raises(ValueError):
+        Case.model_validate(original.model_dump() | {"rows": (a, (int(b[0]), *b[1:]))})
+    best = enumerate_plans(original)[0]
+    assert best.rows == (("9007199254740992", "X"), ("9007199254740993", "Y"))
+    for wrong in (best.rows[:1], best.rows[:1] * 2, ((a[0], "X"), (b[0], "X"))):
+        with pytest.raises(ValueError):
+            validate(original, wrong)
+
+
+@given(st.integers(1, 240), st.integers(1, 240), st.integers(1, 240))
+def test_indivisible_capacity(m: int, n: int, supply: int) -> None:
+    case = Case(
+        k=1,
+        supply=(("X", supply),),
+        rows=(("A", m, None, ("X",), None), ("B", n, None, ("X",), None)),
+        control=(2, m + n, 0),
+        groups=(("A", "B"),),
+    )
+    best = enumerate_plans(case)[0]
+    assert best.complete == (m + n <= supply)
+    assert best.missing == ("A", "B") and best.deviation is None
+
+
+def verify_export(case: Case, reported: Audit) -> None:
+    """Compare a claimed audit with a full rebuild from raw rows and controls."""
+    if validate(case, reported.rows) != reported:
+        raise ValueError("unreconciled export")
+
+
+def test_readback_considers_totals_and_queue() -> None:
+    case = load_case("S03")
+    best = enumerate_plans(case)[0]
+    verify_export(case, best)
+    for changed in (replace(best, minutes=()), replace(best, queue=()), replace(best, uncovered=0)):
+        with pytest.raises(ValueError):
+            verify_export(case, changed)
+
+
+def test_all_tie_orientations() -> None:
+    case = load_case("S12")
+    expected = enumerate_plans(case)
+    for rows in permutations(case.rows):
+        for staff in permutations(case.supply):
+            for first, second in product(permutations(("X", "Y")), repeat=2):
+                pools = (first, second)
+                edited = tuple((k, m, v, pools[i], old) for i, (k, m, v, _, old) in enumerate(rows))
+                assert expected == enumerate_plans(
+                    Case.model_validate(case.model_dump() | {"rows": edited, "supply": staff})
+                )
