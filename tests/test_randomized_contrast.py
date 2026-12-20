@@ -122,7 +122,7 @@ def test_sharp_null_reassigns_the_same_eight_observed_outcomes() -> None:
     estimate, tail = sharp_null(observed)
     assert estimate == 3 and tail == Fraction(4, 70)
     assert sharp_null(observed[::-1]) == (estimate, tail)
-    assert sharp_null(tuple((unit, 7, 1) for unit in UNITS)) == (0, 1)
+    assert sharp_null(tuple((unit, 7, 1) for unit in UNITS)) == (Fraction(0), Fraction(1))
     with pytest.raises(ValueError, match="incomplete"):
         sharp_null(observed[1:])
     with pytest.raises(ValueError, match="endpoint"):
@@ -131,3 +131,16 @@ def test_sharp_null_reassigns_the_same_eight_observed_outcomes() -> None:
         sharp_null(observed, exchangeable=False)
     with pytest.raises(ValueError, match="design"):
         sharp_null(observed, looks=2)
+
+
+def sharp_null(
+    observed: tuple[Observation, ...], *, exchangeable: bool = True, looks: int = 1
+) -> tuple[Fraction, Fraction]:
+    """Uniform four-of-eight assignment, no interference and no effects on any unit."""
+    if not exchangeable or looks != 1:
+        raise ValueError("withhold for invalid design")
+    estimate = contrast(frozenset("CFGH"), observed)
+    distribution = Counter(contrast(frozenset(g), observed) for g in combinations(UNITS, 4))
+    assert distribution.total() == 70
+    exceed = sum(n for delta, n in distribution.items() if delta >= estimate)
+    return estimate, Fraction(exceed, 70)
