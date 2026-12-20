@@ -374,7 +374,8 @@ def test_frozen_predictions_survive_repeated_reviews(actions: list[str]) -> None
 
 def test_late_outcomes_and_repeat_keys() -> None:
     from dataclasses import replace
-    from examples.replay_opportunities import synthetic_panel, score_window
+
+    from examples.replay_opportunities import score_window, synthetic_panel
 
     start, rows = synthetic_panel("conversion", 0)
     args = (start, start + 31, 2)
