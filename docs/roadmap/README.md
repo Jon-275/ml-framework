@@ -1,6 +1,7 @@
 # ML Framework execution roadmap
 
-Plan work after 1.1 with the [next-generation roadmap](next-generation/README.md).
+Review the [local implementation](next-generation/implementation.md) and the
+[next-generation roadmap](next-generation/README.md) for work after 1.1.
 The [enhancement roadmap](enhancements/README.md) records the 1.1 work.
 
 Read the [local integrity patch record](releases/1.1.1.md) for candidate checks and migration risks.
