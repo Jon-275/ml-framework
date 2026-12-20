@@ -63,3 +63,13 @@ def test_consumer_json(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> No
     assert status["daemon_enabled"] is False and status["enabled"] is False
     assert status["schedules"] == status["occurrences"] == status["attempts"] == []
     assert status["notices"]["pending"] == 0
+
+
+def test_projected_batch_example(tmp_path: Path) -> None:
+    """A fresh caller can fix a refused request and recover its exact score receipt."""
+    from examples.score_batch import demonstrate
+
+    example = demonstrate(tmp_path)
+    assert example["rows"] == 8
+    assert example["refused"] is True
+    assert len(str(example["digest"])) == 64
