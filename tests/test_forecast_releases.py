@@ -9,6 +9,7 @@ from ml_adapters import SnapshotStore
 from ml_adapters.registry import ReleaseRegistry
 from ml_adapters.serving_forecasts import ServingForecastStore
 from ml_contracts import ForecastEvaluationRecord, RetrainingConfig
+from ml_delivery import releases
 from ml_delivery.demo import demo_model, demo_policy, prepare_demo
 from ml_delivery.forecast_demo import forecast_model, forecast_policy, synthetic_panel
 from ml_delivery.forecast_runner import run_forecast
@@ -17,7 +18,7 @@ from ml_delivery.releases import freeze_reference, promote_run
 from ml_delivery.runner import run_experiment
 from ml_delivery.scheduling import Scheduler, ScheduleSpec
 from ml_delivery.serving import score_active
-from ml_framework.forecasting import BacktestPlan
+from ml_framework.forecasting import BacktestPlan, ForecastArtifact
 
 
 def test_binary_automatic_activation_and_active_scoring(tmp_path: Path) -> None:
@@ -175,6 +176,20 @@ def test_frozen_population_and_unspent_request(
     run_forecast(tmp_path, draft, policy, snap, "base", plan)
     model = freeze_reference(tmp_path, draft, policy, "base")
     run_forecast(tmp_path, model, policy, snap, "fit", plan)
+    original = releases.frozen_forecast
+
+    def extra_series(
+        bundle: ForecastArtifact, origin: pd.Timestamp, horizon: int
+    ) -> tuple[pd.DataFrame, int]:
+        """Return a valid grid plus a hidden extra incumbent series."""
+        complete, index = original(bundle, origin, horizon)
+        extra = complete[complete.unique_id == "meter-000"].assign(unique_id="unexpected")
+        return pd.concat([complete, extra]), index
+
+    with monkeypatch.context() as patch:
+        patch.setattr(releases, "frozen_forecast", extra_series)
+        with pytest.raises(ValueError, match="cannot cover"):
+            promote_run(tmp_path, model, policy, "fit")
     receipt = promote_run(tmp_path, model, policy, "fit")
     assert receipt.activated and receipt.candidate
     evaluation = receipt.candidate.evaluation
