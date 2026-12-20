@@ -46,11 +46,7 @@ from ml_framework.data import (
 )
 from ml_framework.forecasting import (
     BacktestPlan,
-    ForecastArtifact,
-    backtest_windows,
-    forecast_panel_digest,
     forecast_rows_digest,
-    forecast_window,
 )
 from ml_framework.frozen_forecast import frozen_forecast
 from ml_framework.outputs import prediction_digest
@@ -60,7 +56,7 @@ from ml_framework.tabular_outputs import tabular_digest
 from pydantic import JsonValue
 
 from .forecast_runner import ForecastRunResult, forecast_runtime_digest
-from .promotion_evidence import forecast_gain, score, tabular_gain
+from .promotion_evidence import score, tabular_gain
 from .runner import RunResult, is_fresh_factory_run, runtime_digest
 from .tabular_runner import TabularRunResult
 
@@ -321,115 +317,18 @@ def _support_plan(
     frame: pd.DataFrame,
     incumbent: Release | None,
 ) -> ForecastSupportPlan:
-    """Bind the pair and rebuild the panel from the frozen source before rescoring."""
-    spec = model.forecast
-    if not isinstance(result, ForecastRunResult) or not spec:
+    """Pin the verified run and the selected release before rescoring."""
+    if not isinstance(result, ForecastRunResult):
         raise ValueError("The model requires forecast support")
-    panel, grid, starts, excluded = backtest_windows(frame, model.dataset, spec, result.plan)
-    rows = (
-        ForecastStore(workspace / "analytics.duckdb")
-        .read(result.model_id, result.model_version, result.run_id)
-        .sort_values(["cutoff", "unique_id", "ds"])
+    return forecast_support.bind_plan(
+        workspace,
+        rule,
+        model,
+        result.candidate,
+        result.plan,
+        frame,
+        incumbent.artifact_sha256 if incumbent else result.baseline.artifact_sha256,
     )
-    windows = []
-    for start, fold in zip(starts, result.candidate.folds, strict=True):
-        train, targets, cutoff, scales = forecast_window(panel, grid, start, spec, result.plan)
-        windows.append(
-            (
-                cutoff.to_pydatetime(),
-                grid[start].to_pydatetime(),
-                grid[start + spec.horizon - 1].to_pydatetime(),
-            )
-        )
-        observed = rows[rows.cutoff == cutoff]
-        if (
-            list(observed.unique_id) != list(targets.unique_id)
-            or list(observed.ds) != list(targets.ds)
-            or list(observed.horizon_step) != list(range(1, spec.horizon + 1)) * len(scales)
-            or list(observed.actual) != list(targets.y)
-            or list(observed.scale) != list(observed.unique_id.map(scales))
-            or {s.series_id: s.scale for s in fold.series} != scales
-            or fold.training_rows != len(train)
-        ):
-            raise ValueError("Forecast support fold differs from snapshot")
-    if (
-        result.candidate.excluded_zero_scale_series != excluded
-        or len(rows) != spec.horizon * len(starts) * panel.unique_id.nunique()
-        or forecast_panel_digest(rows, model.dataset, spec, result.plan, excluded)
-        != result.candidate.panel_digest
-    ):
-        raise ValueError("Forecast support panel differs from saved run")
-    return ForecastSupportPlan(
-        policy_digest=rule.policy.digest(),
-        series=rule.series,
-        windows=tuple(windows),
-        horizon=spec.horizon,
-        min_series=rule.min_series,
-        dependence=rule.dependence,
-        candidate_sha256=result.candidate.artifact_sha256,
-        reference_sha256=incumbent.artifact_sha256
-        if incumbent
-        else result.baseline.artifact_sha256,
-    )
-
-
-def _forecast_evidence(
-    workspace: Path,
-    result: ForecastRunResult,
-    model: ModelContract,
-    artifact: str,
-    source_evidence: ForecastEvaluationRecord,
-) -> tuple[ForecastEvaluationRecord, pd.Series]:
-    """Re-score forecast bundle ``artifact`` on the candidate's exact forecast panel.
-
-    Returns:
-        The evaluation record and each series' mean scaled error, by series id.
-
-    Raises:
-        ValueError: the bundle is incompatible or cannot cover the panel.
-    """
-    bundle = ArtifactStore(workspace / "artifacts").load_object_trusted(artifact)
-    if (
-        not isinstance(bundle, ForecastArtifact)
-        or model.forecast is None
-        or bundle.forecast.digest() != model.forecast.digest()
-    ):
-        raise ValueError("incumbent forecast contract/bundle is incompatible")
-    if len(bundle.models) != len(bundle.cutoffs) or len(source_evidence.folds) != len(
-        bundle.models
-    ):
-        raise ValueError("invalid forecast origin bundle metadata")
-    rows = ForecastStore(workspace / "analytics.duckdb").read(
-        result.model_id, result.model_version, result.run_id
-    )
-    if forecast_rows_digest(rows) != result.prediction_digest:
-        raise ValueError("Forecast panel changed during rescoring")
-    data = result.candidate.model_dump(mode="json")
-    all_errors = []
-    for fold_data, fold in zip(data["folds"], result.candidate.folds, strict=True):
-        origin = pd.Timestamp(fold.cutoff)
-        observed = rows[rows.cutoff == origin]
-        predictions, index = frozen_forecast(bundle, origin, model.forecast.horizon)
-        merged = observed.merge(
-            predictions,
-            on=["unique_id", "ds"],
-            suffixes=("_candidate", ""),
-            how="left",
-            validate="one_to_one",
-        )
-        if len(predictions) != len(observed) or merged.prediction.isna().any():
-            raise ValueError("incumbent cannot cover candidate forecast panel")
-        merged["error"] = np.abs(merged.actual - merged.prediction) / merged.scale
-        all_errors.append(merged[["unique_id", "error"]])
-        fold_data["trained_through"] = bundle.cutoffs[index].isoformat()
-        fold_data["training_rows"] = source_evidence.folds[index].training_rows
-        for item in fold_data["series"]:
-            item["mase"] = float(merged[merged.unique_id == item["series_id"]].error.mean())
-    per_series = pd.concat(all_errors).groupby("unique_id").error.mean().sort_index()
-    data["score"] = float(per_series.mean())
-    data["artifact_sha256"] = artifact
-    data["evaluated_at"] = datetime.now(UTC).isoformat()
-    return ForecastEvaluationRecord.model_validate_json(json.dumps(data)), per_series
 
 
 def _seed_material(candidate: Evidence, reference: Evidence) -> JsonValue:
@@ -486,28 +385,28 @@ def _validation_evidence(
     reference: Evidence
     gain: GainEstimate | None = None
     if isinstance(result, ForecastRunResult):
-        candidate, candidate_errors = _forecast_evidence(
-            workspace, result, model, result.candidate.artifact_sha256, result.candidate
+        candidate, candidate_errors = forecast_support.rescore(
+            workspace,
+            result.candidate,
+            result.prediction_digest,
+            model,
+            result.candidate,
+            predict=frozen_forecast,
         )
         source = incumbent.evaluation if incumbent else result.baseline
         if not isinstance(source, ForecastEvaluationRecord):
             raise ValueError("incumbent is not forecast evidence")
-        reference, reference_errors = _forecast_evidence(
+        reference, reference_errors = forecast_support.rescore(
             workspace,
-            result,
+            result.candidate,
+            result.prediction_digest,
             model,
-            incumbent.artifact_sha256 if incumbent else result.baseline.artifact_sha256,
             source,
+            predict=frozen_forecast,
         )
         if tested:
-            if list(candidate_errors.index) != list(reference_errors.index):
-                raise ValueError("candidate and incumbent forecast different series")
-            gain = forecast_gain(
-                policy,
-                candidate_errors.to_numpy(dtype=np.float64),
-                reference_errors.to_numpy(dtype=np.float64),
-                candidate.expected_rows,
-                _seed_material(candidate, reference),
+            gain = forecast_support.paired_gain(
+                policy, candidate, candidate_errors, reference, reference_errors
             )
     else:
         if not isinstance(result.candidate, EvaluationRecord) or not isinstance(
