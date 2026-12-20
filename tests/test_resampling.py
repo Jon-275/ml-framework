@@ -338,3 +338,38 @@ def test_reconcile_every_undefined_auc_draw() -> None:
     gain = tabular_gain(demo_policy(min_events=1), y, y, 1 - y, seed, record_usable=usable.append)
     assert gain and gain.gain == gain.lower_bound == 1.0
     assert usable == [1000 - excluded]
+
+
+def test_conditional_run_keeps_panels_and_fails_closed(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An otherwise favorable report still fails if a draw was discarded."""
+    from scripts import check_conditional_inference as study
+
+    def staged(name: str, index: int) -> study.Result:
+        """Exercise output and failure propagation without taking a registered draw."""
+        draw = check.Trial(study.TRUTH[name], 0.0, 1999, 1999, ())
+        if name == "shock":
+            return study.Result(
+                index,
+                check.Trial(None, 0.0, 0, 0, ("unsupported dependence",)),
+                replace(draw, lower=0.75),
+            )
+        if name == "benefit" and index == 0:
+            draw = replace(draw, usable=1998, blockers=("nonfinite draw",))
+        return study.Result(index, draw)
+
+    monkeypatch.setattr(study, "trial", staged)
+    assert study.main() == 1
+    output = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert output[0]["seed"] == 270903 and output[0]["draws"] == 1999
+    assert output[-1] == {"event": "complete", "passed": False}
+    panels = [r for r in output if r["event"] == "panel"]
+    assert [(r["case"], r["index"]) for r in panels] == [
+        (case, i) for case in ("null", "benefit", "harm", "shock") for i in range(128)
+    ]
+    summaries = [r for r in output if r["event"] == "case"]
+    assert [r["passed"] for r in summaries] == [True, False, True, True]
+    benefit = summaries[1]
+    assert benefit["all_rate"][0] == 127 / 128 and benefit["supported_rate"][0] == 1
+    assert benefit["excluded"] == 1 and benefit["reasons"] == {"nonfinite draw": 1}
