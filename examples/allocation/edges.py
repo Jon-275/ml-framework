@@ -87,7 +87,7 @@ def build_edges(
     regions: dict[str, set[str]] = defaultdict(set)
     available = set()
     for seller in part.sellers:
-        if seller.eligible and seller.capacity:
+        if seller.eligible and seller.capacity is not None:
             available.add(seller.key)
             for skill in seller.skills:
                 skills[skill].add(seller.key)

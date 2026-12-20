@@ -36,3 +36,14 @@ def test_overload() -> None:
     assert final.shortfall == 120 and final.queue_bound == 1
     assert final.coverage and final.coverage.covered == 2
     assert final.conflicts
+
+
+def test_zero_demand_and_unknown_supply() -> None:
+    part = market(site("A", minutes=0), capacity=0)
+    graph = build_edges(part)
+    assert assign(graph).rows == (("A", "X"),)
+    assert judge(graph, assign(graph)).termination == "optimal"
+    part = market(site("A"), capacity=0)
+    missing = tuple(s.model_copy(update={"minutes": None}) for s in part.sellers)
+    graph = build_edges(part.model_copy(update={"sellers": missing}))
+    assert judge(graph, assign(graph)).shortfall is None
