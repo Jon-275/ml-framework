@@ -10,12 +10,14 @@ import tempfile
 from collections.abc import Generator
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from decimal import Decimal
 from itertools import batched
 from pathlib import Path
 
 import duckdb
 import pandas as pd
 import pyarrow as pa
+import pyarrow.parquet as pq
 from ml_contracts import DatasetSpec, DataSnapshotRef, Expectations, load_contract
 from ml_contracts import SnapshotManifest as SnapshotManifest
 from ml_contracts.cli_convention import make_envelope
@@ -74,6 +76,29 @@ def identifier(name: str) -> str:
     return '"' + name + '"'
 
 
+def _arrow_frame(batch: pa.RecordBatch, spec: DatasetSpec) -> pd.DataFrame:
+    """Keep nullable integers and decimals out of pandas float inference."""
+    if sorted(batch.schema.names) != sorted(c.name for c in spec.columns):
+        raise ValueError("unexpected columns")
+    columns: dict[str, list[object]] = {}
+    for column in spec.columns:
+        values = batch.column(column.name).to_pylist()
+        if column.dtype == "integer":
+            # A scaled decimal such as 42.00 is an integer. Leave fractional
+            # values intact for normalize to reject, even outside float precision.
+            values = [int(v) if isinstance(v, Decimal) and v == int(v) else v for v in values]
+        columns[column.name] = values
+    return pd.DataFrame(columns, dtype=object)
+
+
+def _read_batches(batches: Generator[pd.DataFrame, None, None], spec: DatasetSpec) -> pd.DataFrame:
+    """Validate the entire direct read, including keys spanning batch boundaries."""
+    frames = list(batches)
+    if not frames:
+        raise ValueError("empty dataset")
+    return normalize(pd.concat(frames, ignore_index=True), spec)
+
+
 @dataclass(frozen=True)
 class FileSource:
     """A CSV or Parquet file holding one dataset.
@@ -90,17 +115,24 @@ class FileSource:
     encoding: str = "utf-8"
 
     def batches(self, spec: DatasetSpec, *, batch_size: int) -> Generator[pd.DataFrame, None, None]:
-        """Stream provisional CSV records. Discard all batches on any failure."""
-        if type(batch_size) is not int or batch_size <= 0 or self.path.suffix != ".csv":
-            raise ValueError("expected a CSV source and positive batch size")
+        """Stream provisional CSV or Parquet records. Discard all batches on any failure."""
+        if type(batch_size) is not int or batch_size <= 0:
+            raise ValueError("expected a positive batch size")
+        if self.path.suffix not in (".csv", ".parquet"):
+            raise ValueError("source must be CSV or Parquet")
         names = [c.name for c in spec.columns]
         try:
             with self.path.open("rb") as stream:
                 before = os.fstat(stream.fileno())
-                rows = iter_csv(stream, encoding=self.encoding, columns=names)
-                for batch in batched(rows, batch_size):
-                    cells = [[row[k] or None for k in names] for row in batch]
-                    yield pd.DataFrame(cells, columns=names, dtype=object)
+                if self.path.suffix == ".parquet":
+                    with pq.ParquetFile(stream) as reader:
+                        for record in reader.iter_batches(batch_size=batch_size):
+                            yield _arrow_frame(record, spec)
+                else:
+                    rows = iter_csv(stream, encoding=self.encoding, columns=names)
+                    for batch in batched(rows, batch_size):
+                        cells = [[row[k] or None for k in names] for row in batch]
+                        yield pd.DataFrame(cells, columns=names, dtype=object)
                 after = os.fstat(stream.fileno())
                 if (
                     before.st_size != after.st_size
@@ -109,8 +141,10 @@ class FileSource:
                 ):
                     raise ValueError("source changed during read")
             return
-        except (OSError, LookupError, ValueError, OverflowError):
+        except (pa.ArrowException, OSError, LookupError, ValueError, OverflowError):
             pass
+        if self.path.suffix == ".parquet":
+            raise ValueError("Parquet batch read failed")
         raise ValueError("CSV batch read failed")
 
     def read(self, spec: DatasetSpec) -> pd.DataFrame:
@@ -131,7 +165,7 @@ class FileSource:
                 dtype=object,
             )
         elif self.path.suffix == ".parquet":
-            frame = pd.read_parquet(self.path, engine="pyarrow")
+            return _read_batches(self.batches(spec, batch_size=65536), spec)
         else:
             raise ValueError("source must be CSV or Parquet")
         return normalize(frame, spec)
@@ -154,20 +188,16 @@ class DuckDBSource:
                 # DuckDB 1.4 exposes the Arrow reader under its earlier name.
                 read = getattr(cursor, "to_arrow_reader", None) or cursor.fetch_record_batch
                 with read(batch_size) as reader:
-                    if sorted(reader.schema.names) != sorted(c.name for c in spec.columns):
-                        raise ValueError("unexpected columns")
                     for batch in reader:
-                        yield pd.DataFrame(batch.to_pylist(), dtype=object)
+                        yield _arrow_frame(batch, spec)
             return
         except (duckdb.Error, pa.ArrowException, OSError, ValueError, OverflowError, LookupError):
             pass
         raise ValueError("DuckDB batch read failed")
 
     def read(self, spec: DatasetSpec) -> pd.DataFrame:
-        table = identifier(self.table)
-        with connect_duckdb(self.database, read_only=True) as connection:
-            frame = connection.execute(f"SELECT * FROM {table}").fetchdf()  # nosec B608 - validated by identifier()
-        return normalize(frame, spec)
+        """Read the restricted table and validate keys across all Arrow batches."""
+        return _read_batches(self.batches(spec, batch_size=65536), spec)
 
 
 def replace_source(database: Path, table: str, frame: pd.DataFrame, spec: DatasetSpec) -> None:
