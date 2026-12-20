@@ -37,3 +37,15 @@ def test_missing_or_altered_pin(tmp_path: Path) -> None:
         from_pin(path)
     with pytest.raises(ValueError):
         synthetic((*PAIRS, PAIRS[0]))
+
+
+def test_no_demand_or_outcome_claims() -> None:
+    item = synthetic(PAIRS, sellers=2)
+    assert {a.key: a.minutes for a in item.part.accounts} == {
+        k: 15 * len(keys) for k, keys in item.groups
+    }
+    assert all(a.method == "synthetic" and a.stage is None for a in item.part.accounts)
+    with pytest.raises(ValueError):
+        synthetic((("id", None),))
+    with pytest.raises(ValueError):
+        synthetic((("id", " "),))
