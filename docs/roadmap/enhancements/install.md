@@ -72,3 +72,42 @@ the baseline and replayed exactly. After a missing export stopped inspection,
 two recovery attempts returned the original sealed bytes. See the
 [verification record](evidence.md) for task revisions. This exercise
 checks the examples and does not replace independent package verification.
+
+## Upgrade and restore a disposable generation
+
+Use absolute directory paths. Set `previous` to the retained 1.0.0 build
+with the original constraints, direct files and rebuilt wheels. Set the
+other variables as above. Use trusted local packages and an independently
+reviewed manifest. The drill has no workspace argument.
+
+```sh
+UV_OFFLINE=1 .venv/bin/python -m scripts.check_generation "$previous" "$build" "$manifest" --sha256 "$sha256"
+```
+
+Expect `Upgrade, prior-pair restore and current reopen passed`. A failure
+blocks qualification. Check both manifests, the local wheel cache and
+the matching source. Recreate the drill from the original inputs.
+The temporary workspaces are discarded. Never open upgraded data with
+old software.
+
+The first drill at `4774ab8` used the build from `394c81f` with a provisional
+manifest. This exercised the procedure before the final source freeze.
+
+- The original tabular install, its in-place upgrade and a second 1.0.0
+  install each matched all 36 expected distributions. Both generations
+  retained the original binary run, active release, 60 reserved claims
+  and spent synthetic approval. The new run had a distinct runtime and
+  its own inventory. The historical run had none.
+- Both 12-row seals remained readable on the upgraded copy. Removing the
+  new export and recovering by plan reproduced its exact bytes.
+- The first worker recorded its effect, then stopped before completion.
+  Each copy expired the first lease, rejected stale authority and finished
+  on the second attempt. The shared synthetic receiver recorded three
+  calls and one durable receipt. A real receiver must enforce its own
+  idempotency key.
+- Restoring the prior backup with the prior software left both the backup
+  and the new generation unchanged. Reopening the new generation
+  confirmed the run, seals, inventory and job again.
+
+This covers a stopped local copy, a synthetic clock and an isolated
+destination. It provides no guarantee for power loss or remote delivery.
