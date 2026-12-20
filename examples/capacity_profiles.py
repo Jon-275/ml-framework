@@ -28,7 +28,14 @@ def trials(study: str) -> Iterator[Trial]:
     """Order by repeat, rows, workload, numeric feature count and execution mode."""
     for repeat in (1, 2, 3):
         reverse = repeat % 2 == 0
-        if study == "stages":
+        if study == "storage":
+            modes = ("csv", "sqlite", "duckdb", "parquet")
+            for rows in SIZES:
+                for name in PERIODS:
+                    for width in WIDTHS:
+                        for mode in modes[::-1] if reverse else modes:
+                            yield repeat, rows, name, width, mode
+        elif study == "stages":
             for rows in SIZES:
                 yield repeat, rows, "repeated", 1, "serial"
                 for name in PERIODS:
