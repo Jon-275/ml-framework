@@ -185,6 +185,9 @@ def test_storage_report_rejects_unmatched_trials(monkeypatch: pytest.MonkeyPatch
         for repeat, rows, name, width, mode in profiles.trials("storage")
     ]
     assert len(summary(records, "storage").splitlines()) == 17
+    for loss in ("-1", "1.5"):
+        with pytest.raises(ValueError):
+            summary([r | {"loss": loss} for r in records], "storage")
     for field, bad in (
         ("source", "c" * 64),
         ("digest", "d" * 64),

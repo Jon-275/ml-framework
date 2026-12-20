@@ -74,6 +74,8 @@ def storage_summary(records: list[dict[str, str]]) -> str:
             or int(r["evaluated"]) != rows // 5
             or int(r["edges"]) != 10 * (rows // 5)
             or not math.isfinite(float(r["loss"]))
+            or float(r["loss"]) < 0
+            or (name == "gtm" and float(r["loss"]) > 1)
             or any(not re.fullmatch("[a-f0-9]{64}", r[k]) for k in ("source", "digest"))
             or any(int(r[k]) < 0 for k in ("input_blocks", "output_blocks"))
             or any(int(r[k]) <= 0 for k in ("durable_bytes", "scratch_bytes"))
