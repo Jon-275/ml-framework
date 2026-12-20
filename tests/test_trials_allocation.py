@@ -50,3 +50,19 @@ def test_matrix_readback_and_pressure(
     monkeypatch.setattr(trials, "observe", lambda: replace(host, pressure=2))
     assert trials.main(["--case", "0"]) == 2
     assert "memory pressure" in capsys.readouterr().out
+
+
+def test_timed_out_case_keeps_complete_observations(capsys: pytest.CaptureFixture[str]) -> None:
+    import json
+    import subprocess
+    from unittest.mock import patch
+
+    from examples.allocation import trials
+
+    fault = subprocess.TimeoutExpired("case", 135, output=b'{"run":"cold"}\n{"run":"wa')
+    with patch.object(trials.subprocess, "run", side_effect=fault):
+        assert trials.main(["--matrix"]) == 2
+    assert [json.loads(line) for line in capsys.readouterr().out.splitlines()] == [
+        {"run": "cold"},
+        {"case": 0, "failed": True, "timeout": 135},
+    ]
