@@ -59,6 +59,7 @@ def test_forecast_lineage(tmp_path: Path) -> None:
         earlier.model_dump_json(),
         result.model_dump_json(),
         saved.replace(detail.output_keys, "0" * 64),
+        saved.replace(json.loads(saved)["detail"]["issued_at"], "2000-01-01T00:00:00Z"),
     ):
         replace(wrong)
         with pytest.raises(ValueError):
