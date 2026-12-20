@@ -1,11 +1,31 @@
 """Guard the advisory forecast recommendation without changing legacy decisions."""
 
-from datetime import timedelta
+import json
+import sqlite3
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from random import Random
 
 import numpy as np
+import pandas as pd
 import pytest
 from examples.sparse_series import END, FIRST, POLICY, _record, panels, support_reviews
-from ml_contracts import ForecastEvaluationRecord, PromotionDecision, assess_candidate
+from ml_adapters import authority
+from ml_adapters.forecast_predictions import ForecastStore
+from ml_adapters.registry import ActiveModel, ReleaseRegistry
+from ml_contracts import (
+    ForecastEvaluationRecord,
+    PromotionDecision,
+    RetrainingConfig,
+    assess_candidate,
+)
+from ml_delivery.cli import main
+from ml_delivery.forecast_demo import forecast_model, forecast_policy, synthetic_panel
+from ml_delivery.forecast_runner import run_forecast
+from ml_delivery.public_data import freeze_public
+from ml_delivery.releases import freeze_reference, promote_run, require_forecast_support, rollback
+from ml_delivery.scheduling import Scheduler, ScheduleSpec
+from ml_framework.forecasting import BacktestPlan
 from ml_framework.promotion_evidence import ForecastSupportPlan, forecast_gain, review_forecast
 
 
@@ -259,3 +279,284 @@ def test_review_uses_effective_policy_defaults(field: str) -> None:
         expected_decision=decision.digest(),
     )
     assert result.status == "recommend"
+
+
+def test_support_cannot_be_omitted_at_registry_commit(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reopen between retries and challenge both the service and transactional gate."""
+
+    spec, frame = synthetic_panel(2, 480)
+    frame["load_kw"] = frame.groupby("series_id").cumcount().astype(float)
+    draft = forecast_model(spec, "naive")
+    policy = forecast_policy(min_events=10)
+    plan = BacktestPlan(audit_steps=168)
+    snap = freeze_public(tmp_path, spec, frame, {}, frame.model_time.max().to_pydatetime())[
+        "database_snapshot"
+    ]
+    series = ("meter-000", "meter-001")
+    args = (tmp_path, draft, policy, plan)
+    rule = require_forecast_support(*args, series=series, min_series=4, dependence="independent")
+    run_forecast(tmp_path, draft, policy, snap, "base", plan)
+    model = freeze_reference(tmp_path, draft, policy, "base")
+    run = run_forecast(tmp_path, model, policy, snap, "fit", plan)
+    assert run.decision.status == "eligible"
+    read = ForecastStore.read
+    reads = 0
+
+    def changed(store: ForecastStore, name: str, version: str, run_id: str) -> pd.DataFrame:
+        """Tamper with the issue grid only after pinning it."""
+        nonlocal reads
+        reads += 1
+        rows = read(store, name, version, run_id)
+        return rows.assign(horizon_step=1) if reads == 3 else rows
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ForecastStore, "read", changed)
+        with pytest.raises(ValueError, match="panel"):
+            promote_run(tmp_path, model, policy, "fit")
+    receipt = promote_run(tmp_path, model, policy, "fit")
+    assert not receipt.activated and not receipt.active and receipt.candidate
+    assert receipt.decision and receipt.decision.status == "eligible"
+    assert receipt.support and receipt.support.rule_digest == rule.digest()
+    assert receipt.support.status == "withheld"
+    assert receipt.support.blockers == ("insufficient independent series",)
+    after = ActiveModel(
+        model_id=model.model_id,
+        generation=1,
+        release_id=receipt.candidate.release_id,
+        predecessor_id=None,
+    )
+    forged = receipt.model_copy(update={"activated": True, "active": after, "operation_id": "bad"})
+    attacks = ["retry", "strip", "public", "force", "weaken", "old-writer"] * 2
+    Random(322).shuffle(attacks)
+    for attack in attacks:
+        registry = ReleaseRegistry(tmp_path / "control.sqlite")
+        if attack == "retry":
+            assert promote_run(tmp_path, model, policy, "fit") == receipt
+        elif attack == "old-writer":
+            with registry.journal._connect() as db, pytest.raises(sqlite3.IntegrityError):
+                db.execute(
+                    "INSERT INTO release_events VALUES(?,?,?)",
+                    ("bad", "bad", forged.model_dump_json(exclude={"support"})),
+                )
+        else:
+            with pytest.raises(ValueError, match="support|comparison service"):
+                if attack == "public":
+                    registry.apply(forged, "bad", None, policy=policy)
+                elif attack == "weaken":
+                    require_forecast_support(
+                        *args, series=series, min_series=2, dependence="independent"
+                    )
+                else:
+                    bad = (
+                        forged if attack == "force" else forged.model_copy(update={"support": None})
+                    )
+                    registry._commit(
+                        bad,
+                        "bad",
+                        None,
+                        policy=policy,
+                        recomputed=True,
+                        reviewed_support=bad.digest(),
+                    )
+        assert not registry.active(model.model_id)
+        assert not registry.receipt("bad", "bad")
+    with registry.journal._connect() as db:
+        assert db.execute("SELECT count(*) FROM release_events").fetchone() == (1,)
+    model_path, policy_path = tmp_path / "model.json", tmp_path / "policy.json"
+    model_path.write_text(model.model_dump_json())
+    policy_path.write_text(policy.model_dump_json())
+    assert (
+        main(
+            [
+                "--workspace",
+                str(tmp_path),
+                "activate",
+                "--model",
+                str(model_path),
+                "--policy",
+                str(policy_path),
+                "--run-id",
+                "fit",
+                "--operation-id",
+                "manual",
+            ]
+        )
+        == 0
+    )
+    outcome = json.loads(capsys.readouterr().out)
+    assert not outcome["activated"] and outcome["support"]["status"] == "withheld"
+    assert not registry.active(model.model_id)
+    with registry.journal._connect() as db:
+        db.execute("DELETE FROM forecast_rules")
+    with pytest.raises(ValueError, match="support"):
+        promote_run(tmp_path, model, policy, "fit", "after-loss")
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_rollback_requires_original_review(tmp_path: Path, legacy: bool) -> None:
+    """Earlier unreviewed activations can still be read and compared, never restored."""
+    spec, frame = synthetic_panel(4, 480)
+    frame["load_kw"] = frame.groupby("series_id").cumcount().astype(float)
+    draft = forecast_model(spec, "naive", windows=2)
+    policy = forecast_policy(min_events=10)
+    plan = BacktestPlan(audit_steps=24)
+    series = tuple(sorted(frame.series_id.unique()))
+    initial = frame[frame.load_kw < 408]
+    snap = freeze_public(
+        tmp_path, spec, initial, {"index": 0}, initial.model_time.max().to_pydatetime()
+    )["database_snapshot"]
+    if not legacy:
+        require_forecast_support(
+            tmp_path, draft, policy, plan, series=series, min_series=4, dependence="independent"
+        )
+    run_forecast(tmp_path, draft, policy, snap, "base", plan)
+    model = freeze_reference(tmp_path, draft, policy, "base")
+    run_forecast(tmp_path, model, policy, snap, "first", plan)
+    first = promote_run(tmp_path, model, policy, "first")
+    assert first.active and first.activated
+    before = first.model_dump_json()
+    assert ('"support"' not in before) == legacy
+    require_forecast_support(
+        tmp_path, model, policy, plan, series=series, min_series=4, dependence="independent"
+    )
+    assert promote_run(tmp_path, model, policy, "first").model_dump_json() == before
+    if legacy:
+        with pytest.raises(ValueError, match="new run"):
+            promote_run(tmp_path, model, policy, "first", "reuse")
+    new = freeze_public(
+        tmp_path, spec, frame, {"index": 1}, frame.model_time.max().to_pydatetime()
+    )["database_snapshot"]
+    run = run_forecast(tmp_path, model, policy, new, "second", plan)
+    registry = ReleaseRegistry(tmp_path / "control.sqlite")
+    with registry.journal._connect() as db:
+        db.execute(
+            "UPDATE runs SET result_json=json_set(result_json, "
+            "'$.candidate.folds[0].panel_digest',?) WHERE run_id='second'",
+            ("a" * 64,),
+        )
+    with pytest.raises(ValueError, match="support"):
+        promote_run(tmp_path, model, policy, "second")
+    assert registry.active(model.model_id) == first.active
+    with registry.journal._connect() as db:
+        db.execute("UPDATE runs SET result_json=? WHERE run_id='second'", (run.model_dump_json(),))
+    second = promote_run(tmp_path, model, policy, "second")
+    assert second.active and second.activated and second.active.generation == 2
+    assert second.support and second.support.status == "recommend" and second.support.series == 4
+    assert second.reference_evaluation and first.candidate
+    assert second.reference_evaluation.artifact_sha256 == first.candidate.artifact_sha256
+    assert second.reference_evaluation.panel_digest == run.candidate.panel_digest
+    assert second.support.plan.reference_sha256 != run.baseline.artifact_sha256
+    registry = ReleaseRegistry(tmp_path / "control.sqlite")
+    if legacy:
+        with pytest.raises(ValueError, match="prior forecast support"):
+            rollback(tmp_path, model.model_id, "restore")
+        assert registry.active(model.model_id) == second.active
+    else:
+        restored = rollback(tmp_path, model.model_id, "restore")
+        assert restored.active and restored.active.release_id == first.active.release_id
+        assert rollback(tmp_path, model.model_id, "restore") == restored
+        with registry.journal._connect() as db:
+            db.execute("DELETE FROM forecast_pins WHERE operation='second'")
+        with pytest.raises(ValueError, match="support"):
+            rollback(tmp_path, model.model_id, "redo")
+        assert registry.active(model.model_id) == restored.active
+        with registry.journal._connect() as db:
+            db.execute("DELETE FROM forecast_pins WHERE operation='restore'")
+        with pytest.raises(ValueError, match="support"):
+            rollback(tmp_path, model.model_id, "restore")
+
+
+def test_scheduled_withholding_survives_lost_ack(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A restart after recording the refusal replays it without a second fit."""
+    spec, frame = synthetic_panel(2, 480)
+    frame["load_kw"] = frame.groupby("series_id").cumcount().astype(float)
+    draft = forecast_model(spec, "naive", windows=2)
+    plan = BacktestPlan(audit_steps=24)
+    policy = forecast_policy(min_events=10)
+    require_forecast_support(
+        tmp_path,
+        draft,
+        policy,
+        plan,
+        series=("meter-000", "meter-001"),
+        min_series=4,
+        dependence="independent",
+    )
+    source = freeze_public(tmp_path, spec, frame, {}, frame.model_time.max().to_pydatetime())[
+        "database_snapshot"
+    ]
+    due = datetime(2020, 1, 17, tzinfo=UTC)
+    schedule = ScheduleSpec(
+        schedule_id="check",
+        model=draft,
+        policy=policy,
+        source_snapshot=source,
+        starts_at=due,
+        timezone="UTC",
+        local_hour=0,
+        mode="historical-replay",
+        forecast_plan=plan,
+        retraining=RetrainingConfig(min_samples=1, backoff_jitter=0),
+    )
+    now = datetime(2026, 3, 1, tzinfo=UTC)
+    scheduler = Scheduler(tmp_path, clock=lambda: now)
+    snapshot = scheduler._snapshot(schedule, due)
+    assert snapshot
+    run_forecast(tmp_path, draft, policy, snapshot, "base", plan)
+    model = freeze_reference(tmp_path, draft, policy, "base")
+    scheduler.register(schedule.model_copy(update={"model": model}))
+    checkpoint = scheduler.checkpoint
+
+    def interrupt(key: str, stage: str, snapshot_id: str | None = None) -> None:
+        if stage == "activation_recorded":
+            raise RuntimeError("lost ack")
+        checkpoint(key, stage, snapshot_id)
+
+    monkeypatch.setattr(scheduler, "checkpoint", interrupt)
+    first = scheduler.tick(due)[0]
+    assert first["state"] == "failed"
+    now += timedelta(seconds=schedule.retraining.backoff_initial_seconds)
+    second = Scheduler(tmp_path, clock=lambda: now).tick(due)[0]
+    event = second["release"]
+    assert isinstance(event, dict) and not event["activated"]
+    assert event["support"]["blockers"] == ["insufficient independent series"]
+    assert event["decision"]["status"] == "eligible"
+    registry = ReleaseRegistry(tmp_path / "control.sqlite")
+    assert not registry.active(model.model_id)
+    key = first["occurrence_id"]
+    assert isinstance(key, str) and registry.journal.status(key)["attempts"] == 1
+    with registry.journal._connect() as db:
+        assert db.execute("SELECT count(*) FROM release_events").fetchone() == (1,)
+
+
+def test_support_cannot_grant_enrolled_authority(tmp_path: Path) -> None:
+    """Even a strong independent pair remains outside enrolled tabular approval."""
+    spec, frame = synthetic_panel(4, 360)
+    frame["load_kw"] = frame.groupby("series_id").cumcount().astype(float)
+    draft = forecast_model(spec, "naive")
+    policy = forecast_policy(min_events=10)
+    plan = BacktestPlan(audit_steps=24)
+    authority.enroll(tmp_path, draft.model_id)
+    require_forecast_support(
+        tmp_path,
+        draft,
+        policy,
+        plan,
+        series=tuple(sorted(frame.series_id.unique())),
+        min_series=4,
+        dependence="independent",
+    )
+    snap = freeze_public(tmp_path, spec, frame, {}, frame.model_time.max().to_pydatetime())[
+        "database_snapshot"
+    ]
+    run_forecast(tmp_path, draft, policy, snap, "base", plan)
+    model = freeze_reference(tmp_path, draft, policy, "base")
+    run = run_forecast(tmp_path, model, policy, snap, "candidate", plan)
+    assert run.decision.status == "eligible"
+    with pytest.raises(ValueError, match="tabular"):
+        promote_run(tmp_path, model, policy, "candidate")
+    assert not ReleaseRegistry(tmp_path / "control.sqlite").active(model.model_id)

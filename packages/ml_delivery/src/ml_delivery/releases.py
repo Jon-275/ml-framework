@@ -10,7 +10,7 @@ from typing import cast
 
 import numpy as np
 import pandas as pd
-from ml_adapters import authority
+from ml_adapters import authority, forecast_support
 from ml_adapters.artifacts import ArtifactStore
 from ml_adapters.control import LeaseFence, RunJournal, coordinator_lock, model_job_lock
 from ml_adapters.forecast_predictions import ForecastStore
@@ -35,6 +35,7 @@ from ml_contracts import (
     assess_candidate,
     canonical_digest,
 )
+from ml_contracts.promotion import ForecastDependence, ForecastSupportRule
 from ml_framework.algorithms import Classifier, probabilities
 from ml_framework.data import (
     DatasetSplit,
@@ -43,10 +44,17 @@ from ml_framework.data import (
     split_dataset,
     table_digest,
 )
-from ml_framework.forecasting import ForecastArtifact, forecast_rows_digest
+from ml_framework.forecasting import (
+    BacktestPlan,
+    ForecastArtifact,
+    backtest_windows,
+    forecast_panel_digest,
+    forecast_rows_digest,
+    forecast_window,
+)
 from ml_framework.frozen_forecast import frozen_forecast
 from ml_framework.outputs import prediction_digest
-from ml_framework.promotion_evidence import entity_keys
+from ml_framework.promotion_evidence import ForecastSupportPlan, entity_keys
 from ml_framework.tabular import Regressor, regression_values
 from ml_framework.tabular_outputs import tabular_digest
 from pydantic import JsonValue
@@ -267,6 +275,104 @@ def _tabular_evidence(
     return record, y, values
 
 
+def require_forecast_support(
+    workspace: Path,
+    model: ModelContract,
+    policy: PromotionPolicy,
+    plan: BacktestPlan,
+    *,
+    series: tuple[str, ...],
+    min_series: int,
+    dependence: ForecastDependence,
+) -> ForecastSupportRule:
+    """Permanently require this support design for new switches under the model ID.
+
+    Stop old writers and call before training. Repeating the same declaration is safe.
+    Earlier releases remain readable, but cannot be rollback targets.
+    """
+    model = ModelContract.model_validate(model)
+    if (
+        not model.forecast
+        or model.model_id != policy.model_id
+        or model.promotion_policy_ref != policy.policy_id
+    ):
+        raise ValueError("Forecast support requires a matching model and policy")
+    rule = ForecastSupportRule(
+        policy=policy,
+        series=series,
+        min_series=min_series,
+        dependence=dependence,
+        forecast_digest=model.forecast.digest(),
+        dataset_digest=model.dataset.digest(),
+        backtest_digest=plan.digest(),
+    )
+    with model_job_lock(workspace), coordinator_lock(workspace):
+        with RunJournal(workspace / "control.sqlite")._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            forecast_support.declare(db, rule)
+    return rule
+
+
+def _support_plan(
+    workspace: Path,
+    rule: ForecastSupportRule,
+    model: ModelContract,
+    result: Result,
+    frame: pd.DataFrame,
+    incumbent: Release | None,
+) -> ForecastSupportPlan:
+    """Bind the pair and rebuild the panel from the frozen source before rescoring."""
+    spec = model.forecast
+    if not isinstance(result, ForecastRunResult) or not spec:
+        raise ValueError("The model requires forecast support")
+    panel, grid, starts, excluded = backtest_windows(frame, model.dataset, spec, result.plan)
+    rows = (
+        ForecastStore(workspace / "analytics.duckdb")
+        .read(result.model_id, result.model_version, result.run_id)
+        .sort_values(["cutoff", "unique_id", "ds"])
+    )
+    windows = []
+    for start, fold in zip(starts, result.candidate.folds, strict=True):
+        train, targets, cutoff, scales = forecast_window(panel, grid, start, spec, result.plan)
+        windows.append(
+            (
+                cutoff.to_pydatetime(),
+                grid[start].to_pydatetime(),
+                grid[start + spec.horizon - 1].to_pydatetime(),
+            )
+        )
+        observed = rows[rows.cutoff == cutoff]
+        if (
+            list(observed.unique_id) != list(targets.unique_id)
+            or list(observed.ds) != list(targets.ds)
+            or list(observed.horizon_step) != list(range(1, spec.horizon + 1)) * len(scales)
+            or list(observed.actual) != list(targets.y)
+            or list(observed.scale) != list(observed.unique_id.map(scales))
+            or {s.series_id: s.scale for s in fold.series} != scales
+            or fold.training_rows != len(train)
+        ):
+            raise ValueError("Forecast support fold differs from snapshot")
+    if (
+        result.candidate.excluded_zero_scale_series != excluded
+        or len(rows) != spec.horizon * len(starts) * panel.unique_id.nunique()
+        or forecast_panel_digest(rows, model.dataset, spec, result.plan, excluded)
+        != result.candidate.panel_digest
+    ):
+        raise ValueError("Forecast support panel differs from saved run")
+    return ForecastSupportPlan(
+        policy_digest=rule.policy.digest(),
+        series=rule.series,
+        windows=tuple(windows),
+        horizon=spec.horizon,
+        min_series=rule.min_series,
+        dependence=rule.dependence,
+        candidate_sha256=result.candidate.artifact_sha256,
+        reference_sha256=incumbent.artifact_sha256
+        if incumbent
+        else result.baseline.artifact_sha256,
+    )
+
+
 def _forecast_evidence(
     workspace: Path,
     result: ForecastRunResult,
@@ -296,6 +402,8 @@ def _forecast_evidence(
     rows = ForecastStore(workspace / "analytics.duckdb").read(
         result.model_id, result.model_version, result.run_id
     )
+    if forecast_rows_digest(rows) != result.prediction_digest:
+        raise ValueError("Forecast panel changed during rescoring")
     data = result.candidate.model_dump(mode="json")
     all_errors = []
     for fold_data, fold in zip(data["folds"], result.candidate.folds, strict=True):
@@ -549,12 +657,17 @@ def _review_promotion(
     operation_id: str,
     active: ActiveModel | None,
     incumbent: Release | None,
-) -> tuple[ReleaseReceipt, tuple[str, ...]]:
+) -> tuple[ReleaseReceipt, tuple[str, ...], str | None]:
     """Propose a receipt and claims under the caller's locks after authority checks.
 
     Only promote_run submits this proposal to the registry. A positive decision
     here cannot spend approval, consume a panel or change the active generation.
     """
+    with RunJournal(workspace / "control.sqlite")._connect() as db:
+        db.execute("BEGIN")
+        saved = forecast_support.declaration(db, model.model_id)
+    plan = _support_plan(workspace, saved.rule, model, result, frame, incumbent) if saved else None
+    plan_digest = plan.digest() if plan else None
     validation, split = _validation_evidence(workspace, model, policy, result, frame, incumbent)
     candidate, reference = validation.candidate, validation.reference
     decision = validation.decide(policy)
@@ -570,6 +683,22 @@ def _review_promotion(
         else "frozen-tabular",
     )
     activated = decision.status == "eligible"
+    support = None
+    if saved:
+        assert plan and plan_digest
+        assert isinstance(candidate, ForecastEvaluationRecord)
+        assert isinstance(reference, ForecastEvaluationRecord)
+        support = forecast_support.assess(
+            saved.rule,
+            plan,
+            canonical_digest(result.model_dump(mode="json")),
+            candidate,
+            reference,
+            decision,
+            plan_digest,
+            decision.digest(),
+        )
+        activated = support.status == "recommend"
     holdout = None
     claims: tuple[str, ...] = ()
     if activated and model.lifecycle == "active" and isinstance(candidate, EvaluationRecord):
@@ -597,8 +726,9 @@ def _review_promotion(
         candidate=release,
         reference_evaluation=reference,
         holdout=holdout,
+        support=support,
     )
-    return receipt, claims
+    return receipt, claims, receipt.digest() if support else None
 
 
 def proposed_change(
@@ -655,6 +785,8 @@ def promote_run(
     bootstrap lower bound of the gain above zero and at least the minimum
     improvement (see :mod:`ml_contracts.promotion`). A 0.1.0 policy is
     ``blocked`` (``policy_outdated``) and activates nothing.
+    A declared forecast support rule can withhold an eligible comparison.
+    Inspect receipt.support and receipt.activated before reporting a switch.
     The decision, release and any activation commit in one registry
     transaction, idempotently under ``operation_id``.
 
@@ -740,7 +872,7 @@ def promote_run(
         incumbent = (
             registry.authorized_release(model.model_id, active.release_id) if active else None
         )
-        receipt, claims = _review_promotion(
+        receipt, claims, reviewed_support = _review_promotion(
             workspace, model, policy, result, frame, operation_id, active, incumbent
         )
         return registry._commit(
@@ -750,6 +882,7 @@ def promote_run(
             fence=fence,
             policy=policy,
             recomputed=True,
+            reviewed_support=reviewed_support,
             claims=claims,
             runtime=runtime_digest,
             change=change,

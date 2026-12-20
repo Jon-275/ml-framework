@@ -222,8 +222,8 @@ matching locked versions.
 ### Withhold a recommendation on sparse evidence
 
 For an optional review, run the [synthetic checks](../../tests/test_forecast_support.py)
-and print the original estimates beside their new support status. Both commands
-run in memory from the locked checkout.
+and print the original estimates beside their new support status. The review uses synthetic inputs.
+The activation tests also create disposable local workspaces.
 
 ```sh
 .venv/bin/python -m pytest -q tests/test_forecast_support.py
@@ -252,6 +252,49 @@ Zero-scale exclusions never count toward support. Unknown dependence, cross-seri
 shocks or overlapping target windows withhold the recommendation. Inspect all
 blockers and the original reason. Verify the independence assumption and upstream
 inputs separately. A recommendation grants no approval or activation.
+
+### Require support before a forecast switch
+
+Stop all older writers and back up the private workspace. With the updated
+packages installed, use [require_forecast_support](../../packages/ml_delivery/src/ml_delivery/releases.py)
+before training. This permanently binds the model ID to a single policy,
+dataset schema, forecast specification, backtest design, roster including
+exclusions, dependence declaration and minimum. Confirm the series are
+independent before declaring them so. A count cannot establish independence.
+
+The example writes only to a temporary directory. Run from the locked checkout.
+
+```sh
+.venv/bin/python - <<'PY'
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from ml_delivery.forecast_demo import forecast_model, forecast_policy, panel_spec
+from ml_delivery.releases import require_forecast_support
+from ml_framework.forecasting import BacktestPlan
+
+with TemporaryDirectory() as root:
+    rule = require_forecast_support(
+        Path(root), forecast_model(panel_spec(), "naive"), forecast_policy(min_events=10),
+        BacktestPlan(audit_steps=168), series=("meter-000", "meter-001"),
+        min_series=4, dependence="independent",
+    )
+    print(rule.kind, rule.min_series, len(rule.series))
+PY
+```
+
+Expect `forecast-support 4 2`. The [activation checks](../../tests/test_forecast_support.py)
+exercise this shortfall and a four-series control. Keep the rule digest.
+The usual promotion, CLI and scheduler paths bind each completed run and
+actual reference before rescoring. Check `support.blockers` and `activated`.
+Even if `decision.status` is eligible, insufficient support leaves the
+incumbent unchanged. A scheduled comparison may complete without switching.
+Support grants no enrolled authority or reserved review.
+
+Earlier receipts keep their original bytes and unknown support. Replay them
+by original operation ID. Use a fresh run for a new comparison. Rollback
+requires a predecessor approved under the same rule. On mismatch suspend
+the schedule, restore verified evidence and retry the original operation.
+Do not resume an older writer or lower the rule to clear a refusal.
 
 ## Frozen N02c forecast trial
 
