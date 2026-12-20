@@ -84,3 +84,71 @@ def test_approval_binds_diff_and_owner(tmp_path: Path) -> None:
         receiver.approve(s, data, "stale", "manager")
     with pytest.raises(ValueError):
         receiver.apply("p", "second", data)
+
+
+def test_override_revokes_old_authority(tmp_path: Path) -> None:
+    s = scenario("S04")
+    study = search(s)
+    data = export(s, study.joint)
+    other = export(s, study.sequential)
+    client = Receiver(tmp_path / "receiver")
+    client.initialize(s, "manager")
+    client.approve(s, data, "first", "manager")
+    client.publish("first")
+    with pytest.raises(ValueError):
+        client.override(s, other, "first", "override", "untrusted")
+    client.override(s, other, "first", "override", "manager")
+    with pytest.raises(ValueError):
+        client.apply("first", "op", data)
+    with pytest.raises(ValueError):
+        client.publish("first")
+    client.publish("override")
+    assert client.apply("override", "new", other).version == 1
+
+
+def test_changed_owner_without_a_new_version_stops_apply(tmp_path: Path) -> None:
+    from contextlib import closing
+
+    from ml_contracts.sqlite import connect_sqlite
+
+    s = scenario("S04")
+    data = export(s, search(s).joint)
+    client = Receiver(tmp_path / "client")
+    client.initialize(s, "manager")
+    client.approve(s, data, "first", "manager")
+    client.publish("first")
+    with closing(connect_sqlite(client.file)) as db, db:
+        db.execute("UPDATE ledger SET owners=? WHERE generation=0", (b"[]",))
+    with pytest.raises(ValueError):
+        client.apply("first", "op", data)
+    assert client.receipt("op") is None
+
+
+def test_inconsistent_audit_cannot_confirm_receipt(tmp_path: Path) -> None:
+    from contextlib import closing
+
+    from ml_contracts.sqlite import connect_sqlite
+
+    s = scenario("S15")
+    data = export(s, search(s).joint)
+    client = Receiver(tmp_path / "client")
+    client.initialize(s, "manager")
+    client.approve(s, data, "first", "manager")
+    client.publish("first")
+    client.apply("first", "op", data)
+    with closing(connect_sqlite(client.file)) as db, db:
+        db.execute("UPDATE audit SET authority='wrong' WHERE operation='op'")
+    with pytest.raises(ValueError):
+        client.apply("first", "op", data)
+    with pytest.raises(ValueError):
+        client.history()
+
+
+def test_partial_refused(tmp_path: Path) -> None:
+    s = scenario("S03")
+    data = export(s, search(s).joint)
+    client = Receiver(tmp_path / "client")
+    client.initialize(s, "manager")
+    with pytest.raises(ValueError, match="partial"):
+        client.approve(s, data, "first", "manager")
+    assert client.current().version == 0

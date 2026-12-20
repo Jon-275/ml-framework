@@ -69,10 +69,13 @@ def _receipt(db: sqlite3.Connection, operation: str) -> Receipt | None:
     """Do not count a missing or inconsistent audit link as a successful retry."""
     row = db.execute(
         """SELECT r.operation,r.proposal,r.digest,r.generation,r.inverse_of,
-        a.digest,l.draft,p.draft,l.owners,p.target FROM receipts r
+        a.digest,l.draft,p.draft,l.owners,p.target, a.authority,p.authority,
+        a.prior_generation,p.expected,l.revision,p.inverse_of,p.before,b.owners
+        FROM receipts r
         LEFT JOIN audit a ON a.operation=r.operation
         LEFT JOIN ledger l ON l.generation=r.generation
-        LEFT JOIN approvals p ON p.proposal=r.proposal WHERE r.operation=?""",
+        LEFT JOIN approvals p ON p.proposal=r.proposal
+        LEFT JOIN ledger b ON b.generation=r.generation-1 WHERE r.operation=?""",
         (operation,),
     ).fetchone()
     if row is None:
@@ -83,6 +86,12 @@ def _receipt(db: sqlite3.Connection, operation: str) -> Receipt | None:
         or row[6] is None
         or _digest(row[6]) != row[2]
         or row[8] != row[9]
+        or row[10] != row[11]
+        or row[12] != row[13]
+        or row[12] != row[3] - 1
+        or row[14] != row[1]
+        or row[15] != row[4]
+        or row[16] != row[17]
     ):
         raise ValueError("inconsistent history")
     return Receipt(*row[:5])
@@ -131,6 +140,7 @@ class Receiver:
         self.root.mkdir(mode=0o700)
         self.file.touch(mode=0o600, exist_ok=False)
         with self._transaction() as db:
+            db.execute("CREATE TABLE superseded (prior TEXT PRIMARY KEY, replacement TEXT UNIQUE)")
             db.execute("CREATE TABLE policy (authority TEXT, boundary BLOB)")
             db.execute("""CREATE TABLE ledger (generation INTEGER PRIMARY KEY,
                        revision TEXT UNIQUE, owners BLOB, draft BLOB)""")
@@ -187,6 +197,7 @@ class Receiver:
     ) -> None:
         """Bind immutable reviewed bytes, authority and observed ownership together."""
         current = _state(db)
+        self._active(db, proposal)
         if db.execute("SELECT * FROM policy").fetchone() != (authority, _boundary(s)):
             raise ValueError("unauthorized decision or mismatched market")
         checked = readback(s, data)
@@ -220,6 +231,42 @@ class Receiver:
         with self._transaction() as db:
             self._approve(db, s, data, proposal, authority, None)
 
+    @staticmethod
+    def _active(db: sqlite3.Connection, proposal: str) -> None:
+        """An overridden proposal cannot be republished or newly applied."""
+        if db.execute("SELECT 1 FROM superseded WHERE prior=?", (_key(proposal),)).fetchone():
+            raise ValueError("approval superseded")
+
+    def override(
+        self, s: Scenario, data: bytes, prior: str, replacement: str, authority: str
+    ) -> None:
+        """Approve a fresh checked fork and withdraw the prior approval in one transaction."""
+        with self._transaction() as db:
+            existing = db.execute(
+                "SELECT replacement FROM superseded WHERE prior=?", (_key(prior),)
+            ).fetchone()
+            original = db.execute(
+                "SELECT expected,authority FROM approvals WHERE proposal=?", (prior,)
+            ).fetchone()
+            if (
+                original != (_state(db).version, authority)
+                or prior == replacement
+                or (existing and existing != (replacement,))
+            ):
+                raise ValueError("stale or unauthorized override")
+            if (
+                not existing
+                and db.execute(
+                    "SELECT 1 FROM approvals WHERE proposal=?", (_key(replacement),)
+                ).fetchone()
+            ):
+                raise ValueError("override requires a new proposal")
+            self._approve(db, s, data, replacement, authority, None)
+            if not existing:
+                self.fault("before-withdrawal")
+                db.execute("INSERT INTO superseded VALUES (?,?)", (prior, replacement))
+                self.fault("after-withdrawal")
+
     def _path(self, proposal: str) -> Path:
         """Derive an opaque export filename inside the receiver."""
         return self.root / (_digest(_key(proposal).encode()) + ".json")
@@ -227,6 +274,7 @@ class Receiver:
     def publish(self, proposal: str) -> Path:
         """Stage privately and link a complete file without replacing earlier exports."""
         with self._transaction() as db:
+            self._active(db, proposal)
             row = db.execute(
                 "SELECT draft FROM approvals WHERE proposal=?", (_key(proposal),)
             ).fetchone()
@@ -260,6 +308,7 @@ class Receiver:
                 if old.proposal != proposal or old.digest != digest:
                     raise ValueError("operation payload changed")
                 return old
+            self._active(db, proposal)
             current = _state(db)
             row = db.execute(
                 "SELECT * FROM approvals WHERE proposal=?", (_key(proposal),)

@@ -144,3 +144,19 @@ def test_corrupted_publication_stops_receiver(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         client.apply("p", "one", data)
     assert client.current().version == 0 and not client.history()
+
+
+@pytest.mark.parametrize("point", ["before-withdrawal", "after-withdrawal"])
+def test_failed_override_keeps_earlier_approval(tmp_path: Path, point: str) -> None:
+    s = scenario("S15")
+    data = export(s, search(s).joint)
+    root = tmp_path / "receiver"
+    receiver = Receiver(root)
+    receiver.initialize(s, "ops")
+    receiver.approve(s, data, "original", "ops")
+    with pytest.raises(InterruptedError):
+        Receiver(root, interrupt(point)).override(s, data, "original", "fork", "ops")
+    with pytest.raises(ValueError):
+        receiver.publish("fork")
+    receiver.publish("original")
+    assert receiver.apply("original", "op", data).version == 1
