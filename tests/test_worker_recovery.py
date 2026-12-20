@@ -223,3 +223,105 @@ if __name__ == "__main__":
         raise SystemExit(2)
     assert "PRIVATE_PROBE" not in os.environ
     Trial(Path.cwd(), "original", sys.argv[1]).stop_worker()
+
+
+@pytest.mark.parametrize("worker_id", ["old", "new"])
+def test_replace_during_checkpoint(tmp_path: Path, worker_id: str) -> None:
+    """Take over after renewal, before the stage write, then interrupt completion."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from ml_delivery.scheduling import Lease, LeaseLostError
+
+    old = Trial(tmp_path, "old")
+    worker = old.worker
+    worker.register(
+        JobScheduleSpec(
+            schedule_id="demo",
+            starts_at=DUE,
+            timezone="UTC",
+            job=OutboxDrainJob(outbox_path="outbox.db", provider="salesforce"),
+        )
+    )
+    plan = worker.plan(DUE)
+    (item,) = plan.items
+    claim = worker._claim(item, plan)
+    assert claim
+    original, spec = claim
+    successor = Trial(tmp_path, worker_id)
+    renewed, resume = Event(), Event()
+    extend = worker._renew
+
+    def pause(lease: Lease) -> bool:
+        assert extend(lease)
+        renewed.set()
+        assert resume.wait(15)
+        return True
+
+    def stale_checkpoint() -> None:
+        with worker._holding(original), patch.object(worker, "_renew", pause):
+            worker.checkpoint(item.occurrence_id, "obsolete", "old-input")
+
+    replacement = successor.worker
+    with ThreadPoolExecutor(1) as pool:
+        pending = pool.submit(stale_checkpoint)
+        try:
+            assert renewed.wait(15)
+            successor.now += timedelta(seconds=original.seconds)
+            retry = replacement.plan(DUE)
+            (second,) = retry.items
+            assert replacement._claim(second, retry) is None
+            successor.now += timedelta(seconds=120)
+            acquired = replacement._claim(second, retry)
+            assert acquired
+            lease, same = acquired
+            assert same == spec and lease.attempt == lease.generation == 2
+            with replacement._holding(lease):
+                replacement.checkpoint(item.occurrence_id, "prepared", "new-input")
+        finally:
+            resume.set()
+        with pytest.raises(LeaseLostError):
+            pending.result(timeout=15)
+
+    outcome: dict[str, object] = {"state": "succeeded", "result": {"sent": 1}}
+    assert not worker._renew(original)
+    assert not worker._finish(original, spec, outcome)
+    worker._time_out(original, spec)
+    with replacement.journal._connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        lease.fence.check(db)
+        with pytest.raises(StaleLeaseError):
+            original.fence.check(db)
+        assert db.execute("SELECT state,stage,snapshot_id FROM occurrences").fetchall() == [
+            ("running", "prepared", "new-input")
+        ]
+        db.execute("""CREATE TRIGGER stop_completion AFTER INSERT ON notices
+            BEGIN SELECT RAISE(ABORT,'no disk'); END""")
+    with pytest.raises(sqlite3.IntegrityError, match="no disk"):
+        replacement._finish(lease, spec, outcome)
+    reopened = Trial(tmp_path, worker_id).worker
+    with reopened.journal._connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        lease.fence.check(db)
+        assert db.execute(
+            "SELECT state,code FROM occurrence_attempts ORDER BY attempt"
+        ).fetchall() == [("failed", "lease_expired"), ("running", None)]
+        assert db.execute("SELECT count(*) FROM notices").fetchone() == (1,)
+        db.execute("DROP TRIGGER stop_completion")
+    assert reopened._finish(lease, spec, outcome)
+    assert not worker._finish(original, spec, outcome)
+    assert reopened.tick(DUE) == []
+    with reopened.journal._connect() as db:
+        assert db.execute(
+            "SELECT state,lease_generation,lease_owner,lease_expires_at,snapshot_id "
+            "FROM occurrences"
+        ).fetchall() == [("succeeded", 2, None, None, "new-input")]
+        assert db.execute(
+            "SELECT state,code FROM occurrence_attempts ORDER BY attempt"
+        ).fetchall() == [("failed", "lease_expired"), ("succeeded", None)]
+        assert db.execute(
+            "SELECT state,attempts,json_extract(payload,'$.event') FROM notices ORDER BY rowid"
+        ).fetchall() == [("sent", 1, "failed"), ("sent", 1, "completed")]
+    final = dump(tmp_path)
+    assert Trial(tmp_path, worker_id).worker.tick(DUE) == []
+    assert final == dump(tmp_path)
