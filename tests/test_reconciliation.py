@@ -455,7 +455,7 @@ def ledger_sources(
 @pytest.mark.parametrize("kind", ["csv", "sql", "scaled", "parquet"])
 def test_exact_source_keys_and_nullable_cents_survive_reload(tmp_path: Path, kind: str) -> None:
     csv, sql, parquet = ledger_sources(tmp_path, IDS, 2 if kind == "scaled" else 0)
-    adapter = {"csv": csv, "sql": sql, "scaled": sql, "parquet": parquet}[kind]
+    adapter = csv if kind == "csv" else parquet if kind == "parquet" else sql
     expected = csv.read(LEDGER)
     assert keys(expected, LEDGER) == [f"[{key}]" for key in IDS]
     assert expected["cents"].to_list() == [v if v != 2**53 else pd.NA for v in IDS]
