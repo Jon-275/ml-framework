@@ -217,3 +217,27 @@ def test_large_shared_loss_cannot_hide_harm(limit: float, blocked: bool) -> None
     review = review_groups(plan, rows, policy, policy.digest(), result.digest(), looks=1)
     assert review.report.groups[-1].gain == -1.0
     assert bool(review.blockers) == blocked
+
+
+def test_exact_group_harm_before_display_rounding() -> None:
+    """An exact loss of two sixths exceeds the nearest float below one third."""
+    from math import nextafter
+
+    from ml_framework.group_assessment import GroupPolicy, review_groups
+
+    plan, rows = group_case()
+    rows = tuple(
+        row.model_copy(
+            update={"reference": row.actual, "candidate": 1 - row.actual if i < 2 else row.actual}
+        )
+        if i < 6
+        else row
+        for i, row in enumerate(rows)
+    )
+    pin = compare(plan, rows).digest()
+    for limit, blocked in ((1 / 3, True), (nextafter(1 / 3, 1.0), False)):
+        policy = GroupPolicy(
+            plan_digest=plan.digest(), independent=True, limits=(("small", limit), ("large", 0.0))
+        )
+        review = review_groups(plan, rows, policy, policy.digest(), pin, looks=1)
+        assert ("small harm exceeds limit" in review.blockers) == blocked
