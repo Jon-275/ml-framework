@@ -62,7 +62,7 @@ def _forecast_request(
     if prior.spec.digest() != dataset.digest():
         raise ValueError("incompatible fitted forecast snapshot")
     return serving_grid(
-        evidence, spec, origin, set(panel.unique_id), set(history[spec.series_column])
+        evidence, spec, origin, set(panel.unique_id), set(history[spec.series_column]), calendar[-1]
     )
 
 
