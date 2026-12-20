@@ -179,8 +179,10 @@ def check_installation_route(roadmap: str) -> None:
 
     sections = re.findall(r"^## Current installation\n(.*?)(?=^## |\Z)", roadmap, re.M | re.S)
     assert len(sections) == 1, "Keep one current installation section"
-    links = re.findall(r"\[([^\]]+)\]\(([^)]+)\)", sections[0])
-    assert links == [(title, guide.relative_to(ROOT / "docs/roadmap").as_posix())], (
+    expected = guide.relative_to(ROOT / "docs/roadmap").as_posix()
+    link = f"[{title}]({expected})"
+    body = sections[0].strip()
+    assert body.startswith(link) and re.fullmatch(r"[A-Za-z0-9., \n]+", body[len(link) :]), (
         "The installation route must match the designated stable guide"
     )
 
@@ -341,3 +343,18 @@ def test_real_publication_record() -> None:
     assert result.returncode == 0
     assert result.stdout.count("Included in 1.0.0") == 9
     assert result.stdout.count("Recorded") == 1 and "81/81 done" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "[Retired][old]\n\n[old]: stable.md",
+        "<https://example.org/v1.0.0>",
+        "https://example.org/v1.0.0",
+    ],
+)
+def test_extra_active_installation_links_are_rejected(extra: str) -> None:
+    """A second link must not evade the inline check through alternate markup."""
+    page = (ROOT / "docs/roadmap/README.md").read_text()
+    with pytest.raises(AssertionError, match="designated stable guide"):
+        check_installation_route(page.replace("Follow the guide", extra + "\nFollow the guide"))
