@@ -275,3 +275,65 @@ def test_failed_experiment_category(
     assert json.loads(out.out.splitlines()[-1]) == dict(
         event="incomplete", case=0, index=0, category=category
     )
+
+
+def test_conditional_counts_and_targets() -> None:
+    """A missing draw, duplicate trial or blanket refusal cannot clear the screen."""
+    from scripts import check_conditional_inference as study
+
+    good = check.Trial(0.4, 0.0, 1999, 1999, ())
+    denied = check.Trial(None, 0.0, 0, 0, ("unsupported dependence",))
+    benefit = [study.Result(i, good) for i in range(128)]
+    shock = [study.Result(i, denied, good) for i in range(128)]
+    assert study.report("benefit", benefit)["passed"]
+    assert not study.report("benefit", shock)["passed"]
+    assert not study.report("null", benefit)["passed"]
+    assert not study.report("harm", benefit)["passed"]
+    assert not study.report("benefit", benefit[:-1])["passed"]
+    assert not study.report("benefit", [benefit[0]] * 128)["passed"]
+    for invalid in (
+        replace(good, usable=1998),
+        replace(good, error=1.01e-12),
+        replace(good, lower=0.66),
+        replace(good, lower=0.0999),
+    ):
+        rows = [study.Result(i, invalid) for i in range(128)]
+        assert not study.report("benefit", rows)["passed"]
+    report = study.report("shock", shock)
+    assert report["passed"] and report["supported_rate"] is report["coverage"] is None
+    assert report["naive_recommended"] == 128
+    assert report["not_attempted"] == report["naive_usable"] == 128 * 1999
+    assert report["reasons"] == {"unsupported dependence": 128}
+
+
+def test_common_shock_is_not_independent_replication() -> None:
+    """Use a disjoint seed index so this check cannot consume a registered trial."""
+    from scripts import check_conditional_inference as study
+
+    shock = study.trial("shock", 500)
+    assert shock.actual.blockers == ("unsupported dependence",)
+    assert shock.actual.lower is None and shock.actual.attempted == 0
+    assert shock.naive and shock.naive.lower is not None and abs(shock.naive.lower) > 0.70
+    for case, truth in enumerate((0.0, 0.65, -0.65)):
+        rng = np.random.default_rng([270903, case, 500, 0])
+        values = truth + rng.normal(size=(40, 1)) + 0.25 * rng.normal(size=(40, 2))
+        observed = study.trial(("null", "benefit", "harm")[case], 500)
+        assert observed.actual == check.audit(values, (270903, case, 500, 1))
+
+
+def test_reconcile_every_undefined_auc_draw() -> None:
+    """Only paired draws containing both entities have a defined ranking gain."""
+    from ml_contracts import canonical_digest
+    from ml_delivery.demo import demo_policy
+    from ml_framework.promotion_evidence import tabular_gain
+
+    seed = {"study": "two-entity-auc"}
+    words = int(canonical_digest({"bootstrap": seed})[:16], 16)
+    index = np.random.default_rng(words).integers(0, 2, size=(1000, 2))
+    excluded = int(np.sum(index[:, 0] == index[:, 1]))
+    assert 0 < excluded < 1000
+    y = np.array([0.0, 1.0])
+    usable: list[int] = []
+    gain = tabular_gain(demo_policy(min_events=1), y, y, 1 - y, seed, record_usable=usable.append)
+    assert gain and gain.gain == gain.lower_bound == 1.0
+    assert usable == [1000 - excluded]
