@@ -1,10 +1,12 @@
 """Compare drawing the map first with jointly changing seats and boundaries."""
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from itertools import product
 from typing import Any
+
+from ml_contracts.base import Contract
 
 from .assign import Rows, assign
 from .balance import Travel, summarize
@@ -34,6 +36,64 @@ class Scenario:
     locked: tuple[tuple[str, str], ...] = ()
     territories: tuple[str, ...] | None = None
     travel: Travel | None = None
+
+    def normalized(self) -> "Scenario":
+        """Order independent relations before computing, binding or emitting a trial.
+
+        Preserve multiplicity for validation. Territory labels are intentionally
+        ordered since the first K labels determine each candidate's territory set.
+        """
+        part = Slice.model_validate(self.part)
+        if self.graph.inputs != part.digest():
+            raise ValueError("stale graph")
+        canonical = Slice(
+            scope=_ordered(part.scope, "pool", "excluded"),
+            control=_ordered(part.control, "accounts", "sellers", "territories"),
+            accounts=tuple(_ordered(a, "overlays") for a in part.accounts),
+            sellers=tuple(_ordered(x, "skills", "regions") for x in part.sellers),
+            territories=tuple(
+                _ordered(t, "staff", "predecessors", "neighbors") for t in part.territories
+            ),
+        )
+        adjacent = self.graph.adjacency
+        if adjacent:
+            edges = tuple(sorted((min(a, b), max(a, b)) for a, b in adjacent.edges))
+            adjacent = adjacent.model_copy(update={"edges": edges})
+        graph = replace(
+            self.graph,
+            inputs=canonical.digest(),
+            adjacency=adjacent,
+            units=tuple(
+                sorted(
+                    (replace(u, accounts=tuple(sorted(u.accounts))) for u in self.graph.units),
+                    key=lambda u: u.key,
+                )
+            ),
+            by=tuple(sorted(self.graph.by)),
+            excluded=tuple(sorted(self.graph.excluded)),
+            waivers=tuple(sorted(self.graph.waivers, key=lambda w: w.account)),
+        )
+        return replace(
+            self,
+            part=canonical,
+            graph=graph,
+            rules=tuple(
+                _ordered(Rule.model_validate(r), "allowed", "accounts")
+                for r in sorted(self.rules, key=lambda r: (r.priority, r.key))
+            ),
+            grants=tuple(sorted(self.grants, key=lambda g: (g.rule, g.account))),
+            roles=tuple(sorted(self.roles, key=lambda role: (role.site, role.seller))),
+            credits=tuple(sorted(self.credits)),
+            require=tuple(sorted(self.require)),
+            counts=tuple(sorted(self.counts)),
+            locked=tuple(sorted(self.locked)),
+            travel=_ordered(self.travel, "entries") if self.travel else None,
+        )
+
+
+def _ordered[T: Contract](row: T, *names: str) -> T:
+    """Sort only fields that represent unordered relations, retaining exact keys."""
+    return row.model_copy(update={name: tuple(sorted(getattr(row, name))) for name in names})
 
 
 @dataclass(frozen=True)
@@ -168,6 +228,7 @@ def _score(s: Scenario, layout: Layout, market: Market, rows: Rows) -> Result | 
 
 def search(s: Scenario) -> Study:
     """Compare all legal tiny options or refuse oversized trials without a verdict."""
+    s = s.normalized()
     if len(dict(s.locked)) != len(s.locked):
         raise ValueError("duplicate boundary lock")
     raw = build_edges(s.part, s.rules, s.grants, require=s.require)

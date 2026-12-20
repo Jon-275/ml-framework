@@ -75,6 +75,7 @@ def _review(s: Scenario, result: Result, draft: bytes, proposal: str, expected: 
 
 def _envelope(s: Scenario, item: Checked) -> bytes:
     """Cover every required table and its context, including empty exception sets."""
+    s = s.normalized()
     part = s.part
     draft = json.loads(item.draft)
     tables = dict(

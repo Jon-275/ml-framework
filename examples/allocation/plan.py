@@ -228,6 +228,7 @@ def _encode(s: Scenario, r: Result) -> bytes:
 
 def export(s: Scenario, result: Result) -> bytes:
     """Return a restricted draft only after checking it belongs to the frozen trial."""
+    s = s.normalized()
     if result not in search(s).alternatives:
         raise ValueError("unrecognized draft")
     _audit(s, result)
@@ -236,6 +237,7 @@ def export(s: Scenario, result: Result) -> bytes:
 
 def readback(s: Scenario, data: bytes) -> Result:
     """Accept only canonical bytes of a reproduced, independently audited draft."""
+    s = s.normalized()
     body = json.loads(data)
     if not isinstance(body, dict) or body.get("schema") != "staffed-draft-v1":
         raise ValueError("unsupported draft")

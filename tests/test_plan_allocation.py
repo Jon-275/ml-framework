@@ -77,3 +77,15 @@ def test_unordered_edges_and_credits() -> None:
     shared = scenario("S11")
     reordered = replace(shared, credits=shared.credits[::-1])
     assert export(shared, search(shared).joint) == export(reordered, search(reordered).joint)
+
+
+def test_replay_preserves_role_counts_and_rejects_duplicates() -> None:
+    s = scenario("S11")
+    role = replace(s.roles[0], minutes=15)
+    trial = replace(s, roles=(replace(role, site="A"), role))
+    other = replace(trial, roles=trial.roles[::-1], credits=trial.credits[::-1])
+    data = export(trial, search(trial).joint)
+    assert data == export(other, search(other).joint)
+    assert readback(other, data).coverage.loads == (("X", 120), ("Y", 30))
+    with pytest.raises(ValueError):
+        readback(replace(trial, rules=trial.rules * 2), data)

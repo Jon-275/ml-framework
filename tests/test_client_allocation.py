@@ -131,3 +131,41 @@ def test_unordered_policy_tables_and_ordered_labels() -> None:
     assert data == pack(other, "swap", 0)
     with pytest.raises(ValueError):
         read(replace(sample, territories=("T1", "T0")), data, "swap", 0)
+
+
+def test_roster_and_travel_table_order_preserve_binding() -> None:
+    from examples.allocation.balance import Travel
+    from examples.allocation.units import build_units
+    from tests.test_scope_allocation import END, NOW
+
+    s = scenario("S04")
+    c = s.part.control
+    travel = Travel(
+        source="demo",
+        revision="1",
+        available=NOW,
+        start=NOW,
+        end=END,
+        entries=tuple((k, x, 1) for k in c.accounts for x in c.sellers),
+    )
+    s = replace(s, travel=travel)
+    p = s.part.model_copy(
+        update={
+            "control": c.model_copy(
+                update={
+                    "accounts": c.accounts[::-1],
+                    "sellers": c.sellers[::-1],
+                    "territories": c.territories[::-1],
+                }
+            )
+        }
+    )
+    t = replace(
+        s,
+        part=p,
+        graph=build_units(p),
+        travel=travel.model_copy(update={"entries": travel.entries[::-1]}),
+    )
+    assert pack(t, "swap", 0) == pack(s, "swap", 0)
+    with pytest.raises(ValueError, match="stale graph"):
+        pack(replace(s, part=p), "swap", 0)
