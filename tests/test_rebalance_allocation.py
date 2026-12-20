@@ -88,3 +88,24 @@ def test_protected_window_and_reduced_headcount() -> None:
         stress(locked, (vacancy, vacancy))
     with pytest.raises(ValueError):
         stress(locked, (replace(vacancy, max_moves=0),))
+
+
+@pytest.mark.parametrize(("locked", "value"), [(True, 1), (True, None), (False, None)])
+def test_partial_repair_keeps_protection_and_unknown_exposure(
+    locked: bool, value: int | None
+) -> None:
+    from examples.allocation.units import build_units
+
+    s = scenario("S10")
+    first, second = s.part.accounts
+    guarded = first.model_copy(update={"potential": value, "protected": locked})
+    part = s.part.model_copy(
+        update={
+            "accounts": (guarded, second),
+            "control": s.part.control.model_copy(update={"potential": 40 + (value or 0)}),
+        }
+    )
+    only_x = tuple(rule.model_copy(update={"allowed": ("X",)}) for rule in s.rules)
+    review = rebalance(replace(s, part=part, graph=build_units(part), rules=only_x))
+    assert not review.frontier
+    assert review.repair.result.rows == review.rebuild.result.rows == (("F", "X"), ("L", None))

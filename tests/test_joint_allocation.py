@@ -56,6 +56,8 @@ def test_all_scenarios(number: int) -> None:
     expected = enumerate_plans(case)[0]
     study = search(scenario(label))
     best = validate(case, study.joint.rows)
+    assert study.joint.peak == best.utilization
+    assert study.joint.deviation == best.deviation
     assert best.complete == expected.complete
     assert len(best.queue) == len(expected.queue)
     assert dict(study.joint.coverage.loads) == dict.fromkeys(dict(case.supply), 0) | dict(

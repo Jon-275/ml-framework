@@ -106,8 +106,9 @@ def rebalance(s: Scenario) -> Review:
         frontier = {other: item for other, item in frontier.items() if not _dominates(cost, other)}
         frontier[cost] = candidate
     repair = min(
-        eligible or study.alternatives,
-        key=lambda r: (len(r.coverage.queue), r.lost, r.exposed, r.moves, len(r.layout.changes)),
+        eligible,
+        default=study.joint,
+        key=lambda r: (r.exposed, r.moves, len(r.layout.changes)),
     )
     return Review(
         current,

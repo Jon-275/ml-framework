@@ -152,3 +152,41 @@ def test_partial_refused(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="partial"):
         client.approve(s, data, "first", "manager")
     assert client.current().version == 0
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["UPDATE ledger SET revision='other' WHERE generation=0", "UPDATE policy SET boundary=X'00'"],
+)
+def test_approved_generation_is_insufficient(tmp_path: Path, change: str) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    s = scenario("S04")
+    data = export(s, search(s).joint)
+    receiver = Receiver(tmp_path / "sandbox")
+    receiver.initialize(s, "manager")
+    receiver.approve(s, data, "change", "manager")
+    receiver.publish("change")
+    with closing(sqlite3.connect(receiver.file)) as db, db:
+        db.execute(change)
+    with pytest.raises(ValueError, match="stale approval"):
+        receiver.apply("change", "op", data)
+    assert receiver.receipt("op") is None and receiver.current().version == 0
+
+
+def test_replay_checks_predecessor_revision(tmp_path: Path) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    s = scenario("S04")
+    data = export(s, search(s).joint)
+    receiver = Receiver(tmp_path / "sandbox")
+    receiver.initialize(s, "manager")
+    receiver.approve(s, data, "change", "manager")
+    receiver.publish("change")
+    receiver.apply("change", "op", data)
+    with closing(sqlite3.connect(receiver.file)) as db, db:
+        db.execute("UPDATE ledger SET revision='other' WHERE generation=0")
+    with pytest.raises(ValueError, match="inconsistent history"):
+        receiver.receipt("op")
