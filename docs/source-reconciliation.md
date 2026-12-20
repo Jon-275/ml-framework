@@ -9,7 +9,7 @@ table. It cannot verify how a value was measured.
 
 ## Import existing Parquet files
 
-In the 1.1.1 candidate, direct and batched reads require exactly the declared
+Since 1.1.1, direct and batched reads require exactly the declared
 physical columns. A pandas index saved as a separate field could previously
 disappear during a direct read. Export with `frame.to_parquet(path, index=False)`
 when the index is incidental. If it carries identity, make it a named key column

@@ -1,11 +1,11 @@
-# Plan work after ML Framework 1.1
+# Review the work after ML Framework 1.1
 
-The [implementation review](implementation.md) covers the four local candidate
-sets. For a runnable example, use [territory and account planning](../../allocation.md)
-with the matching source and the [1.4.0 checks](../releases/1.4.0.md).
-The [published installation guide](../enhancements/stable.md) remains on 1.1.0.
-Local completion covers source, tests, evidence and review. It confers no
-permission to publish a release, update a consumer or change ownership.
+[Install ML Framework 1.4.0](../releases/stable.md) or
+[rehearse territory and account planning](../../allocation.md) from the
+matching source. The [implementation review](implementation.md) records
+the four local builds and the [release history](../releases/stable.md#verified-releases)
+links to their publications. Consumer adoption and live ownership changes
+need separate decisions.
 
 Read the [original reproductions](findings.md) before migrating. Reconcile
 historical keys, forecasts, temporal inputs and decision evidence. Keep affected

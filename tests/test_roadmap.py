@@ -196,7 +196,13 @@ def test_current_installation_and_historical_decisions() -> None:
 
 
 @pytest.mark.parametrize(
-    "retired", ["stable.md", "https://github.com/Jon-275/ml-framework/releases/tag/v1.0.0"]
+    "retired",
+    [
+        "stable.md",
+        "enhancements/stable.md",
+        "https://github.com/Jon-275/ml-framework/releases/tag/v1.0.0",
+        "https://github.com/Jon-275/ml-framework/releases/tag/v1.1.0",
+    ],
 )
 def test_retired_installation_link_is_rejected(retired: str) -> None:
     """Even a valid local policy link is the wrong destination for installation."""

@@ -1,20 +1,15 @@
 # ML Framework execution roadmap
 
-Review the [local implementation](next-generation/implementation.md) and the
-[next-generation roadmap](next-generation/README.md) for work after 1.1.
+The [next-generation roadmap](next-generation/README.md) tracks the 57 tasks
+from the [integrity fixes](releases/1.1.1.md) through [scoring](releases/1.2.0.md),
+[runtime recovery](releases/1.3.0.md) and [territory planning](../allocation.md).
+See the [release history](releases/stable.md#verified-releases) for downloads
+and the [implementation review](next-generation/implementation.md) for local evidence.
 The [enhancement roadmap](enhancements/README.md) records the 1.1 work.
-
-Read the [local integrity patch record](releases/1.1.1.md) for candidate checks and migration risks.
-
-Review the [local 1.2.0 evidence](releases/1.2.0.md) before trying the candidate.
-
-Review the [local 1.3.0 evidence](releases/1.3.0.md) before trying the candidate.
-
-Review the [local 1.4.0 evidence](releases/1.4.0.md) before trying the candidate.
 
 ## Current installation
 
-[Install and verify ML Framework 1.1.0](enhancements/stable.md).
+[Install and verify ML Framework 1.4.0](releases/stable.md).
 Follow the guide to verify the downloads and install all five packages together.
 
 ## Original 1.0 plan
