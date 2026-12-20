@@ -325,3 +325,60 @@ def test_replace_during_checkpoint(tmp_path: Path, worker_id: str) -> None:
     final = dump(tmp_path)
     assert Trial(tmp_path, worker_id).worker.tick(DUE) == []
     assert final == dump(tmp_path)
+
+
+@pytest.mark.parametrize("watchdog_first", [True, False])
+def test_timeout_and_failure_share_the_fenced_retry_budget(
+    tmp_path: Path, watchdog_first: bool
+) -> None:
+    """Occurrence exhaustion never replaces the original reason on the attempt."""
+    from ml_contracts import RetrainingConfig
+
+    trial = Trial(tmp_path, "one")
+    spec = JobScheduleSpec(
+        schedule_id="demo",
+        starts_at=DUE,
+        timezone="UTC",
+        retraining=RetrainingConfig(max_attempts=2, max_runtime_seconds=60, backoff_jitter=0),
+        job=OutboxDrainJob(outbox_path="outbox.db", provider="salesforce"),
+    )
+    trial.worker.register(spec)
+    reasons = []
+    for attempt, watchdog in enumerate((watchdog_first, not watchdog_first), 1):
+        worker = trial.worker
+        plan = worker.plan(DUE)
+        (item,) = plan.items
+        claim = worker._claim(item, plan)
+        assert claim
+        lease, _ = claim
+        if watchdog:
+            trial.now += timedelta(seconds=60)
+            worker._time_out(lease, spec)
+            reasons.append("timeout")
+        else:
+            outcome = worker._fail(lease, spec, "job failed", "job_failed")
+            reasons.append("job_failed")
+            assert outcome["state"] == "failed"
+        assert not worker._renew(lease)
+        with worker.journal._connect() as db:
+            state, code, retry = db.execute(
+                "SELECT state,code,next_attempt_at FROM occurrences"
+            ).fetchone()
+            assert state == "failed"
+            assert code == ("attempts_exhausted" if attempt == 2 else reasons[-1])
+            assert db.execute(
+                "SELECT code FROM occurrence_attempts WHERE state='failed' ORDER BY attempt"
+            ).fetchall() == [(reason,) for reason in reasons]
+            raw = db.execute(
+                "SELECT payload FROM notices WHERE state='sent' ORDER BY rowid"
+            ).fetchall()
+            assert len(raw) == attempt
+            notice = RetrainingNotice.model_validate_json(raw[-1][0])
+            assert notice.final == (attempt == 2) and notice.code == code
+            eligible = trial.now + timedelta(seconds=60) if attempt == 1 else None
+            assert notice.next_attempt_at == eligible
+            assert retry == (eligible.isoformat() if eligible else None)
+        trial.now += timedelta(seconds=59)
+        assert worker.tick(DUE) == []
+        trial.now += timedelta(seconds=1)
+    assert trial.worker.plan(DUE).items == ()
