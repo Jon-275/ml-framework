@@ -79,3 +79,12 @@ def test_missing_waiver_and_fixed_scope() -> None:
     fixed = part.model_copy(update={"scope": part.scope.model_copy(update={"mode": "fixed"})})
     with pytest.raises(ValueError, match="locked"):
         candidates(fixed, graph, pools("S05"), counts=(3,))
+
+
+def test_partial_isolated_unknown_is_queued() -> None:
+    part = snapshot("S01")
+    graph = build_units(part, adjacency=adjacency("S01"))
+    attempts = candidates(part, graph, pools("S01"), counts=(2,), allow_partial=True)
+    assert any(not x.gaps for x in attempts)
+    assert all(x.unplaceable == ("C",) for x in attempts)
+    assert all(x.gaps for x in candidates(part, graph, pools("S01"), counts=(2,)))

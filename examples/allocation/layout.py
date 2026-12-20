@@ -19,6 +19,7 @@ class Layout:
     staff: tuple[tuple[str, str], ...]
     gaps: tuple[str, ...]
     changes: tuple[str, ...]
+    unplaceable: tuple[str, ...] = ()
 
     @property
     def provisional(self) -> bool:
@@ -128,6 +129,13 @@ def candidates(
             if a.status in ("pending", "unknown"):
                 pool.clear()
         pools[u.key] = pool
+    # Units without any common seller are queued, never geographic bridges.
+    # Keep provisional membership for roster accounting only.
+    unplaceable = (
+        tuple(sorted(k for u in graph.units if not pools[u.key] for k in u.accounts))
+        if allow_partial
+        else ()
+    )
     results: list[Layout] = []
     for count in sorted(counts):
         books = labels[:count]
@@ -135,7 +143,7 @@ def candidates(
             choices: list[tuple[str | None, ...]] = []
             for book in books:
                 units = [u for u in graph.units if membership[u.key] == book]
-                sites = [k for u in units for k in u.accounts]
+                sites = [k for u in units for k in u.accounts if k not in unplaceable]
                 if graph.adjacency and len(graph.components(sites)) > 1:
                     break
                 effort = [u.minutes for u in units if u.minutes is not None]
@@ -173,7 +181,9 @@ def candidates(
                     continue
                 gaps = tuple(t for t, x in pairs if x is None)
                 staffings.append(
-                    Layout(graph, tuple(sorted(membership.items())), staff, gaps, changed)
+                    Layout(
+                        graph, tuple(sorted(membership.items())), staff, gaps, changed, unplaceable
+                    )
                 )
             fewest = min(len(x.gaps) for x in staffings)
             results.extend(x for x in staffings if allow_partial or len(x.gaps) == fewest)
