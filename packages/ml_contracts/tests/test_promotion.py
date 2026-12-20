@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+import math
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -51,13 +52,13 @@ def evaluation(p: PromotionPolicy, score: float = 0.5, **changes: Any) -> Evalua
 
 
 def gain(
-    p: PromotionPolicy, point: float = 0.3, lower: float = 0.2, events: int = 24
+    p: PromotionPolicy, point: float = 0.3, lower: float = 0.2, events: int = 24, *, units: int = 24
 ) -> GainEstimate:
     """A paired-bootstrap gain estimate for ``p``'s metric."""
     return GainEstimate(
         metric=p.metric,
         events=events,
-        units=24,
+        units=units,
         gain=point,
         lower_bound=lower,
         alpha=0.05,
@@ -134,7 +135,7 @@ def test_classification_maximizes_accuracy() -> None:
         evaluation(p, 0.8),
         evaluation(p, 0.5, artifact_sha256="c" * 64),
         decided_at=AT,
-        gain=gain(p),
+        gain=gain(p, events=12),
     )
     assert decision.status == "eligible"
 
@@ -216,9 +217,10 @@ def test_a_point_gain_without_a_confidence_bound_never_activates() -> None:
 
 def test_too_few_events_retain_the_incumbent() -> None:
     """P2-2: below ``min_events`` the candidate is kept out, however large its gain."""
-    p = policy(min_events=100)
-    assert _compare(p, gain(p, events=99)) == ("retain", "insufficient_events")
-    assert _compare(p, gain(p, events=100)) == ("eligible", "better_candidate")
+    p = policy(min_events=25)
+    assert _compare(p, gain(p)) == ("retain", "insufficient_events")
+    p = policy(min_events=24)
+    assert _compare(p, gain(p)) == ("eligible", "better_candidate")
 
 
 def test_the_minimum_gain_applies_to_the_lower_bound() -> None:
@@ -327,7 +329,7 @@ def test_new_metrics_and_gain_evidence_need_schema_0_2_0() -> None:
         evaluation(p, 0.8),
         evaluation(p, 0.5, artifact_sha256="c" * 64),
         decided_at=AT,
-        gain=gain(p),
+        gain=gain(p, events=12),
     )
     data = json.loads(decision.model_dump_json())
     data["schema_version"] = "0.1.0"
@@ -354,3 +356,141 @@ def test_gain_evidence_weaker_than_the_policy_is_not_accepted() -> None:
     assert _compare(p, few_draws) == ("blocked", "missing_gain_evidence")
     stricter = gain(p).model_copy(update={"alpha": 0.01, "resamples": 5000})
     assert _compare(p, stricter) == ("eligible", "better_candidate")
+
+
+@pytest.mark.parametrize(
+    "score,point,lower,units,events,outcome",
+    [
+        (0.501, 0.001, 0.0001, 300, 140, "improvement_below_threshold"),
+        (0.501, 0.30, 0.25, 300, 140, "incomparable_evidence"),
+        (0.8, 0.30, 0.25, 999, 900, "incomparable_evidence"),
+        (0.8, 0.30, 0.25, 301, 140, "incomparable_evidence"),
+        (0.8, 0.30, 0.25, 300, 151, "incomparable_evidence"),
+        (0.8, 0.30, 0.25, 150, 150, "better_candidate"),  # every entity has both labels
+        (0.8, 0.30, 0.25, 149, 150, "incomparable_evidence"),
+        (0.8, 0.30, 0.25, 300, 0, "incomparable_evidence"),
+        (0.8, 0.30, 0.25, 1, 1, "incomparable_evidence"),
+    ],
+)
+def test_binary_panel(
+    score: float, point: float, lower: float, units: int, events: int, outcome: str
+) -> None:
+    p = policy(
+        "classification",
+        metric="roc_auc",
+        direction="maximize",
+        calibrated=False,
+        minimum_improvement=0.02,
+        min_events=100,
+    )
+    rows = {"expected_rows": 300, "predicted_rows": 300}
+    a = evaluation(p, score, **rows)
+    b = evaluation(p, 0.5, artifact_sha256="c" * 64, **rows)
+    result = assess_candidate(
+        p, a, b, decided_at=AT, gain=gain(p, point, lower, events, units=units)
+    )
+    assert result.reason == outcome
+
+
+def test_historical_impossible_count_stays_readable_but_cannot_qualify() -> None:
+    from ml_contracts import PromotionDecision
+
+    p = policy("classification", metric="roc_auc", direction="maximize", calibrated=False)
+    a = evaluation(p, 0.8)
+    b = evaluation(p, 0.5, artifact_sha256="c" * 64)
+    result = assess_candidate(p, a, b, decided_at=AT, gain=gain(p, events=24))
+    data = result.model_dump(mode="json")
+    data.update(status="eligible", reason="better_candidate")
+    historical = PromotionDecision.model_validate_json(json.dumps(data))
+    # Digest of the same eligible receipt on 1.1.0.
+    assert historical.digest() == "f480e9f06b39c9cb0722fbdb06ce240554d97120c40ddaa0ff614cbf5b0d17b2"
+    assert (result.status, result.reason) == ("blocked", "incomparable_evidence")
+
+
+@pytest.mark.parametrize("metric", ["roc_auc", "brier", "log_loss", "mae", "mase"])
+def test_rounding_never_changes_a_threshold_side(metric: str) -> None:
+    maximize = metric == "roc_auc"
+    if metric in ("mae", "mase"):
+        p = policy(
+            "regression" if metric == "mae" else "forecasting",
+            metric=metric,
+            minimum_improvement=0.25,
+        )
+    else:
+        p = policy(
+            "classification",
+            metric=metric,
+            calibrated=not maximize,
+            direction="maximize" if maximize else "minimize",
+            minimum_improvement=0.25,
+        )
+    events = 12 if p.task == "classification" else 24
+
+    def verdict(difference: float, point: float, lower: float) -> str:
+        x, y = (difference, 0.0) if maximize else (0.0, difference)
+        a, b = evaluation(p, x), evaluation(p, y, artifact_sha256="c" * 64)
+        return assess_candidate(p, a, b, decided_at=AT, gain=gain(p, point, lower, events)).reason
+
+    below = math.nextafter(0.25, 0.0)
+    above = math.nextafter(0.25, 1.0)
+    assert verdict(0.25, 0.25, 0.25) == "better_candidate"
+    assert verdict(0.25, 0.25, below) == "improvement_below_threshold"
+    assert verdict(above, 0.25, 0.25) == "better_candidate"
+    assert verdict(below, 0.25, 0.25) == "incomparable_evidence"
+    assert verdict(0.25, below, below) == "incomparable_evidence"
+    assert verdict(0.25, 0.25, above) == "incomparable_evidence"
+    assert verdict(0.25, 0.26, 0.25) == "incomparable_evidence"
+    assert verdict(0.0, 0.0, 0.0) == "no_improvement"
+    assert verdict(0.0, math.ulp(0.0), 0.0) == "incomparable_evidence"
+
+
+def test_regression_counts_entities_and_flat_forecast_counts_scored_rows() -> None:
+    p = policy("regression", metric="mae")
+    assert _compare(p, gain(p, events=10, units=10))[0] == "eligible"
+    assert _compare(p, gain(p, events=11, units=10))[0] == "blocked"
+    assert _compare(p, gain(p, events=10, units=11))[0] == "blocked"
+    p = policy()
+    assert _compare(p, gain(p, units=2))[0] == "eligible"
+    for events in (23, 99, 100):
+        assert _compare(p, gain(p, events=events))[0] == "blocked"
+
+
+def test_rolling_forecast_counts_only_included_series_once() -> None:
+    from ml_contracts import ForecastEvaluationRecord, ForecastFold, SeriesForecastMetric
+
+    p = policy()
+
+    def record(sha: str, value: float) -> ForecastEvaluationRecord:
+        return ForecastEvaluationRecord(
+            model_id=p.model_id,
+            run_id="run",
+            policy_digest=p.digest(),
+            artifact_sha256=sha * 64,
+            panel_digest="b" * 64,
+            score=value,
+            expected_rows=24,
+            predicted_rows=24,
+            data_checks="passed",
+            artifact_checks="passed",
+            evaluated_at=AT,
+            excluded_zero_scale_series=("flat",),
+            folds=tuple(
+                ForecastFold(
+                    cutoff=AT - timedelta(days=i),
+                    training_rows=24,
+                    panel_digest="d" * 64,
+                    evaluation_start=AT - timedelta(days=i, hours=-1),
+                    evaluation_end=AT - timedelta(days=i - 1),
+                    series=tuple(
+                        SeriesForecastMetric(series_id=name, rows=6, scale=1.0, mase=value)
+                        for name in ("a", "b")
+                    ),
+                )
+                for i in (2, 1)
+            ),
+        )
+
+    a, b = record("a", 0.5), record("c", 0.8)
+    for units, events, status in ((2, 24, "eligible"), (3, 24, "blocked"), (2, 23, "blocked")):
+        result = assess_candidate(p, a, b, decided_at=AT, gain=gain(p, events=events, units=units))
+        assert result.status == status
