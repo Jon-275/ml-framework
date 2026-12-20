@@ -5,7 +5,15 @@ simplify maintenance without changing the meaning of past work. It starts from
 the 1.0.0 packages at `ef80989` and the publication record at `31461ca`.
 The [original register](../README.md) remains the history of that release.
 
-## Choose work
+## Local result
+
+The [completed register](tasks.csv) covers 44 tasks across 14 milestones.
+The [local decision](evidence.md#local-disposition) records the conditions
+for using the 1.1.0rc1 candidate. Use the [package verification record](candidate.md)
+to find the frozen revision, manifest and recovery checks. No GitHub
+release or consumer rollout is part of this record.
+
+## Inspect the register
 
 From a synced Python 3.12 checkout, these commands read local CSV files only.
 
@@ -32,7 +40,7 @@ publication and staffing commitments. Re-estimate remaining work after the first
 batch and weekly using actual effort, blocked time and rework. Use the summary
 for current totals. A milestone closes when every task has verified evidence.
 
-## Start four independent local tasks
+## Original parallel work plan
 
 | ID | Owner | First deliverable | What it unlocks |
 | --- | --- | --- | --- |

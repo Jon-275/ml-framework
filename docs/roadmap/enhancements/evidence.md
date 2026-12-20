@@ -108,8 +108,9 @@ the 110 rows gave +80/110. No decision changed. The bike replay left
 165 absent hours unfilled and 3,476 reserved hours unused for fitting.
 Ridge beat the calendar reference by 6.422376 rentals in validation MAE.
 
-All 128 supported signatures and the four contract digests matched the
-1.0.0 wheels. Binary classification, regression, clustering and forecasting
+All 128 checked signatures and four contract digests matched the 1.0.0 wheels.
+The [fixture](../interfaces.md) covers 118 guide and example calls plus
+10 compatibility signatures. Binary classification, regression, clustering and forecasting
 retained predictions through interruption and retry. All 35 CLI commands
 passed help checks, including the new recovery command. The binary runtime
 digest changed from `8874f125a9fe` to `0b060a9a9d35`, and forecasting from
@@ -120,3 +121,32 @@ Historical runs keep their own identity and unknown inventory.
 The offline build on 394c81f passed the [installation and guide checks](install.md)
 for both wheel paths. AutoARIMA logged six fit warnings per horizon on each path. Qualification
 repeats these checks on the frozen revision.
+
+## Local disposition
+
+**Keep 1.1.0rc1 as a qualified local candidate for one trusted operator.**
+The [package record](candidate.md) identifies the source, verified files,
+installed replay and restore. Keep 1.0.0 with its original backups and
+support policy. Use separate stopped copies for evaluation. Do not give
+a candidate writer access to a live workspace on this evidence alone.
+
+| Decision | Evidence and remaining limit |
+| --- | --- |
+| Compare decisions against an explicit reference. | [Application studies](#application-replays-and-promotion) reproduced both favorable and adverse results. They establish neither causal lift nor consumer adoption. |
+| Require adequate independent support. | [Forecast trials](../sampling.md) gave 68 false recommendations in 1,000 four-series null trials. A four-series minimum cannot promise 5% error control. Keep sparse, overlapping or dependent evidence on hold when the design requires independence. |
+| Recover a sealed report using the original plan. | [Recovery checks](install.md#upgrade-and-restore-a-disposable-generation) preserved old claims and new bytes. Missing historical bodies remain unavailable. Protect plan IDs and inventory access. |
+| Retain SQLite with a single local writer and serial execution. | [Workload measurements](capacity.md) and [recovery trials](../storage.md) support this Mac and the tested workloads. Recheck after a change in data size, width, host or scheduling requirements. Shared writers, power loss and remote effects remain unqualified. |
+| Keep the remote verification gates. | The [CI review](ci.md) found no evidence justifying reuse between events. The combined stack needs separate reviewable changes for remote integration. |
+
+Core, domain, operations, security and claims reviewers all returned safe
+local verdicts on `dd46db8`. The one final test coverage finding is covered
+by the [supplemental regression](candidate.md#council-follow-up). Devloop
+requires a real PR number to validate a PR report. No PR status was issued.
+The local verdict grants no tag, publication, activation, consumer upgrade
+or change to the support policy.
+
+The final independent check at `3198bd6` traced all 43 predecessors and
+the 69 dependency links among them to local proofs. It rechecked all
+15 artifact hashes, source files and installed copies, the independent
+replay, review outcomes and scope limits. The supplemental changes after
+the frozen revision affect only evidence, register entries and one test.
