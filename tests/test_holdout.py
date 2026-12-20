@@ -327,7 +327,7 @@ def test_undated_reserved_retry_preserves_approval(faults: list[int]) -> None:
 def test_undated_temporal_groups(horizon: int, missing: int) -> None:
     """Even a single unknown time at a purge boundary invalidates the whole split."""
     spec, frame = _temporal(horizon)
-    frame.loc[1, "observed_at"] = frame.loc[0, "observed_at"]
+    frame.loc[1, "observed_at"] = datetime(2020, 1, 1, tzinfo=UTC)
     frame.loc[178 if missing == 1 else frame.index[:missing], "observed_at"] = pd.NaT
     frame = frame.sample(frac=1, random_state=11)
     for dataset in (spec, scoring_spec(spec)):
