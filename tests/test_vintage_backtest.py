@@ -9,6 +9,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from ml_contracts import canonical_digest
+from ml_framework import forecast_horizons as fh
 from ml_framework import vintage_backtest as vb
 from ml_framework.fiscal_periods import Amount, Close, CloseHistory, FiscalCalendar, Period, Unit
 
@@ -382,7 +383,7 @@ RESTATED = (531050, 419100, 261100, 171230)
 @given(st.permutations(("first", "restated", "absent", "wrong-currency")))
 def test_two_issues_keep_frozen_forecasts_after_a_late_credit(actions: list[str]) -> None:
     """A credit posted one tick after issue two can flip variance only on re-review."""
-    first = fiscal_replay("first")
+    first = fiscal_replay("original")
     for action in actions:
         if action in ("absent", "wrong-currency"):
             with pytest.raises(ValueError, match="missing|reporting unit"):
@@ -404,4 +405,130 @@ def test_two_issues_keep_frozen_forecasts_after_a_late_credit(actions: list[str]
             assert len(after.rows) == 8
             assert after.training_revisions[-1] == ("signed-30", "signed-32")[i]
         audit_books(reviewed, restated=action == "restated")
-    assert fiscal_replay("first") == first
+    assert fiscal_replay("original") == first
+
+
+def fiscal_replay(action: str) -> vb.Backtest:
+    """Issue twice with one unpublished period, then review the named signed closes."""
+    weeks = [4, 4, 5] * 11 + [4, 4, 6]
+    start = datetime(2023, 1, 29, tzinfo=UTC)
+    dates = [start + timedelta(weeks=w) for w in accumulate(weeks, initial=0)]
+    calendar = FiscalCalendar(
+        unit=UNIT,
+        series=BOOKS,
+        periods=tuple(Period(label=f"p{i}", start=dates[i], end=dates[i + 1]) for i in range(36)),
+    )
+    origins = tuple(
+        vb.Origin(issued_at=dates[i] - 2 * DAY, training_end=f"p{i - 2}", first_target=f"p{i}")
+        for i in (32, 34)
+    )
+    closes = []
+    for i, length in enumerate(weeks):
+        rates = (100000 + 200 * i, 80000 + 100 * i, 50000 + 100 * i, 30000 + 150 * i)
+        values = FIRST_CLOSE[i - 32] if i >= 32 else tuple(rate * length for rate in rates)
+        amounts = tuple(Amount(series=s, value=v) for s, v in zip(BOOKS, values, strict=True))
+        closes.append(
+            Close(
+                period=f"p{i}",
+                revision=f"signed-{i}",
+                unit=UNIT,
+                signed_at=dates[i + 1] + 3 * DAY,
+                known_at=dates[i + 1] + 4 * DAY,
+                amounts=amounts,
+            )
+        )
+    if action == "absent":
+        closes[34] = closes[34].model_copy(update={"amounts": closes[34].amounts[:-1]})
+    if action == "wrong-currency":
+        euro = UNIT.model_copy(update={"currency": "EUR"})
+        closes[34] = closes[34].model_copy(update={"unit": euro})
+    issue = origins[1].issued_at
+    credit = Close(
+        period="p32",
+        revision="credit",
+        unit=UNIT,
+        signed_at=issue - TICK,
+        known_at=issue + TICK,
+        amounts=tuple(Amount(series=s, value=v) for s, v in zip(BOOKS, RESTATED, strict=True)),
+    )
+    if action != "original":
+        closes.append(credit)
+    history = CloseHistory(
+        source_revision="initial" if action == "original" else "review", closes=tuple(closes)
+    )
+    plan = vb.VintagePlan(origins=origins, window=24, season=12, horizon=2)
+    cutoff = datetime(2026, 2, 6, tzinfo=UTC)
+    revisions = (
+        "credit" if action == "restated" else "signed-32",
+        "signed-33",
+        "signed-34",
+        "signed-35",
+    )
+    result = vb.compare_vintages(calendar, history, plan, cutoff=cutoff, revisions=revisions)
+    report = fh.report_horizons(
+        calendar, history, plan, cutoff=cutoff, revisions=revisions, half_widths=(0, 0)
+    )
+    for h, group in enumerate(report.horizons, 1):
+        assert group.metrics and group.matched == 8 and group.unsupported == 0
+        for method in ("naive", "seasonal", "drift"):
+            score = getattr(group.metrics, method)
+            errors = [
+                getattr(r.forecast, method) - r.actual
+                for f in result.folds
+                for r in f.rows
+                if r.forecast.horizon == h
+            ]
+            assert score.bias == sum(errors, Fraction()) / 8
+            assert score.mae == sum(map(abs, errors), Fraction()) / 8
+    return result
+
+
+def audit_books(result: vb.Backtest, *, restated: bool) -> None:
+    """Cross-check each method against hand controls. Shared periods preclude independent bounds."""
+    # First and last signed close of each 24-period training window, then last year's targets.
+    opening = ((405600, 322800, 202800, 124200), (407200, 323600, 203600, 125400))
+    latest = ((424000, 332000, 212000, 138000), FIRST_CLOSE[0])
+    seasonal = (
+        (520000, 410000, 260000, 165000),
+        (416800, 328400, 208400, 132600),
+        (417600, 328800, 208800, 133200),
+        (523000, 411500, 261500, 167250),
+    )
+    # Actual, actual minus budget and gross absolute error by horizon and stream.
+    expected = {
+        (1, "revenue"): (1729400, 9400, 10900),
+        (1, "expense"): (647330, -138670, 145130) if restated else (654330, -131670, 142330),
+        (2, "revenue"): (1927790, -210, 2210),
+        (2, "expense"): (663320, -205680, 207760),
+    }
+    for (horizon, stream), control in expected.items():
+        actual = variance = absolute = 0
+        for i, fold in enumerate(result.folds):
+            assert BUDGET_AT < fold.issued_at
+            j = i * 2 + horizon - 1
+            rows = {r.forecast.series: r for r in fold.rows if r.forecast.horizon == horizon}
+            assert set(rows) == set(BOOKS)
+            revised = restated and j == 0
+            for k, account in enumerate(BOOKS):
+                if not account.endswith(stream):
+                    continue
+                row = rows[account]
+                f = row.forecast
+                assert (f.target, f.lead) == (f"p{32 + j}", horizon + 1)
+                assert row.revision == ("credit" if revised else f"signed-{32 + j}")
+                assert row.actual == (RESTATED if revised else FIRST_CLOSE[j])[k]
+                actual += row.actual
+                delta = row.actual - BUDGET[j][k]
+                variance += delta
+                absolute += abs(delta)
+                if j == 0 and account == "east-expense":
+                    assert delta == (-4900 if revised else 2100)
+                last = latest[i][k]
+                drift = last + Fraction((last - opening[i][k]) * (horizon + 1), 23)
+                # Forecast bias is prediction minus actual, opposite to spending variance.
+                assert (f.naive - row.actual, f.seasonal - row.actual, f.drift - row.actual) == (
+                    last - row.actual,
+                    seasonal[j][k] - row.actual,
+                    drift - row.actual,
+                )
+        assert (actual, variance, absolute) == control
