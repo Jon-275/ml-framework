@@ -370,3 +370,25 @@ def test_frozen_predictions_survive_repeated_reviews(actions: list[str]) -> None
         if action in {"reverse", "retry"}:
             assert report == expected
     assert cal.evaluate_calibration(prepared, final, as_of=end) == expected
+
+
+def test_late_outcomes_and_repeat_keys() -> None:
+    from dataclasses import replace
+    from examples.replay_opportunities import synthetic_panel, score_window
+
+    start, rows = synthetic_panel("conversion", 0)
+    args = (start, start + 31, 2)
+    first = score_window(rows, *args)
+    assert first == score_window(tuple(reversed(rows)), *args)
+    with pytest.raises(ValueError):
+        score_window(rows + rows[:1], *args)
+    missing = rows[:-1]
+    with pytest.raises(ValueError, match="roster"):
+        score_window(missing, *args, expected=tuple(r.key for r in rows))
+    late = (replace(rows[0], reported=start + 32), *rows[1:])
+    assert score_window(late, *args)["selection"] is None
+    assert score_window(late, start, start + 32, 2)["selection"] == first["selection"]
+    perturbed = tuple(replace(r, candidate=0.5) if r.candidate is not None else r for r in rows)
+    other = score_window(perturbed, *args)
+    assert other["selection"]["reference"] == first["selection"]["reference"]
+    assert other["selection"]["candidate"] != first["selection"]["candidate"]
