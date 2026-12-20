@@ -49,3 +49,47 @@ def test_group_and_canonical_ties() -> None:
     assert assign(graph).rows == (("A", "X"), ("B", "Y"))
     grouped = build_edges(market(*(i.model_copy(update={"group": "g"}) for i in (b, a))))
     assert assign(grouped).rows == (("A", "X"), ("B", "X"))
+
+
+def test_parent_preference_and_missing_value() -> None:
+    import pytest
+    from examples.allocation.roles import account_for
+
+    p = market(site("A"), site("B").model_copy(update={"parent": "A"}))
+    for mode in ("fixed", "direct"):
+        g = build_edges(
+            p
+            if mode == "fixed"
+            else p.model_copy(
+                update={"scope": p.scope.model_copy(update={"mode": "direct", "pool": ("X", "Y")})}
+            )
+        )
+        assert assign(g).rows == (("A", None), ("B", None))
+        with pytest.raises(ValueError, match="split group"):
+            account_for(g, (("A", "X"), ("B", "Y")))
+    rules = tuple(
+        Rule(
+            key=f"r{i}",
+            revision="one",
+            owner="planner",
+            layer="primary",
+            priority=i,
+            hard=False,
+            accounts=("A",),
+            allowed=(x,),
+            start=NOW,
+            end=END,
+            available=NOW,
+        )
+        for i, x in enumerate(("Y", "X", "X"))
+    )
+    assert assign(build_edges(market(site("A")), rules)).rows == (("A", "Y"),)
+    g = build_edges(
+        market(
+            *(
+                site(key).model_copy(update={"potential": v})
+                for key, v in zip("ABC", (99, 1, None), strict=True)
+            )
+        )
+    )
+    assert dict(assign(g).rows or ())["A"] is not None

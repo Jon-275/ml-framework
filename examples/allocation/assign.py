@@ -1,6 +1,6 @@
 """Bounded integer search for one interval. A queue is a diagnostic, never coverage."""
 
-from collections import defaultdict
+from collections import Counter
 from dataclasses import dataclass
 from fractions import Fraction
 from itertools import islice, product
@@ -25,12 +25,9 @@ class Trial:
 
 
 def _groups(graph: Market) -> list[tuple[Account, ...]]:
-    """Group names and ungrouped account identifiers occupy separate namespaces."""
-    grouped: dict[tuple[bool, str], list[Account]] = defaultdict(list)
-    for a in graph.part.accounts:
-        if a.key not in graph.excluded:
-            grouped[a.group is None, a.group or a.key].append(a)
-    return [tuple(v) for v in grouped.values()]
+    """Choose one primary per connected family."""
+    lookup = {a.key: a for a in graph.part.accounts}
+    return [tuple(lookup[k] for k in sites) for sites in graph.families()]
 
 
 def _options(graph: Market, group: tuple[Account, ...]) -> list[str]:
@@ -53,7 +50,7 @@ def _rank(
     value = load.copy()
     unknown = any(a.potential is None for k, a in accounts.items() if k not in graph.excluded)
     moves = exposed = queued = lost = locked_gaps = 0
-    preferences: list[bool] = []
+    unknown_queue = 0
     for k, x in rows:
         a = accounts[k]
         if k in graph.excluded:
@@ -63,6 +60,8 @@ def _rank(
             locked_gaps += a.protected or (limit == 0 and a.prior_owner is not None)
             if a.potential is not None:
                 lost += a.potential
+            else:
+                unknown_queue += 1
             continue
         moves += _changed(a, x)
         exposed += _changed(a, x) and a.opened is not None
@@ -71,7 +70,10 @@ def _rank(
             return None
         if a.potential is not None:
             value[x] += a.potential
-        preferences.extend(graph.options[k].penalties(x))
+    owners = dict(rows)
+    penalties: Counter[int] = Counter()
+    for priority, site, pool in graph.preferences:
+        penalties[priority] += owners[site] not in pool
     peak = max((Fraction(load[s], n) for s, n in capacity.items()), default=Fraction())
     gap = Fraction()
     if not unknown and (total := sum(value.values())):
@@ -81,9 +83,10 @@ def _rank(
     return (
         queued,
         locked_gaps,
-        None if unknown else lost,
+        unknown_queue,
+        lost,
         *metrics,
-        sum(preferences),
+        tuple(penalties[p] for p in sorted(penalties)),
         tuple((k, x or "") for k, x in rows),
     )
 
