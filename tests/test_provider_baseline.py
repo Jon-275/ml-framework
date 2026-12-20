@@ -3,14 +3,20 @@
 import os
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
+import pytest
 from ml_contracts import canonical_digest
+from ml_delivery.runner import runtime_digest
 from ml_framework import algorithm_catalog as catalog
+from ml_framework.model_registry import AlgorithmRegistration
 from pydantic import JsonValue, TypeAdapter
 
 PROBE = """
 import json
+from dataclasses import replace
 from ml_framework import algorithm_catalog as c, model_registry as r
 
 def make(x):
@@ -22,7 +28,9 @@ entry = r.AlgorithmRegistration(algorithm_id="probe-ridge",task="regression",
                                 estimator="sklearn.linear_model:Ridge")
 r.register_algorithm(entry)
 first = make(1)
-baseline = c.factory_fingerprint(first)
+plugin = r.AlgorithmRegistration(algorithm_id="probe-build", task="regression",factory=first)
+c.register(replace(plugin.to_algorithm(), aliases={"old-build":"regression"}))
+baseline = c.registered_fingerprint("old-build", "regression")
 first.__defaults__ = (7,)
 print(json.dumps([c.registered_fingerprint("probe-ridge","regression"),baseline,
                   c.factory_fingerprint(first),c.factory_fingerprint(make(2))]))
@@ -85,3 +93,44 @@ def test_source_identity_does_not_execute_module(tmp_path: Path) -> None:
     source.write_text(source.read_text() + "SETTING=1\n")
     assert provider_source.source_digest(module) != a
     assert provider_source.source_digest(str) == ""
+
+
+def test_factory_replacement_at_same_alias() -> None:
+    """A claimed alias rejects rivals before loading and never reuses a replaced factory."""
+    alias = "old-steps"
+    name = "probe-steps"
+
+    def entry(offset: int) -> catalog.Algorithm:
+        def build(spec: object, dataset: object) -> int:
+            from math import floor
+
+            return floor(offset)
+
+        registration = AlgorithmRegistration(algorithm_id=name, task="regression", factory=build)
+        return replace(registration.to_algorithm(), aliases={alias: "regression"})
+
+    original = entry(1)
+    changed = entry(2)
+    assert original.estimators == changed.estimators
+    catalog.register(original)
+    try:
+        initial = catalog.registered_fingerprint(alias, "regression")
+        runtime = runtime_digest()
+        with (
+            patch("importlib.import_module", side_effect=AssertionError("early load")) as load,
+            pytest.raises(ValueError, match="alias"),
+        ):
+            catalog.register(replace(changed, id="rival-steps"))
+        load.assert_not_called()
+        assert catalog.resolve(alias) == (original, "regression")
+        assert catalog.registered_fingerprint(alias, "regression") == initial
+    finally:
+        catalog.unregister(name)
+
+    catalog.register(changed)
+    try:
+        assert catalog.resolve(alias) == (changed, "regression")
+        assert catalog.registered_fingerprint(alias, "regression") != initial
+        assert runtime_digest() != runtime
+    finally:
+        catalog.unregister(name)
