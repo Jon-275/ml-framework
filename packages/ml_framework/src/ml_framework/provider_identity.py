@@ -1,16 +1,22 @@
-"""Measure a reviewed, fixed, unpacked installation once at registration."""
+"""Inspect factory imports, class settings and installed payloads at registration."""
 
 from __future__ import annotations
 
 import base64
 import csv
+import dis
 import hashlib
+import importlib.util
 import json
 import stat
 import sys
+import types
+from collections.abc import Iterator
 from dataclasses import dataclass
 from importlib.machinery import PathFinder
 from pathlib import Path
+
+from .provider_source import is_library as _is_library
 
 
 def _regular(root: Path, relative: Path) -> Path:
@@ -102,3 +108,138 @@ def _origin(name: str) -> Path:
     if not path:
         raise ValueError("Missing installed module")
     return Path(path).resolve(strict=True)
+
+
+def _code_names(code: types.CodeType) -> set[str]:
+    """Every global and attribute name ``code`` and its nested code use."""
+    names = set(code.co_names)
+    for constant in code.co_consts:
+        if isinstance(constant, types.CodeType):
+            names |= _code_names(constant)
+    return names
+
+
+def _imported_modules(code: types.CodeType) -> set[tuple[str, int, tuple[str, ...]]]:
+    """The imports ``code`` (and its nested code) makes, as ``(name, level, fromlist)``.
+
+    ``level`` is the number of leading dots of a relative import
+    (``from . import helper`` is ``("", 1, ("helper",))``). The compiler
+    loads the level and then the ``fromlist`` as constants just before
+    ``IMPORT_NAME``.
+    """
+    found: set[tuple[str, int, tuple[str, ...]]] = set()
+    instructions = list(dis.get_instructions(code))
+    for index, instruction in enumerate(instructions):
+        if instruction.opname != "IMPORT_NAME" or not isinstance(instruction.argval, str):
+            continue
+        level = instructions[index - 2].argval if index >= 2 else 0
+        fromlist = instructions[index - 1].argval if index >= 1 else None
+        names: tuple[str, ...] = ()
+        if isinstance(fromlist, tuple):
+            names = tuple(n for n in fromlist if isinstance(n, str))
+        found.add((instruction.argval, level if isinstance(level, int) else 0, names))
+    for constant in code.co_consts:
+        if isinstance(constant, types.CodeType):
+            found |= _imported_modules(constant)
+    return found
+
+
+def _unloadable_module(name: str) -> str:
+    """A module that fails to import, by its source file (found without running it)."""
+    try:
+        spec = importlib.util.find_spec(name)
+    except Exception:  # noqa: BLE001 - a parent package may fail to import too
+        return f"module {name}|not loadable"
+    origin = spec.origin if spec is not None else None
+    if not origin or not Path(origin).is_file():
+        return f"module {name}|not found"
+    return f"module {name}|{hashlib.sha256(Path(origin).read_bytes()).hexdigest()}"
+
+
+def _is_submodule(name: str) -> bool:
+    """Whether ``name`` is an importable submodule (found without importing it)."""
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def _absolute_name(name: str, level: int, factory: types.FunctionType) -> str:
+    """The absolute module name of an import made inside ``factory``.
+
+    Raises:
+        ImportError: A relative import outside any package.
+    """
+    if level == 0:
+        return name
+    package = factory.__globals__.get("__package__") or ""
+    if not package:
+        module_name = str(factory.__globals__.get("__name__", ""))
+        package = module_name.rpartition(".")[0]
+    if not package:
+        raise ImportError(f"relative import of {name!r} outside a package")
+    return importlib.util.resolve_name("." * level + name, package)
+
+
+def _factory_imports(factory: types.FunctionType) -> Iterator[tuple[str, types.ModuleType | str]]:
+    """Yield each import with the resolved module or the reason it was unavailable."""
+    # Modules imported inside the function (``from helpers import trees``)
+    # are local names, not globals: find each by the import's module name,
+    # loaded or not (a helper imported only when the factory runs).
+    # A module imported inside the function is imported here, so it is always
+    # described loaded and in full (the names it provides, followed into their
+    # own files, re-exports included), the same before and after the factory
+    # first runs and whatever the process imported before.
+    for relative, level, fromlist in sorted(_imported_modules(factory.__code__)):
+        name = "." * level + relative
+        try:
+            absolute = _absolute_name(relative, level, factory)
+        except ImportError:
+            yield name, f"module {name}|outside a package"
+            continue
+        try:
+            imported = importlib.import_module(absolute)
+            # ``from package import helper`` imports the submodule too, as the
+            # import would (a library package's are left to its version).
+            for attribute in fromlist if not _is_library(imported) else ():
+                submodule = f"{absolute}.{attribute}"
+                if attribute not in vars(imported) and _is_submodule(submodule):
+                    importlib.import_module(submodule)
+        except Exception:  # noqa: BLE001 - an optional import may fail any way it likes
+            # A guarded optional import (a GPU library) can fail to load here,
+            # on a branch the factory never takes: bind it by its file instead.
+            yield name, _unloadable_module(absolute)
+            continue
+        yield name, imported
+
+
+#: Class attributes Python sets itself, which say nothing about what a class builds.
+_CLASS_BOOKKEEPING = frozenset(
+    {
+        "__module__",
+        "__qualname__",
+        "__doc__",
+        "__dict__",
+        "__weakref__",
+        "__firstlineno__",
+        "__static_attributes__",
+        "__annotations__",
+        "__type_params__",
+        # Generic bases (class F(dict[str, Any])), recorded by the typing machinery.
+        "__orig_bases__",
+        "__parameters__",
+        # abc.ABCMeta's own state, recomputed from the class's methods.
+        "_abc_impl",
+        "__abstractmethods__",
+        # dataclasses' metadata, derived from the fields (whose defaults are
+        # class attributes, bound by value) and the generated methods.
+        "__dataclass_params__",
+        "__dataclass_fields__",
+        "__match_args__",
+    }
+)
+
+
+def _is_dunder_data(name: str) -> bool:
+    """Whether ``name`` is a class attribute Python manages (not a setting)."""
+    return name in _CLASS_BOOKKEEPING
