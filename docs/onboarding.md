@@ -147,6 +147,8 @@ See [historical evidence and replay](history.md#check-a-replay).
 
 ## Check fresh installations
 
+Read the [local integrity patch record](roadmap/releases/1.1.1.md) for candidate checks and migration risks.
+
 For 1.1.0, follow the [installation and guide checks](roadmap/enhancements/stable.md)
 for all five paths. See [the verification record](roadmap/enhancements/evidence.md)
 for tested revisions and [the interface guide](roadmap/interfaces.md#find-the-test-for-a-changed-call)
