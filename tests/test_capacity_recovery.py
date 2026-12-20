@@ -53,19 +53,19 @@ def test_recorded_recovery_has_no_lost_generation() -> None:
     from examples.capacity_summary import recovery_summary
 
     root = Path(__file__).resolve().parents[1] / "docs/roadmap"
-    with (root / "enhancements/recovery.csv").open() as source:
-        records = list(csv.DictReader(source))
-    historical = records
-    with (root / "enhancements/recovery-corrected.csv").open() as source:
-        records = list(csv.DictReader(source))
     guide = (root / "storage.md").read_text()
-    for series in (records, historical):
-        assert recovery_summary(series) in guide
-    for before, after in zip(historical, records, strict=True):
-        # Changed package source invalidates the runtime binding even with stable scores.
-        assert before["source"] != after["source"]
+    editions = []
+    for filename in ("recovery.csv", "recovery-corrected.csv", "recovery-final.csv"):
+        with (root / "enhancements" / filename).open() as source:
+            records = list(csv.DictReader(source))
+        assert recovery_summary(records) in guide
+        editions.append(records)
+    for cases in zip(*editions, strict=True):
+        # Changed package source invalidates each runtime binding even with stable scores.
+        assert len({case["source"] for case in cases}) == len(editions)
         for key in ("digest", "prediction", "inventory", "occurrence"):
-            assert before[key] == after[key]
+            assert len({case[key] for case in cases}) == 1
+    records = editions[-1]
     with pytest.raises(ValueError):
         recovery_summary(records[:-1])
     for field, replacement in (
