@@ -297,3 +297,36 @@ class Receiver:
                 raise ValueError("failed receipt readback")
         self.fault("after-commit")
         return receipt
+
+    def by_proposal(self, proposal: str) -> Receipt | None:
+        """Recover the original operation when only its proposal ID is available."""
+        with self._transaction() as db:
+            row = db.execute(
+                "SELECT operation FROM receipts WHERE proposal=?", (_key(proposal),)
+            ).fetchone()
+            return None if row is None else _receipt(db, row[0])
+
+    def prepare_inverse(
+        self, prior: Scenario, operation: str, proposal: str, authority: str
+    ) -> bytes:
+        """Approve an inverse to a verified prior policy without rewriting either state."""
+        with self._transaction() as db:
+            receipt = _receipt(db, _key(operation))
+            current = _state(db)
+            if (
+                receipt is None
+                or current.version != receipt.version
+                or current.revision != receipt.proposal
+            ):
+                raise ValueError("intervening revision or missing operation")
+            row = db.execute(
+                "SELECT draft,owners FROM ledger WHERE generation=?", (receipt.version - 1,)
+            ).fetchone()
+            if not row or row[0] is None:
+                raise ValueError("prior generation not independently verified")
+            data: bytes = row[0]
+            validated = readback(prior, data)
+            if _serialize(proposed(validated).rows) != row[1]:
+                raise ValueError("prior assignment mismatch")
+            self._approve(db, prior, data, proposal, authority, operation)
+            return data
