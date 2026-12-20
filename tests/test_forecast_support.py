@@ -7,9 +7,11 @@ from pathlib import Path
 from random import Random
 
 import numpy as np
+import pandas as pd
 import pytest
 from examples.sparse_series import END, FIRST, POLICY, _record, panels, support_reviews
 from ml_adapters import authority
+from ml_adapters.forecast_predictions import ForecastStore
 from ml_adapters.registry import ActiveModel, ReleaseRegistry
 from ml_contracts import (
     ForecastEvaluationRecord,
@@ -280,7 +282,7 @@ def test_review_uses_effective_policy_defaults(field: str) -> None:
 
 
 def test_support_cannot_be_omitted_at_registry_commit(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Reopen between retries and challenge both the service and transactional gate."""
 
@@ -299,6 +301,20 @@ def test_support_cannot_be_omitted_at_registry_commit(
     model = freeze_reference(tmp_path, draft, policy, "base")
     run = run_forecast(tmp_path, model, policy, snap, "fit", plan)
     assert run.decision.status == "eligible"
+    read = ForecastStore.read
+    reads = 0
+
+    def changed(store: ForecastStore, name: str, version: str, run_id: str) -> pd.DataFrame:
+        """Tamper with the issue grid only after pinning it."""
+        nonlocal reads
+        reads += 1
+        rows = read(store, name, version, run_id)
+        return rows.assign(horizon_step=1) if reads == 3 else rows
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ForecastStore, "read", changed)
+        with pytest.raises(ValueError, match="panel"):
+            promote_run(tmp_path, model, policy, "fit")
     receipt = promote_run(tmp_path, model, policy, "fit")
     assert not receipt.activated and not receipt.active and receipt.candidate
     assert receipt.decision and receipt.decision.status == "eligible"
@@ -413,6 +429,18 @@ def test_rollback_requires_original_review(tmp_path: Path, legacy: bool) -> None
         tmp_path, spec, frame, {"index": 1}, frame.model_time.max().to_pydatetime()
     )["database_snapshot"]
     run = run_forecast(tmp_path, model, policy, new, "second", plan)
+    registry = ReleaseRegistry(tmp_path / "control.sqlite")
+    with registry.journal._connect() as db:
+        db.execute(
+            "UPDATE runs SET result_json=json_set(result_json, "
+            "'$.candidate.folds[0].panel_digest',?) WHERE run_id='second'",
+            ("a" * 64,),
+        )
+    with pytest.raises(ValueError, match="support"):
+        promote_run(tmp_path, model, policy, "second")
+    assert registry.active(model.model_id) == first.active
+    with registry.journal._connect() as db:
+        db.execute("UPDATE runs SET result_json=? WHERE run_id='second'", (run.model_dump_json(),))
     second = promote_run(tmp_path, model, policy, "second")
     assert second.active and second.activated and second.active.generation == 2
     assert second.support and second.support.status == "recommend" and second.support.series == 4
