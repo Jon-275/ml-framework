@@ -78,6 +78,7 @@ def candidates(
     allowed: Mapping[str, Collection[str]],
     *,
     counts: tuple[int, ...],
+    allow_partial: bool = False,
     locked: Mapping[str, str] | None = None,
     territories: tuple[str, ...] | None = None,
 ) -> tuple[Layout, ...]:
@@ -85,6 +86,8 @@ def candidates(
 
     Use pre-territory account pools. Every legal staffing for a valid cut is
     retained. On a failed cut report the best simultaneous partial staffings.
+    With allow_partial, also retain sellers for subsets and vacancies.
+    Require account-level assignment validation before comparing those trials.
     The tiny reference refuses oversized products instead of truncating silently.
     """
     part.scope.authorize("layout")
@@ -136,6 +139,10 @@ def candidates(
                 if graph.adjacency and len(graph.components(sites)) > 1:
                     break
                 effort = [u.minutes for u in units if u.minutes is not None]
+                if allow_partial:
+                    partial = set.union(*(pools[u.key] for u in units))
+                    choices.append((*sorted(partial), None))
+                    continue
                 eligible = set.intersection(*(pools[u.key] for u in units))
                 choices.append(
                     (
@@ -169,7 +176,7 @@ def candidates(
                     Layout(graph, tuple(sorted(membership.items())), staff, gaps, changed)
                 )
             fewest = min(len(x.gaps) for x in staffings)
-            results.extend(x for x in staffings if len(x.gaps) == fewest)
+            results.extend(x for x in staffings if allow_partial or len(x.gaps) == fewest)
     return tuple(
         sorted(results, key=lambda x: (len(x.gaps), len(x.changes), x.membership, x.staff))
     )

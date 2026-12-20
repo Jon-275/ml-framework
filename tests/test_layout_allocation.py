@@ -56,3 +56,26 @@ def test_range_and_locks() -> None:
         candidates(part, graph, {}, counts=(2,))
     with pytest.raises(ValueError):
         candidates(part, graph, pools("S02"), counts=(0,))
+
+
+def test_partial_supply_and_stale_graph() -> None:
+    part = snapshot("S03")
+    graph = build_units(part, adjacency=adjacency("S03"))
+    assert all(layout.gaps for layout in candidates(part, graph, pools("S03"), counts=(2,)))
+    partial = candidates(part, graph, pools("S03"), counts=(2,), allow_partial=True)
+    assert any(
+        layout.accounts == {"A": "T0", "B": "T1", "C": "T1", "D": "T1"}
+        and layout.staff == (("T0", "X"), ("T1", "Y"))
+        for layout in partial
+    )
+    with pytest.raises(ValueError, match="stale graph"):
+        candidates(snapshot("S02"), graph, pools("S02"), counts=(2,))
+
+
+def test_missing_waiver_and_fixed_scope() -> None:
+    part = snapshot("S05")
+    graph = build_units(part, adjacency=adjacency("S05"))
+    assert all(x.gaps for x in candidates(part, graph, pools("S05"), counts=(3,)))
+    fixed = part.model_copy(update={"scope": part.scope.model_copy(update={"mode": "fixed"})})
+    with pytest.raises(ValueError, match="locked"):
+        candidates(fixed, graph, pools("S05"), counts=(3,))

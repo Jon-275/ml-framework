@@ -50,3 +50,27 @@ def test_shared_capacity() -> None:
     for bad in ((*allocations, allocations[0]), (("T0", "X", 180), *allocations[1:])):
         with pytest.raises(ValueError):
             summarize(part, rows, bad)
+
+
+def test_matrix_never_imputes_a_missing_leg() -> None:
+    from examples.allocation.balance import Travel
+    from tests.test_inputs_allocation import TICK
+    from tests.test_scope_allocation import END, NOW
+
+    part = snapshot("S01")
+    matrix = Travel(
+        source="synthetic",
+        revision="1",
+        available=NOW,
+        start=NOW,
+        end=END,
+        entries=(("A", "X", 8),),
+    )
+    rows = (("A", "T0", "X"), ("B", "T1", "Y"), ("C", None, None))
+    allocation = (("T0", "X", 60), ("T1", "Y", 60))
+    report = summarize(part, rows, allocation, travel=matrix)
+    assert tuple(r.travel for r in report.sellers.rows) == (8, None)
+    with pytest.raises(ValueError):
+        summarize(
+            part, rows, allocation, travel=matrix.model_copy(update={"available": NOW + TICK})
+        )
