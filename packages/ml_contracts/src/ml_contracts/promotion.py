@@ -36,7 +36,17 @@ from pydantic import (
     model_validator,
 )
 
-from .base import ContractBase, Digest, Identifier, PositiveInt, SafeValueError, Task
+from .base import (
+    Contract,
+    ContractBase,
+    Digest,
+    Identifier,
+    NonEmpty,
+    PositiveInt,
+    SafeValueError,
+    Task,
+    distinct,
+)
 from .forecast_evidence import ForecastEvaluationRecord
 
 #: Every metric an evaluation can carry.
@@ -158,6 +168,36 @@ class PromotionPolicy(ContractBase):
                 raise SafeValueError("regression is compared by mae and forecasting by mase")
         if self.direction != METRIC_DIRECTION[self.metric]:
             raise SafeValueError("metric and direction must match task")
+        return self
+
+
+ForecastDependence = Literal["independent", "unknown", "common_shock", "cross_series"]
+
+
+class ForecastSupportRule(Contract):
+    """Immutable opt-in for one model and validation design, before training."""
+
+    kind: Literal["forecast-support"] = "forecast-support"
+    policy: PromotionPolicy
+    forecast_digest: Digest
+    dataset_digest: Digest
+    backtest_digest: Digest
+    series: Annotated[tuple[NonEmpty, ...], Field(min_length=1)]
+    min_series: Annotated[int, Field(ge=2)]
+    dependence: ForecastDependence
+
+    @model_validator(mode="after")
+    def check(self) -> Self:
+        """Only an automatic forecast policy can use the paired review."""
+        if (self.policy.task, self.policy.mode, self.policy.schema_version) != (
+            "forecasting",
+            "automatic",
+            "0.2.0",
+        ):
+            raise ValueError("forecast support requires an automatic forecast policy")
+        distinct(self.series, "series")
+        if any(s.strip() != s for s in self.series):
+            raise ValueError("invalid series ID")
         return self
 
 

@@ -41,7 +41,12 @@ def test_qualification_across_installs_and_restarts(
         return child.stdout
 
     def install(
-        case: str, version: str = "1.0", literal: int = 0, setting: int = 0, sibling: int = 0
+        case: str,
+        version: str = "1.0",
+        literal: int = 0,
+        setting: int = 0,
+        sibling: int = 0,
+        default: int = 5,
     ) -> Path:
         """Build only the local estimator and share the locked framework dependencies."""
         project = tmp_path / case
@@ -52,6 +57,8 @@ def test_qualification_across_installs_and_restarts(
         )
         code = (FIXTURE / "trial_estimator.py").read_text()
         code = code.replace("SHIFT = 0.0", f"SHIFT = {setting}.0")
+        assert code.count("offset: float = 5.0") == 1
+        code = code.replace("offset: float = 5.0", f"offset: float = {default}.0")
         helper = (FIXTURE / "trial_settings.py").read_text()
         (project / "trial_settings.py").write_text(
             helper.replace("SHIFT = 0.0", f"SHIFT = {sibling}.0")
@@ -107,4 +114,38 @@ def test_qualification_across_installs_and_restarts(
     assert len({r["predictions"] for r in (*variants, changed)}) == 5
     assert len({r["panel"] for r in (*variants, changed)}) == 1
     assert probe(install("incompatible", version="2.0"), "incompatible") == {"version": "refused"}
+    default_change = probe(install("changed-default", default=23), "default")
+    assert default_change["class"] != baseline["class"]
+    assert default_change["runtime"] != baseline["runtime"]
+    assert default_change["predictions"] == baseline["predictions"]
+    assert probe(original, "replay") == baseline
+
+    # This is a disposable provider wheel. Keep the original environment intact.
+    removed = install("removed")
+    run(
+        workspace,
+        uv,
+        "--no-config",
+        "--offline",
+        "pip",
+        "uninstall",
+        "--python",
+        removed,
+        "trial-estimator",
+    )
+    missing = run(
+        workspace,
+        removed,
+        "-IB",
+        "-c",
+        """from ml_framework.estimator_providers import Provider,register_provider
+try:
+    register_provider(Provider("trial-shift","regression","trial-estimator","1.0","trial_estimator:Shift"))
+except ValueError as error:
+    print(error)
+else:
+    raise AssertionError("missing provider was accepted")
+""",
+    )
+    assert "missing or changed" in missing and "Inspect the environment" in missing
     assert probe(original, "replay") == baseline
