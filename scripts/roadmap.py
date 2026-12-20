@@ -252,24 +252,244 @@ def show_enhancements(tasks: list[Row], milestones: list[Row]) -> None:
             print(t["id"], t["state"], t["assignee"], t["hold"])
 
 
+def next_generation() -> tuple[list[Row], list[Row], list[Row]]:
+    """Validate every table before rendering any part of a local plan."""
+    root = ROOT / "next-generation"
+    milestones = read("milestones", "id title count", root=root)
+    prs = read("prs", "id release branch weight tier title purpose rollback", root=root)
+    tasks = read(
+        "tasks",
+        "id pr priority owner low high depends files commit current approach first acceptance proof status",
+        "evidence hold assignee target",
+        root=root,
+    )
+    scope = "X01 R01 X02 X03 X04 R02 X05 X06 X07 R03 GTM-01 GTM-02 GTM-03 GTM-04 GTM-05 R04"
+    require([m["id"] for m in milestones] == scope.split(), "milestone scope")
+    validate_scope(milestones, tasks)
+    scenarios = read(
+        "scenarios", "id task baseline constraints objective exceptions owners rollback", root=root
+    )
+    index = {t["id"]: t for t in tasks}
+    require([s["id"] for s in scenarios] == [f"S{i:02}" for i in range(1, 17)], "scenarios scope")
+    for s in scenarios:
+        require(s["task"] in index and s["task"].startswith("GTM-"), s["id"] + " task")
+    require([m["count"] for m in milestones[-6:-1]] == list("45545"), "GTM scope")
+    resolve_dependencies(tasks)
+    require(
+        {"X01a", "X01b", "X01c"} <= set(index["GTM-01a"]["depends"].split()), "planning controls"
+    )
+    # Refuse a detached downstream branch even if all release sinks still join.
+    ancestors: dict[str, set[str]] = {}
+    graph = {i: t["depends"].split() for i, t in index.items()}
+    for i in TopologicalSorter(graph).static_order():
+        parents = set(graph[i])
+        ancestors[i] = parents.union(*(ancestors[d] for d in parents))
+        if i.startswith("GTM-") and i != "GTM-01a":
+            require("GTM-01a" in ancestors[i], i + " planning intake")
+            if not i.startswith("GTM-01"):
+                gate = "GTM-01d" if i in ("GTM-05a", "GTM-05b") else "GTM-05a"
+                require(gate in ancestors[i], i + " planning gate")
+    by_pr = {p["id"]: p for p in prs}
+    require(len(by_pr) == len(prs) == len({p["branch"] for p in prs}), "duplicate PR")
+    require(set(by_pr) == {t["pr"] for t in tasks}, "PR scope")
+    versions = ["1.1.1", "1.2.0", "1.3.0", "1.4.0"]
+    order = [p["release"] for p in prs]
+    require(sorted(set(order)) == versions and order == sorted(order), "release scope")
+    earlier: set[str] = set()
+    for n, p in enumerate(prs, 2):
+        where = f"prs row {n}"
+        require(re.fullmatch("[A-Z][A-Z0-9-]*", p["id"]), where + " id")
+        require(re.fullmatch("[a-z]+/[a-z][a-z0-9-]*", p["branch"]), where + " branch")
+        require(
+            re.fullmatch("[1-9][0-9]{0,2}", p["weight"]) and int(p["weight"]) <= 800,
+            where + " size",
+        )
+        require(p["tier"] in ("1", "2", "3"), where + " tier")
+        members = [t for t in tasks if t["pr"] == p["id"]]
+        deps = {index[d]["pr"] for t in members for d in t["depends"].split()} - {p["id"]}
+        require(deps <= earlier, where + " PR order or cycle")
+        require(
+            all(versions.index(by_pr[d]["release"]) <= versions.index(p["release"]) for d in deps),
+            where + " later release",
+        )
+        earlier.add(p["id"])
+        p.update(requires=" ".join(sorted(deps)), members=" ".join(t["id"] for t in members))
+        for t in members:
+            where = "tasks " + t["id"]
+            require(t["proof"] != "pilot" and int(t["low"]) > 0, where + " local estimate")
+            for field in ("owner", "assignee"):
+                require(
+                    not t[field] or re.fullmatch("[A-Za-z][A-Za-z0-9_-]*", t[field]),
+                    where + " " + field,
+                )
+            paths = t["files"].split()
+            require(
+                paths
+                and all(
+                    re.fullmatch(r"[a-zA-Z0-9_][-a-zA-Z0-9_.]*(/[a-zA-Z0-9_][-a-zA-Z0-9_.]*)*", f)
+                    for f in paths
+                ),
+                where + " files",
+            )
+            require(
+                re.fullmatch("(fix|test|feat|docs|build|refactor): .+", t["commit"]),
+                where + " commit",
+            )
+            require(
+                t["first"] != t["acceptance"]
+                and all(len(t[k].split()) >= 2 for k in ("first", "acceptance")),
+                where + " test",
+            )
+            require(".." not in t["evidence"], where + " evidence")
+            t.update(
+                title=t["commit"],
+                branch=p["branch"],
+                release=p["release"],
+                tier=p["tier"],
+                rollback=p["rollback"],
+                record=f"work/next/{t['id']}/",
+                requires=p["requires"],
+            )
+    for m in milestones:
+        m.update(summarize([t for t in tasks if t["id"][:-1] == m["id"]]))
+    used = {d for t in tasks for d in t["depends"].split()}
+    for n, v in enumerate(versions, 1):
+        group = [t for t in tasks if t["release"] == v]
+        internal = {d for t in group for d in t["depends"].split()}
+        last = f"R0{n}b"
+        require(
+            last in index and index[last]["depends"].split() == [f"R0{n}a"], v + " qualification"
+        )
+        require({t["id"] for t in group} - internal == {last}, v + " unqualified tasks")
+        require(n == 4 or last in graph.get(f"R0{n + 1}a", []), v + " release order")
+    require(set(index) - used == {"R04b"}, "final gate")
+    busy: list[Row] = []
+    for t in tasks:
+        if t["status"] in ("Active", "Review"):
+            require(available(t, busy), "conflicting writers")
+            busy.append(t)
+    return tasks, milestones, prs
+
+
+def available(task: Row, busy: list[Row]) -> bool:
+    """Protect the branch, role, operator and overlapping Mac paths."""
+    for other in busy:
+        if any(
+            task[k] and task[k].casefold() == other[k].casefold()
+            for k in ("pr", "owner", "assignee")
+        ):
+            return False
+        for left in task["files"].casefold().split():
+            for right in other["files"].casefold().split():
+                if (left + "/").startswith(right + "/") or (right + "/").startswith(left + "/"):
+                    return False
+    return True
+
+
+def dispatch(tasks: list[Row], slots: int, key: str) -> tuple[int, list[str]]:
+    """List schedule in register order within priority, keeping live claims first."""
+    running: dict[str, int] = {}
+    pending = sorted(
+        (t for t in tasks if t["status"] != "Done"),
+        key=lambda t: (t["status"] not in ("Active", "Review"), t["priority"]),
+    )
+    batch: list[str] = []
+    now = 0
+    while pending:
+        waiting = {t["id"] for t in pending}
+        busy = [t for t in pending if t["id"] in running]
+        for t in pending:
+            if len(busy) >= slots:
+                break
+            if (
+                t["status"] != "Held"
+                and not waiting.intersection(t["depends"].split())
+                and available(t, busy)
+            ):
+                running[t["id"]] = now + int(t[key])
+                busy.append(t)
+                if not now and t["status"] == "Planned":
+                    batch.append(t["id"])
+        if not running:
+            return -1, batch
+        now = min(running.values())
+        finished = {i for i, end in running.items() if end == now}
+        pending = [t for t in pending if t["id"] not in finished]
+        for i in finished:
+            del running[i]
+    return now, batch
+
+
+def show_next(tasks: list[Row], milestones: list[Row], prs: list[Row]) -> None:
+    """Separate engineering work, readiness for local review and dependency floors."""
+    total = summarize(tasks)
+    print(f"{total['progress']} done · {total['effort']} person-days open")
+    for m in milestones:
+        print(m["id"], m["progress"], m["effort"], m["title"])
+    for t in tasks:
+        if t["state"] not in ("Done", "Ready"):
+            print(t["id"], t["state"], t["owner"], t["assignee"], t["waiting"], t["hold"])
+    incomplete = {t["pr"] for t in tasks if t["status"] != "Done"}
+    for p in prs:
+        if incomplete.intersection(p["requires"].split()):
+            incomplete.add(p["id"])
+    for group in ("pr", "release"):
+        for code in dict.fromkeys(p["id" if group == "pr" else group] for p in prs):
+            rows = [t for t in tasks if t[group] == code]
+            left = [t["id"] for t in rows if t["status"] != "Done"]
+            if group == "pr":
+                p = next(p for p in prs if p["id"] == code)
+                left.extend(sorted(incomplete.intersection(p["requires"].split())))
+            state = "waiting " + " ".join(left) if left else "ready for local review"
+            print(group, code, state)
+            if group == "pr":
+                print(" ", p["branch"], p["members"], "after", p["requires"] or "base")
+    remaining = {t["id"]: t for t in tasks if t["status"] != "Done"}
+    for key in ("low", "high"):
+        paths: dict[str, tuple[int, list[str]]] = {}
+        graph = {i: set(t["waiting"].split()) for i, t in remaining.items()}
+        for i in TopologicalSorter(graph).static_order():
+            days, path = max((paths[d] for d in graph[i]), default=(0, []))
+            paths[i] = (days + int(remaining[i][key]), path + [i])
+        days, path = max(paths.values(), default=(0, []))
+        print(key, "critical", days, *path)
+        for slots in (1, 2, 4):
+            elapsed, _ = dispatch(tasks, slots, key)
+            print(key, slots, "lanes", elapsed if elapsed >= 0 else "held")
+
+
 def main() -> None:
     """Render a validated snapshot without interpreting user-supplied values."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--enhancements", action="store_true", help="use the local post-1.0 plan")
+    register = parser.add_mutually_exclusive_group()
+    register.add_argument("--next", action="store_true", help="use the post-1.1 plan")
+    register.add_argument("--enhancements", action="store_true", help="use the local post-1.0 plan")
     modes = parser.add_mutually_exclusive_group()
     for mode in ("check", "ready", "batch"):
         modes.add_argument("--" + mode, action="store_true")
     modes.add_argument("--task", metavar="ID")
     args = parser.parse_args()
-    if args.batch and not args.enhancements:
+    if args.next:
+        tasks, groups, prs = next_generation()
+        if args.batch:
+            _, batch = dispatch(
+                tasks, max(4, len([t for t in tasks if t["status"] in ("Active", "Review")])), "low"
+            )
+            print(" ".join(batch) or "No available tasks.")
+            return
+        if not (args.task is not None or args.check or args.ready):
+            show_next(tasks, groups, prs)
+            return
+    elif args.batch and not args.enhancements:
         parser.error("--batch requires --enhancements")
-    tasks, groups = enhancements() if args.enhancements else load()
+    else:
+        tasks, groups = enhancements() if args.enhancements else load()
     if args.task is not None:
         selected = [t for t in tasks if t["id"] == args.task]
         require(selected, "unknown task")
         for key, value in selected[0].items():
             print(f"{key:12} {value or '—'}")
-    elif args.enhancements and (args.ready or args.batch):
+    elif (args.enhancements or args.next) and (args.ready or args.batch):
         show_queue(tasks, args.batch)
     elif args.ready:
         for t in sorted(tasks, key=lambda t: (VERSIONS.index(t["version"]), t["priority"])):

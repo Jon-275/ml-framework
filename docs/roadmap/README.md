@@ -1,6 +1,8 @@
 # ML Framework execution roadmap
 
-For work after 1.0, use the [enhancement roadmap](enhancements/README.md).
+Plan work after 1.1 with the [next-generation roadmap](next-generation/README.md).
+For current installation use the [stable guide](enhancements/stable.md).
+The [enhancement roadmap](enhancements/README.md) records the 1.1 work.
 The original registers below preserve the 1.0 scope, evidence and publication history.
 
 The goal for 1.0 is a local Python engine that three independent teams can install, use and audit.
@@ -68,11 +70,10 @@ upgrade, rollback and recovery for M28c and M24c. See the
 [1.0 decision](stable.md) for the subsequent release-scope waiver, operating
 policy and independent checks. Production use and publication require separate decisions.
 
-## Current decisions
+## Historical decisions for 1.0
 
-1. **Use the [1.0.0 release](https://github.com/Jon-275/ml-framework/releases/tag/v1.0.0).**
-   Check the [support and recovery policy](stable.md) before installation. The release
-   includes the [scheduler and comparison work](0.1.2.md) and eight later stages.
+1. **Version 1.0.0 is retired.** Its [support and recovery policy](stable.md) records
+   the original scope. The release included the [scheduler and comparison work](0.1.2.md) and eight later stages.
 2. **Keep GTM pinned.** The [independent budget replay](pilots.md) and
    [consumer upgrade rehearsal](upgrade.md) passed locally. GTM needs a separate
    dependency update. Check the [supported interfaces](interfaces.md) and
