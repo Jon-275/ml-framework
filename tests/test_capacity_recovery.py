@@ -83,3 +83,18 @@ def test_recorded_recovery_has_no_lost_generation() -> None:
     ):
         with pytest.raises(ValueError):
             recovery_summary([{**records[0], field: replacement}, *records[1:]])
+
+
+def test_failed_checkpoint_requires_stopped_writer(tmp_path: Path) -> None:
+    """A held snapshot delays checkpoint, then only committed effects survive."""
+    import sqlite3
+    from contextlib import closing
+
+    db = tmp_path / "control.sqlite"
+    result = drill.checkpoint_drill(db)
+    assert result.wait_ms > 0 and result.blocked and result.committed == ("accepted",)
+    with closing(sqlite3.connect(db)) as reader:
+        assert reader.execute("PRAGMA quick_check").fetchone() == ("ok",)
+        assert reader.execute("SELECT * FROM checkpoint_probe").fetchall() == [("accepted",)]
+    with pytest.raises(ValueError, match="existing"):
+        drill.checkpoint_drill(db)

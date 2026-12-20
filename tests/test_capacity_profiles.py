@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from itertools import islice
+from pathlib import Path
 
 import pytest
 from examples import capacity_profiles as profiles
@@ -113,3 +114,24 @@ def test_repeated_fixture_retains_legacy_sampling() -> None:
     assert sum(member.entity == "u0" for member in plan.population) == 2500
     assert (plan.seed, plan.draws, plan.required_groups) == (7, 1000, ("g0", "g1"))
     assert {value for _, value in features} == set(range(47))
+
+
+def test_storage_bindings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from examples.capacity_stages import storage_sample, verified_read
+
+    order = list(profiles.trials("storage"))
+    assert len(order) == 3 * 3 * 2 * 2 * 4
+    assert [entry[-1] for entry in order[:4]] == [entry[-1] for entry in order[48:52]][::-1]
+    monkeypatch.setattr(profiles, "SIZES", (100,))
+    controls = set()
+    for mode in ("csv", "sqlite", "duckdb", "parquet"):
+        folder = tmp_path / mode
+        folder.mkdir()
+        sample = storage_sample(folder, 100, "gtm", 4, mode)
+        assert sample.edges > 0 and sample.durable_bytes > 0 and sample.evaluated == 20
+        controls.add((sample.source, sample.digest, sample.edges))
+        original = folder / "source.csv"
+        original.write_bytes(original.read_bytes().replace(b"0,", b"1,", 1))
+        with pytest.raises(ValueError, match="revision"):
+            verified_read(folder, mode, sample.source)
+    assert len(controls) == 1
