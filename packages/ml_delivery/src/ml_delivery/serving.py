@@ -9,7 +9,7 @@ from typing import Literal, cast
 import pandas as pd
 from ml_adapters import authority
 from ml_adapters.artifacts import ArtifactStore
-from ml_adapters.control import coordinator_lock, model_job_lock
+from ml_adapters.control import SAVED_RUN, coordinator_lock, model_job_lock
 from ml_adapters.predictions import PredictionStore
 from ml_adapters.registry import ActiveModel, Release, ReleaseRegistry
 from ml_adapters.serving_forecasts import ServingForecastStore, serving_digest
@@ -151,13 +151,18 @@ def score_with_detail(
                 as_of = manifest.reference.as_of
                 origin = origin if origin is not None else pd.Timestamp(as_of)
                 grid = _forecast_request(workspace, release, frame, as_of, origin)
+            active_bytes = pin[1] if pin else active.model_dump_json()
             if not pin:
                 if conn.execute("SELECT 1 FROM runs WHERE run_id=?", [run_id]).fetchone():
                     raise ValueError("run ID already binds another job or lost its scoring pin")
                 conn.execute(
                     "INSERT INTO scoring_pins VALUES (?,?,?)",
-                    [run_id, input_binding, active.model_dump_json()],
+                    [run_id, input_binding, active_bytes],
                 )
+                if conn.execute(
+                    "SELECT input_binding,active_json FROM scoring_pins WHERE run_id=?", [run_id]
+                ).fetchmany(2) != [(input_binding, active_bytes)]:
+                    raise ValueError("missing or changed scoring pin")
         runtime = forecast_runtime_digest() if task == "forecasting" else runtime_digest()
         binding = canonical_digest(
             {"input": input_binding, "active": active.digest(), "runtime": runtime}
@@ -236,6 +241,11 @@ def score_with_detail(
             return ScoreReceipt(result=result, detail=detail, detail_digest=detail.digest())
 
         if attempt.cached_json is not None:
+            with journal._connect() as conn:
+                if conn.execute(SAVED_RUN, [run_id]).fetchmany(2) != [
+                    (run_id, binding, attempt.attempt, attempt.cached_json)
+                ]:
+                    raise ValueError("inconsistent completed scoring attempt")
             if legacy:
                 cached = ScoreReceipt(
                     result=ActiveScoreResult.model_validate_json(attempt.cached_json), detail=None
@@ -285,5 +295,7 @@ def score_with_detail(
         except BaseException as error:
             journal.fail(run_id, attempt.attempt, withheld_error(error))
             raise
-        journal.finish(run_id, attempt.attempt, payload)
+        journal.finish(
+            run_id, attempt.attempt, payload, scoring=(binding, input_binding, active_bytes)
+        )
         return saved

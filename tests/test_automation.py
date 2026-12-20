@@ -417,11 +417,18 @@ def test_interrupted_active_batch_keeps_pin_after_activation_changes(
     first = promote_run(tmp_path, weak, policy, "weak")
     original = RunJournal.finish
 
-    def interrupted(self: RunJournal, run_id: str, attempt: int, result_json: str) -> None:
+    def interrupted(
+        self: RunJournal,
+        run_id: str,
+        attempt: int,
+        result_json: str,
+        *,
+        scoring: tuple[str, str, str] | None = None,
+    ) -> None:
         """Record completions as usual, except the pending batch's, which is interrupted."""
         if run_id == "pending-score":
             raise RuntimeError("injected batch completion interruption")
-        original(self, run_id, attempt, result_json)
+        original(self, run_id, attempt, result_json, scoring=scoring)
 
     monkeypatch.setattr(RunJournal, "finish", interrupted)
     with pytest.raises(RuntimeError, match="batch completion"):
