@@ -290,8 +290,12 @@ Even if `decision.status` is eligible, insufficient support leaves the
 incumbent unchanged. A scheduled comparison may complete without switching.
 Support grants no enrolled authority or reserved review.
 
-Earlier receipts keep their original bytes and unknown support. Replay them
-by original operation ID. Use a fresh run for a new comparison. Rollback
+Earlier receipts keep their original bytes and unknown support. Use
+`ReleaseRegistry.receipt` with the original operation ID and binding for
+historical readback. Calling `promote_run` also checks the runtime. After an
+upgrade that check can refuse the same operation. Inspect the original backup
+with its matching software in isolation. Use a fresh run ID and operation ID
+for a new comparison. Rollback
 requires a predecessor approved under the same rule. On mismatch suspend
 the schedule, restore verified evidence and retry the original operation.
 Do not resume an older writer or lower the rule to clear a refusal.
