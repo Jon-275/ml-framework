@@ -5,8 +5,8 @@ simplify maintenance without changing the meaning of past work. It starts from
 the 1.0.0 packages at `ef80989` and the publication record at `31461ca`.
 The [original register](../README.md) remains the history of that release.
 
-For the stable packages, use the [1.1.0 installation and recovery guide](stable.md).
-It covers the same one-operator scope and uses a separate version and manifest.
+Use the [current installation guide](../releases/stable.md) for new installations.
+The [1.1.0 installation and recovery guide](stable.md) preserves the earlier procedure.
 
 ## Local candidate result
 

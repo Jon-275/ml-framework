@@ -12,7 +12,7 @@
 Use the [1.x interface guide](roadmap/interfaces.md) for supported calls.
 Version 1.1.0 adds recovery by plan ID. Keep the
 [1.0.0 packages and verification record](roadmap/stable.md) together when
-reading that release. Use a disposable copy for an [upgrade rehearsal](roadmap/upgrade.md).
+reading that release. Use a disposable copy for an [upgrade rehearsal](roadmap/releases/stable.md#upgrade-and-recover).
 
 ## Set up the synthetic examples
 
@@ -148,7 +148,7 @@ See [historical evidence and replay](history.md#check-a-replay).
 
 ## Score eight new accounts
 
-Use the development checkout with projected scoring support. For version 1.1.0,
+Use the 1.4.0 checkout for projected scoring. For 1.1.0,
 keep the complete declared schema. The [worked example](../examples/score_batch.py)
 uses a synthetic classifier. Start with a path that does not exist.
 
@@ -178,12 +178,11 @@ comparison](#compare-two-sets-of-predictions) with mature outcomes for that.
 
 ## Check fresh installations
 
-Read the [local integrity patch record](roadmap/releases/1.1.1.md) for candidate checks and migration risks.
-
-For 1.1.0, follow the [installation and guide checks](roadmap/enhancements/stable.md)
-for all five paths. See [the verification record](roadmap/enhancements/evidence.md)
-for tested revisions and [the interface guide](roadmap/interfaces.md#find-the-test-for-a-changed-call)
-for the tests behind each call.
+Follow the [1.4.0 installation guide](roadmap/releases/stable.md) for
+the five packages and the [qualification record](roadmap/releases/1.4.0.md)
+for installed profiles and upgrade checks. The
+[interface guide](roadmap/interfaces.md#find-the-test-for-a-changed-call)
+lists the tests behind each call.
 
 For just the two engine examples and the profiling commands, reuse the `inspection.json` printed by
 `.venv/bin/python scripts/verify_install.py` for the same revision.

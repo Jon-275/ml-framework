@@ -2,10 +2,11 @@
 
 ## Scope
 
-This is a local integration description for a reviewed stack from
-`80e5716`. Start with planning commit `c6322cb`. The active published
-installation remains 1.1.0. Keep release designation, remote publication,
-consumer adoption and any production changes separate.
+This review records the local qualification from `80e5716` and planning
+commit `c6322cb`. It predates publication. The owner subsequently approved
+one PR per qualified release with the `large-pr-approved` exception.
+See the [verified releases](../releases/stable.md#verified-releases) for the
+actual grouping and [current installation](../releases/stable.md) for 1.4.0.
 
 The [implementation register](tasks.csv) identifies the proof for each
 task. Use [the planned stack](prs.csv) for the original order and rollback

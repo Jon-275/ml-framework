@@ -75,11 +75,12 @@ on local files and databases. Plan for one modeling job at a time.
 
 ## Verify and distribute
 
-[Install and verify ML Framework 1.1.0](docs/roadmap/enhancements/stable.md).
+[Install and verify ML Framework 1.4.0](docs/roadmap/releases/stable.md).
 Use the five packages together. The [1.x support and recovery policy](docs/roadmap/stable.md)
 covers one trusted local operator.
 
-Read the [local integrity patch record](docs/roadmap/releases/1.1.1.md) for candidate checks and migration risks.
+To [construct territories and assign accounts](docs/allocation.md), run the
+example from the matching source checkout. It uses a disposable local receiver.
 
 ```sh
 uv run --locked python -m pytest -q -m 'not network'
