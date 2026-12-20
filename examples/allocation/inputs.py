@@ -1,9 +1,9 @@
 """Freeze complete per-slice facts. Amounts and minutes are integer slice totals."""
 
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
 from ml_contracts.base import Contract, distinct
-from pydantic import Field
+from pydantic import ConfigDict, Field, model_validator
 from pydantic import NonNegativeInt as Count
 
 from .scope import Interval, Key, Scope, Time
@@ -117,11 +117,25 @@ class Control(Interval):
 class Slice(Contract):
     """Read-only input for both controls and alternatives."""
 
+    model_config = ConfigDict(hide_input_in_errors=True)
     scope: Scope
     control: Control
     accounts: tuple[Account, ...]
     sellers: tuple[Seller, ...]
     territories: tuple[Territory, ...]
+
+    @model_validator(mode="after")
+    def validate_snapshot(self) -> Self:
+        """Enforce the same checks on deserialized and newly frozen slices."""
+        c = self.control
+        if c.start < self.scope.start or c.end > self.scope.end:
+            raise ValueError("slice outside decision")
+        facts = (*self.accounts, *self.sellers, *self.territories)
+        _sources(self.scope, facts)
+        if any(f.start > c.start or f.end < c.end for f in facts):
+            raise ValueError("inactive or unsliced fact")
+        _check(self)
+        return self
 
     @property
     def unknowns(self) -> tuple[tuple[str, str], ...]:
@@ -213,16 +227,8 @@ def _check(part: Slice) -> None:
         raise ValueError("amount or minute control mismatch")
 
 
-def freeze(
-    scope: Scope, facts: tuple[Fact, ...], controls: tuple[Control, ...]
-) -> tuple[Slice, ...]:
-    """Require a complete set of contiguous controls, split at every fact boundary."""
-    scope = Scope.model_validate(scope)
-    periods = sorted((Control.model_validate(c) for c in controls), key=lambda c: c.start)
-    edges = [scope.start, *(c.end for c in periods)]
-    if edges[-1] != scope.end or edges[:-1] != [c.start for c in periods]:
-        raise ValueError("incomplete controls")
-    checked = sorted((type(f).model_validate(f) for f in facts), key=lambda f: f.key)
+def _sources(scope: Scope, checked: tuple[Fact, ...]) -> None:
+    """Reject collisions and facts not available when the decision was made."""
     sources: dict[tuple[str, str, str], str] = {}
     for f in checked:
         identity = (type(f).__name__, f.source, f.source_key)
@@ -234,6 +240,20 @@ def freeze(
             and not f.scheduled
         ):
             raise ValueError("unknown or unscheduled revision")
+
+
+def freeze(
+    scope: Scope, facts: tuple[Fact, ...], controls: tuple[Control, ...]
+) -> tuple[Slice, ...]:
+    """Require a complete set of contiguous controls, split at every fact boundary."""
+    scope = Scope.model_validate(scope)
+    periods = sorted((Control.model_validate(c) for c in controls), key=lambda c: c.start)
+    edges = [scope.start, *(c.end for c in periods)]
+    if edges[-1] != scope.end or edges[:-1] != [c.start for c in periods]:
+        raise ValueError("incomplete controls")
+    checked = sorted((type(f).model_validate(f) for f in facts), key=lambda f: f.key)
+    _sources(scope, tuple(checked))
+    for f in checked:
         if (
             max(scope.start, f.start) not in edges
             or min(scope.end, f.end) not in edges
@@ -251,6 +271,5 @@ def freeze(
             sellers=tuple(x for x in active if isinstance(x, Seller)),
             territories=tuple(t for t in active if isinstance(t, Territory)),
         )
-        _check(part)
         result.append(part)
     return tuple(result)
