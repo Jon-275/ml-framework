@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from typing import Any
 
 from ml_contracts.sqlite import connect_sqlite
 from pydantic import TypeAdapter
@@ -90,6 +91,65 @@ def _target(draft: bytes) -> bytes:
         raise ValueError("invalid ownership draft") from None
 
 
+def _binding(
+    db: sqlite3.Connection, key: str, fields: tuple[object, ...], *, create: bool = False
+) -> None:
+    """Retain the exact reviewed identity separately from the operational copies.
+
+    The empty key is reserved for initialization. Explicit null records the
+    absence of a draft and cannot match a later backfill, even for equal owners.
+    """
+    fingerprint = _digest(
+        _serialize(
+            tuple(
+                {"bytes": _digest(value)} if isinstance(value, bytes) else value for value in fields
+            )
+        )
+    )
+    if create:
+        db.execute("INSERT INTO bindings VALUES (?,?)", (key, fingerprint))
+    if db.execute("SELECT fingerprint FROM bindings WHERE proposal=?", (key,)).fetchone() != (
+        fingerprint,
+    ):
+        raise ValueError("inconsistent history or stale approval")
+
+
+def _origin(db: sqlite3.Connection) -> None:
+    """Verify the initial ledger and the policy it was created under."""
+    if not db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='bindings'"
+    ).fetchone():
+        raise ValueError("unverified receiver schema; create a fresh simulation")
+    rows = db.execute("""SELECT l.revision,l.owners,l.draft,p.authority,p.boundary
+                       FROM ledger l CROSS JOIN policy p WHERE l.generation=0""").fetchall()
+    if len(rows) != 1:
+        raise ValueError("inconsistent history")
+    _binding(db, "", rows[0])
+    _, owners, draft, _, _ = rows[0]
+    if draft is not None and _target(draft) != owners:
+        raise ValueError("inconsistent history: initial assignments")
+
+
+def _approved(db: sqlite3.Connection, proposal: str) -> tuple[Any, ...]:
+    """Recheck the approved diff and restore only its exact operation predecessor."""
+    row = db.execute("SELECT * FROM approvals WHERE proposal=?", (_key(proposal),)).fetchone()
+    if not row:
+        raise ValueError("missing approval")
+    _binding(db, proposal, row)
+    _, version, _, target, data, _, inverse, _, _ = row
+    if _target(data) != target:
+        raise ValueError("stale approval target")
+    if inverse is not None:
+        predecessor = db.execute(
+            """SELECT r.operation,b.owners,b.draft FROM receipts r
+                   JOIN ledger b ON b.generation=r.generation-1 WHERE r.generation=?""",
+            (version,),
+        ).fetchone()
+        if predecessor != (inverse, target, data):
+            raise ValueError("inconsistent history: inverse differs from predecessor")
+    return tuple(row)
+
+
 def _state(db: sqlite3.Connection) -> State:
     """Resolve ownership under the same lock as the next append."""
     row = db.execute(
@@ -133,11 +193,13 @@ def _receipt(db: sqlite3.Connection, operation: str) -> Receipt | None:
         or row[18] != row[19]
     ):
         raise ValueError("inconsistent history")
+    _approved(db, row[1])
     return Receipt(*row[:5])
 
 
 def _history(db: sqlite3.Connection) -> tuple[Receipt, ...]:
     """Require the complete chain, including the original ledger and no orphan audit rows."""
+    _origin(db)
     generations = [
         row[0] for row in db.execute("SELECT generation FROM ledger ORDER BY generation")
     ]
@@ -212,6 +274,9 @@ class Receiver:
         self.file.touch(mode=0o600, exist_ok=False)
         with self._transaction(creating=True) as db:
             db.execute("CREATE TABLE superseded (prior TEXT PRIMARY KEY, replacement TEXT UNIQUE)")
+            db.execute(
+                "CREATE TABLE bindings (proposal TEXT PRIMARY KEY, fingerprint TEXT NOT NULL)"
+            )
             db.execute("CREATE TABLE policy (authority TEXT, boundary BLOB)")
             db.execute("""CREATE TABLE ledger (generation INTEGER PRIMARY KEY,
                        revision TEXT UNIQUE, owners BLOB, draft BLOB)""")
@@ -222,6 +287,12 @@ class Receiver:
                        digest TEXT,generation INTEGER UNIQUE,inverse_of TEXT)""")
             db.execute("""CREATE TABLE audit(operation TEXT PRIMARY KEY, digest TEXT,authority TEXT,
                        prior_generation INTEGER)""")
+            _binding(
+                db,
+                "",
+                (s.part.scope.baseline, _serialize(old.rows), initial, authority, _boundary(s)),
+                create=True,
+            )
             db.execute("INSERT INTO policy VALUES (?,?)", (authority, _boundary(s)))
             db.execute(
                 "INSERT INTO ledger VALUES (0,?,?,?)",
@@ -285,12 +356,10 @@ class Receiver:
         if not existing:
             self.fault("before-approval")
             db.execute("INSERT INTO approvals VALUES (?,?,?,?,?,?,?,?,?)", expected)
+            _binding(db, proposal, expected, create=True)
             self.fault("after-approval")
-            if (
-                db.execute("SELECT * FROM approvals WHERE proposal=?", (proposal,)).fetchone()
-                != expected
-            ):
-                raise ValueError("approval readback failed")
+        if _approved(db, proposal) != expected:
+            raise ValueError("approval readback failed")
 
     def approve(self, s: Scenario, data: bytes, proposal: str, authority: str) -> None:
         """Approve a complete, verified draft against this exact incumbent."""
@@ -345,12 +414,7 @@ class Receiver:
         """Stage privately and link a complete file without replacing earlier exports."""
         with self._transaction() as db:
             self._active(db, proposal)
-            row = db.execute(
-                "SELECT draft FROM approvals WHERE proposal=?", (_key(proposal),)
-            ).fetchone()
-            if not row:
-                raise ValueError("missing approval")
-            data = row[0]
+            data = _approved(db, proposal)[4]
             final = self._path(proposal)
             with NamedTemporaryFile(dir=self.root) as staged:
                 self.fault("before-stage")
@@ -380,11 +444,7 @@ class Receiver:
                 return old
             self._active(db, proposal)
             current = _state(db)
-            row = db.execute(
-                "SELECT * FROM approvals WHERE proposal=?", (_key(proposal),)
-            ).fetchone()
-            if not row:
-                raise ValueError("missing approval")
+            row = _approved(db, proposal)
             _, expected, before, target, draft, authority, inverse, revision, boundary = row
             if (
                 expected != current.version
