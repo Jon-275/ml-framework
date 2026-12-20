@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from .inputs import Account, Slice
+from .rules import ExceptionGrant, Rule, evaluate
 
 type Row = tuple[str, str | None, str | None]
 
@@ -13,6 +14,7 @@ class Ledger:
 
     inputs: str
     rows: tuple[Row, ...]
+    policy: tuple[tuple[str, str], ...]
 
 
 def _buckets(part: Slice, a: Account) -> list[tuple[str | None, tuple[str, ...]]]:
@@ -30,32 +32,38 @@ def _buckets(part: Slice, a: Account) -> list[tuple[str | None, tuple[str, ...]]
     ]
 
 
-def compare(part: Slice) -> tuple[Ledger, Ledger]:
+def compare(
+    part: Slice, rules: tuple[Rule, ...] = (), grants: tuple[ExceptionGrant, ...] = ()
+) -> tuple[Ledger, Ledger]:
     """Replay prior rows verbatim, then assign by residual minutes with stable ties."""
+    options = evaluate(part, rules, grants)
+    policy = tuple(
+        sorted([(r.key, r.digest()) for r in rules] + [(g.rule, g.digest()) for g in grants])
+    )
     binding = part.digest()
-    prior = Ledger(binding, tuple((a.key, a.prior_territory, a.prior_owner) for a in part.accounts))
+    prior = Ledger(
+        binding, tuple((a.key, a.prior_territory, a.prior_owner) for a in part.accounts), policy
+    )
     remaining = {s.key: s.capacity for s in part.sellers if s.eligible and s.capacity is not None}
     trial: list[Row] = []
     for a in part.accounts:
         book = None
         owner = None
         if (
-            a.key not in part.scope.excluded
+            not options[a.key].excluded
             and a.status not in ("house", "pending", "unknown")
             and a.minutes is not None
         ):
             for territory, staff in _buckets(part, a):
                 choices = [
-                    (-remaining[x], x)
+                    (options[a.key].penalties(x), -remaining[x], x)
                     for x in staff
-                    if x in remaining
-                    and remaining[x] >= a.minutes
-                    and (not a.protected or x == a.prior_owner)
+                    if x in remaining and remaining[x] >= a.minutes and x in options[a.key].allowed
                 ]
                 if choices:
                     book = territory
-                    _, owner = min(choices)
+                    _, _, owner = min(choices)
                     remaining[owner] -= a.minutes
                     break
         trial.append((a.key, book, owner))
-    return prior, Ledger(binding, tuple(trial))
+    return prior, Ledger(binding, tuple(trial), policy)
