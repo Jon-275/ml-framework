@@ -160,3 +160,72 @@ def test_distinct_keys_at_one_instant() -> None:
     assert result.bands[-1].observed_rate == 0
     with pytest.raises(ValueError):
         summarize((first,), (two,), as_of=T + 2 * DAY)
+
+
+def verify_late_labels(
+    baseline: dict[str, float],
+    scores: dict[str, float],
+    actuals: dict[str, int],
+    cutoff: datetime,
+) -> float:
+    """Check one frozen score batch on both sides of two separate cutoff clocks."""
+    from statistics import fmean
+
+    from examples.drift_policy import Revision, assess
+
+    assert scores.keys() == actuals.keys() and len(scores) == 100
+    reference = tuple(
+        Observation(key=k, scored_at=cutoff - 31 * DAY, mature_at=cutoff - DAY, score=p)
+        for k, p in baseline.items()
+    )
+    mature = cutoff + 30 * DAY
+    late = mature + DAY
+    current = tuple(
+        Observation(key=k, scored_at=cutoff, mature_at=mature, score=p) for k, p in scores.items()
+    )
+    labels = tuple(
+        Outcome(
+            key=k,
+            scored_at=cutoff,
+            actual=actuals[k],
+            recorded_at=late if i % 2 else cutoff + DAY,
+        )
+        for i, k in enumerate(sorted(scores))
+    )
+    tick = timedelta(microseconds=1)
+    early = monitor(reference, current, labels, as_of=mature - tick)
+    assert (early.matched, early.missing, early.immature) == (0, 0, 100)
+    assert early.brier is None and all(b.observed_rate is None for b in early.bands)
+    on_time = monitor(reference, current, labels[::-1], as_of=mature)
+    assert (on_time.matched, on_time.missing, on_time.immature) == (50, 50, 0)
+    assert on_time.brier == pytest.approx(
+        fmean((scores[k] - actuals[k]) ** 2 for k in sorted(scores)[::2])
+    )
+    changed = tuple(
+        x.model_copy(update={"actual": 1 - x.actual}) if x.recorded_at == late else x
+        for x in labels
+    )
+    assert on_time == monitor(reference, current, changed, as_of=mature)
+    assert monitor(reference, current, labels, as_of=late - tick).matched == 50
+    complete = monitor(reference, current, labels, as_of=late)
+    assert (complete.matched, complete.missing, complete.immature) == (100, 0, 0)
+    expected = fmean((scores[k] - actuals[k]) ** 2 for k in scores)
+    assert complete.brier == pytest.approx(expected)
+    assert early.total_variation == on_time.total_variation == complete.total_variation
+    assert not any(k in complete.model_dump_json() for k in scores)
+    assert early == monitor(reference, current[::-1], changed, as_of=mature - tick)
+    # Score variation can trigger a private review immediately. The policy requires
+    # every mature label before disclosing the outcome loss for this window.
+    revisions = tuple(Revision.model_validate(x.model_dump()) for x in labels)
+    waiting = assess(reference, current, revisions, as_of=mature - tick)
+    gap = assess(reference, current, revisions, as_of=late - tick)
+    ready = assess(reference, current, revisions[::-1], as_of=late)
+    assert waiting.immature == 100 and not waiting.gap_review and waiting.brier is None
+    assert gap.missing == 50 and gap.gap_review and gap.brier is None
+    assert (
+        ready.first_late == 50 and not ready.gap_review and ready.brier == pytest.approx(expected)
+    )
+    for report in (waiting, gap, ready):
+        assert report.drift == "review" and not report.authorized
+        assert report.variation == pytest.approx(complete.total_variation)
+    return expected
