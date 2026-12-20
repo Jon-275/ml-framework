@@ -178,7 +178,9 @@ def test_caller_cannot_edit_events_to_activate_a_retained_run(tmp_path: Path) ->
         decided_at=d.decided_at,
         gain=gain,
     )
-    assert updated.status == "eligible"
+    assert (updated.status, updated.reason) == ("blocked", "incomparable_evidence")
+    # Simulate a writer forging a favorable verdict as well as the event count.
+    updated = updated.model_copy(update={"status": "eligible", "reason": "better_candidate"})
     active = ActiveModel(
         model_id=model.model_id,
         generation=1,
