@@ -382,3 +382,254 @@ def test_timeout_and_failure_share_the_fenced_retry_budget(
         assert worker.tick(DUE) == []
         trial.now += timedelta(seconds=1)
     assert trial.worker.plan(DUE).items == ()
+
+
+def scheduled_trial(root: Path) -> Trial:
+    trial = Trial(root, "original")
+    trial.worker.register(
+        JobScheduleSpec(
+            schedule_id="demo",
+            starts_at=DUE,
+            timezone="UTC",
+            job=OutboxDrainJob(outbox_path="outbox.db", provider="salesforce"),
+        )
+    )
+    return trial
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "BEFORE UPDATE OF lease_generation ON scheduler_state BEGIN SELECT RAISE(IGNORE); END",
+        "BEFORE INSERT ON occurrence_attempts BEGIN SELECT RAISE(IGNORE); END",
+        "AFTER INSERT ON occurrence_attempts BEGIN UPDATE occurrences SET lease_owner='other'; END",
+        "AFTER INSERT ON occurrence_attempts BEGIN UPDATE occurrence_attempts SET attempt=9; END",
+    ],
+)
+def test_unverified_claim_never_starts_work(tmp_path: Path, fault: str) -> None:
+    trial = scheduled_trial(tmp_path)
+    plan = trial.worker.plan(DUE)
+    with trial.worker.journal._connect() as db:
+        db.execute("CREATE TRIGGER silent " + fault)
+    with pytest.raises(sqlite3.IntegrityError):
+        trial.worker.run_plan(plan)
+    assert not (tmp_path / "receiver.sqlite").exists()
+    reopened = Trial(tmp_path, "next").worker
+    with reopened.journal._connect() as db:
+        assert db.execute("SELECT lease_generation FROM scheduler_state").fetchall() == [(0,)]
+        assert db.execute("SELECT state,attempts FROM occurrences").fetchall() == [("pending", 0)]
+        assert not db.execute("SELECT * FROM occurrence_attempts").fetchall()
+        db.execute("DROP TRIGGER silent")
+    assert reopened.run_plan(plan)[0]["state"] == "succeeded"
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "BEFORE UPDATE ON occurrence_attempts WHEN NEW.state='succeeded' "
+        "BEGIN SELECT RAISE(IGNORE); END",
+        "BEFORE UPDATE ON occurrences WHEN NEW.state='succeeded' BEGIN SELECT RAISE(IGNORE); END",
+        "AFTER UPDATE ON occurrences WHEN NEW.state='succeeded' "
+        "BEGIN UPDATE occurrences SET result='{}'; END",
+        "AFTER UPDATE ON occurrence_attempts WHEN NEW.state='succeeded' "
+        "BEGIN UPDATE occurrence_attempts SET finished_at=NULL; END",
+        "BEFORE INSERT ON notices WHEN json_extract(NEW.payload,'$.event')='completed' "
+        "BEGIN SELECT RAISE(IGNORE); END",
+        "AFTER INSERT ON notices WHEN json_extract(NEW.payload,'$.event')='completed' "
+        "BEGIN UPDATE notices SET payload=json_set(payload,'$.message','other'); END",
+        "AFTER INSERT ON notices WHEN json_extract(NEW.payload,'$.event')='completed' "
+        "BEGIN UPDATE occurrence_attempts SET state='running'; END",
+    ],
+)
+def test_silent_completion_fault_retries_without_false_success(tmp_path: Path, fault: str) -> None:
+    trial = scheduled_trial(tmp_path)
+    with trial.worker.journal._connect() as db:
+        db.execute("CREATE TRIGGER silent " + fault)
+    (failure,) = trial.worker.tick(DUE)
+    assert (failure["state"], failure.get("code")) == ("failed", "record_failed")
+    reopened = Trial(tmp_path, "next")
+    with reopened.worker.journal._connect() as db:
+        assert db.execute(
+            "SELECT state,result,code,next_attempt_at FROM occurrences"
+        ).fetchall() == [("failed", None, "record_failed", failure["next_attempt_at"])]
+        assert db.execute("SELECT state,code FROM occurrence_attempts").fetchall() == [
+            ("failed", "record_failed")
+        ]
+        assert db.execute(
+            "SELECT state,json_extract(payload,'$.code') FROM notices"
+        ).fetchall() == [("sent", "record_failed")]
+        db.execute("DROP TRIGGER silent")
+    assert reopened.worker.tick(DUE) == []
+    reopened.now += timedelta(seconds=120)
+    assert reopened.worker.tick(DUE)[0]["state"] == "succeeded"
+    assert reopened.worker.tick(DUE) == []
+    with reopened.worker.journal._connect() as db:
+        assert db.execute(
+            "SELECT state,attempt FROM occurrence_attempts ORDER BY attempt"
+        ).fetchall() == [("failed", 1), ("succeeded", 2)]
+        assert db.execute(
+            "SELECT state,json_extract(payload,'$.event') FROM notices ORDER BY rowid"
+        ).fetchall() == [("sent", "failed"), ("sent", "completed")]
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "BEFORE INSERT ON notices BEGIN SELECT RAISE(IGNORE); END",
+        "BEFORE UPDATE ON occurrence_attempts WHEN NEW.state='failed' "
+        "BEGIN SELECT RAISE(IGNORE); END",
+        "AFTER UPDATE ON occurrences WHEN NEW.state='failed' "
+        "BEGIN UPDATE occurrences SET next_attempt_at=NULL; END",
+    ],
+)
+@pytest.mark.parametrize("action", ["fail", "timeout", "expire"])
+def test_unrecorded_failure_retains_lease(tmp_path: Path, fault: str, action: str) -> None:
+    trial = scheduled_trial(tmp_path)
+    worker = trial.worker
+    plan = worker.plan(DUE)
+    claim = worker._claim(plan.items[0], plan)
+    assert claim
+    lease, spec = claim
+    with worker.journal._connect() as db:
+        db.execute("CREATE TRIGGER silent " + fault)
+    with pytest.raises(sqlite3.IntegrityError):
+        if action == "fail":
+            worker._fail(lease, spec, "failed", "job_failed")
+        elif action == "timeout":
+            worker._time_out(lease, spec)
+        else:
+            trial.now += timedelta(seconds=lease.seconds)
+            worker.plan(DUE)
+    assert not (tmp_path / "receiver.sqlite").exists()
+    with Trial(tmp_path, "next").worker.journal._connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        lease.fence.check(db)
+        assert db.execute("SELECT state FROM occurrence_attempts").fetchall() == [("running",)]
+        assert not db.execute("SELECT * FROM notices").fetchall()
+
+
+@pytest.mark.parametrize("stage", ["renew", "checkpoint"])
+def test_rewritten_heartbeat_or_checkpoint_rolls_back(tmp_path: Path, stage: str) -> None:
+    trial = scheduled_trial(tmp_path)
+    worker = trial.worker
+    plan = worker.plan(DUE)
+    claim = worker._claim(plan.items[0], plan)
+    assert claim
+    lease, _ = claim
+    field = "stage" if stage == "checkpoint" else "lease_expires_at"
+    with worker.journal._connect() as db:
+        before = db.execute("SELECT * FROM occurrences").fetchall()
+        db.execute(
+            f"CREATE TRIGGER silent AFTER UPDATE OF {field} ON occurrences "
+            f"BEGIN UPDATE occurrences SET {field}='other'; END"
+        )
+    if stage == "renew":
+        trial.now += timedelta(seconds=1)
+    with worker._holding(lease), pytest.raises(sqlite3.IntegrityError):
+        worker.checkpoint(lease.occurrence_id, "prepared")
+    with worker.journal._connect() as db:
+        assert db.execute("SELECT * FROM occurrences").fetchall() == before
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "BEFORE UPDATE OF claimed_until ON notices WHEN NEW.claimed_until IS NOT NULL "
+        "BEGIN SELECT RAISE(IGNORE); END",
+        "AFTER UPDATE OF claimed_until ON notices WHEN NEW.claimed_until IS NOT NULL "
+        "BEGIN UPDATE notices SET claimed_until=NULL; END",
+        "AFTER UPDATE OF claimed_until ON notices WHEN NEW.claimed_until IS NOT NULL "
+        "BEGIN UPDATE notices SET payload=json_set(payload,'$.message','other'); END",
+    ],
+)
+def test_silent_notice_claim_never_sends(tmp_path: Path, fault: str) -> None:
+    worker = Trial(tmp_path, "first").worker
+    with worker.journal._connect() as db:
+        db.execute("CREATE TRIGGER silent " + fault)
+    notice = RetrainingNotice(event="completed", job_id="demo", message="done")
+    with pytest.raises(sqlite3.IntegrityError):
+        worker.notify(notice, "key")
+    assert not (tmp_path / "receiver.sqlite").exists()
+    with worker.journal._connect() as db:
+        assert db.execute("SELECT state,claimed_until,attempts FROM notices").fetchall() == [
+            ("pending", None, 0)
+        ]
+        db.execute("DROP TRIGGER silent")
+    assert Trial(tmp_path, "next").worker.deliver_notices() == {}
+    with closing(sqlite3.connect(tmp_path / "receiver.sqlite")) as db:
+        assert db.execute("SELECT * FROM calls").fetchall() == [
+            ("key", notice.model_copy(update={"notice_id": "key"}).model_dump_json())
+        ]
+
+
+def test_notice_id_cannot_mask_changed_payload(tmp_path: Path) -> None:
+    worker = Trial(tmp_path, "first").worker
+    notice = RetrainingNotice(event="completed", job_id="demo", message="done")
+    assert worker.notify(notice, "one") is None
+    assert worker.notify(notice, "one") is None
+    with pytest.raises(sqlite3.IntegrityError):
+        worker.notify(notice.model_copy(update={"message": "other"}), "one")
+
+
+def test_unverified_settlement_reclaims_exact_notice() -> None:
+    """Retry the same ID through random interruptions without counting unrecorded sends."""
+    from tempfile import TemporaryDirectory
+
+    from hypothesis import example, given, settings
+    from hypothesis import strategies as st
+
+    @settings(max_examples=12, deadline=None)
+    @example(["ignore", "rewrite", "retry"])
+    @given(
+        st.lists(st.sampled_from(["ignore", "rewrite", "retry", "fail"]), min_size=1, max_size=6)
+    )
+    def check(actions: list[str]) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            notice = RetrainingNotice(event="completed", job_id="demo", message="done")
+            payload = notice.model_copy(update={"notice_id": "one"}).model_dump_json()
+            seed = Trial(root, "seed").worker
+            with seed.journal._connect() as db:
+                seed._record_notice(db, notice, "one", queue=False)
+            attempts = 0
+            for index, action in enumerate([*actions, "ok"]):
+                trial = Trial(root, str(index))
+                trial.now += timedelta(hours=index)
+                with trial.worker.journal._connect() as db:
+                    if action == "ignore":
+                        db.execute(
+                            "CREATE TRIGGER silent BEFORE UPDATE OF attempts ON notices "
+                            "BEGIN SELECT RAISE(IGNORE); END"
+                        )
+                    elif action in ("rewrite", "fail"):
+                        db.execute(
+                            "CREATE TRIGGER silent AFTER UPDATE OF attempts ON notices "
+                            "BEGIN UPDATE notices SET attempts=8; END"
+                        )
+                error = "lost" if action in ("retry", "fail") else None
+                with patch("ml_delivery.scheduling.deliver", return_value=error) as send:
+                    if action in ("retry", "ok"):
+                        assert trial.worker.deliver_notices() == ({"one": error} if error else {})
+                        attempts += 1
+                    else:
+                        with pytest.raises(sqlite3.IntegrityError):
+                            trial.worker.deliver_notices()
+                        assert trial.worker.deliver_notices() == {}
+                    send.assert_called_once()
+                    assert send.call_args.args[1].model_dump_json() == payload
+                with trial.worker.journal._connect() as db:
+                    db.execute("DROP TRIGGER IF EXISTS silent")
+                    assert db.execute(
+                        "SELECT payload,state,attempts,claimed_until FROM notices"
+                    ).fetchall() == [
+                        (
+                            payload,
+                            "sent" if action == "ok" else "pending",
+                            attempts,
+                            None
+                            if action in ("retry", "ok")
+                            else (trial.now + timedelta(seconds=35)).isoformat(),
+                        )
+                    ]
+
+    check()
