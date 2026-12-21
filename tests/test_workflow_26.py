@@ -142,7 +142,7 @@ def test_joint_histories() -> None:
 
     params = rule(bootstrap_resamples=200)
     values = [0.9, 0.7, 0.6, 0.4, 0.1]
-    labels = [1, 0, 1, 0, 0]
+    labels: list[float] = [1, 0, 1, 0, 0]
     accounts = [0, 0, 1, 1, 1]
     result = evaluate(
         panel(labels, values, units=accounts), params, model_digest="a" * 64, config_id="b" * 64
