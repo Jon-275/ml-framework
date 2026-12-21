@@ -247,6 +247,13 @@ def _guide_reports(reports: dict[str, dict[str, Any]]) -> dict[str, Any]:
             )
             line = "| " + " | ".join("—" if x is None else str(x) for x in values) + " |"
             require(line in text.splitlines(), "reported metric and interval")
+        # A serialized estimator's content address identifies the local artifact.
+        # Compare all reported evidence; only replace that handle in its two fields.
+        model = record["artifact_id"]
+        require(bool(model) and f"- Model {model}" in text.splitlines(), "saved model identity")
+        text = text.replace(f"- Model {model}\n", "- Model <artifact>\n").replace(
+            f"- C05 · available · {model}\n", "- C05 · available · <artifact>\n"
+        )
         for token, alias in tokens.items():
             text = text.replace(token, alias)
         text = re.sub(
