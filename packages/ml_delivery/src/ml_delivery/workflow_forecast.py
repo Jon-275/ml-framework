@@ -490,3 +490,108 @@ def verify_panel(spec: WorkflowSpec, source: bytes, panel: bytes, counts: dict[s
         candidate = row.pop("candidate", None)
         if type(candidate) not in (int, float) or not math.isfinite(candidate) or row != wanted:
             raise ValueError("forecast evidence changed")
+
+
+def _targets(spec: WorkflowSpec, source: bytes) -> set[tuple[str, pd.Timestamp]]:
+    """Match a requested hourly target grid at one explicit historical origin."""
+    from ml_contracts.workflow import SavedModel
+
+    data = spec.data
+    names = {f.role: f.source for f in data.fields}
+    if (
+        spec.mode != "score"
+        or not isinstance(spec.model, SavedModel)
+        or spec.model.task != "forecasting"
+        or len(data.fields) != 2
+        or set(names) != {"entity", "time"}
+        or data.key != (data.entity, data.time)
+        or data.totals
+    ):
+        raise ValueError("expected a series and target roster")
+    table = parse_csv(source, columns=list(names.values()))
+    if len(table.rows) != data.expected_rows:
+        raise ValueError("incomplete requested grid")
+    pairs = set()
+    for row in table.records():
+        site = row[names["entity"]]
+        target = pd.Timestamp(_instant(row[names["time"]]))
+        hours = (target - data.cutoff).total_seconds() / 3600
+        if (
+            not site.strip()
+            or site.strip() != site
+            or not hours.is_integer()
+            or not 1 <= hours <= spec.purpose.horizon_hours
+            or (site, target) in pairs
+        ):
+            raise ValueError("invalid forecast grid")
+        pairs.add((site, target))
+    return pairs
+
+
+def inspect_batch(spec: WorkflowSpec, source: bytes) -> dict[str, int]:
+    """Check distinct series and targets before looking up model content."""
+    from ml_contracts.scoring import batch_counts
+
+    return batch_counts(len(_targets(spec, source)))
+
+
+def score(
+    spec: WorkflowSpec, source: bytes, *, fit_spec: WorkflowSpec, bundle: bytes, model_digest: str
+) -> bytes:
+    """Replay the last fitted origin, refusing any request requiring new history."""
+    from ml_contracts.scoring import TabularBatch, TabularRow, batch_counts
+    from ml_contracts.workflow import SavedModel
+
+    roster = _targets(spec, source)
+    size = int.from_bytes(bundle[:8], "big")
+    if (
+        not isinstance(spec.model, SavedModel)
+        or not isinstance(fit_spec.model, FitModel)
+        or fit_spec.model.task != "forecasting"
+        or fit_spec.purpose != spec.purpose
+        or tuple(f for f in fit_spec.data.fields if f.role != "target") != spec.data.fields
+        or fit_spec.data.key != spec.data.key
+        or sha256(bundle).hexdigest() != model_digest
+        or not 0 < size < len(bundle) - 8
+    ):
+        raise ValueError("incompatible forecast producer")
+    fitted = joblib.load(io.BytesIO(bundle[8 : 8 + size]))
+    if (
+        not isinstance(fitted, ForecastArtifact)
+        or not fitted.cutoffs
+        or len(fitted.cutoffs) != len(fitted.models)
+        or fitted.cutoffs[-1] != spec.data.cutoff
+    ):
+        raise ValueError("no fitted state at this origin")
+    origin = fitted.cutoffs[-1]
+    predictions = (
+        fitted.models[-1].predict(fitted.forecast.horizon).sort_values(["unique_id", "ds"])
+    )
+    rows = []
+    for site, at, value in zip(
+        predictions.unique_id, predictions.ds, predictions.prediction, strict=True
+    ):
+        if (site, at) not in roster:
+            raise ValueError("unexpected forecast target")
+        roster.remove((site, at))
+        lead = int((at - origin).total_seconds() / 3600)
+        key = json.dumps([site, _iso(origin), _iso(at), lead], separators=(",", ":"))
+        if not math.isfinite(value):
+            raise ValueError("missing prediction")
+        rows.append(TabularRow(key=key, unit=site, value=float(value)))
+    if roster:
+        raise ValueError("roster requires new history")
+    return (
+        TabularBatch(
+            task="forecasting",
+            artifact_run=spec.model.artifact_run,
+            config_id=spec.digest(),
+            source_digest=sha256(source).hexdigest(),
+            model_digest=model_digest,
+            membership=canonical_digest([[r.key, r.unit] for r in rows]),
+            counts=batch_counts(len(rows)),
+            rows=tuple(rows),
+        )
+        .model_dump_json()
+        .encode()
+    )

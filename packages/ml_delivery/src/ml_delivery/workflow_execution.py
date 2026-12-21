@@ -232,7 +232,9 @@ def start(workflow: Workflow, request_id: str, operation: Literal["run", "submit
     design = workflow._design
     spec = _check(design)
     if isinstance(spec.model, SavedModel):
-        _pinned(path, spec.model.artifact_run)
+        _, producer, _ = _pinned(path, spec.model.artifact_run)
+        if producer.model.task != spec.model.task:
+            raise ValueError("incompatible model task")
     source = workflow._inputs.read(spec.data.source, "data")
     snapshot = _inspect(design, source)
     return _accept(path, design, source, snapshot, request_id, operation)
@@ -550,9 +552,9 @@ def _verify_inputs(path: Path, row: RequestReceipt, out: Outputs) -> None:
         io.check_panel(panel, saved.counts)
         spec = WorkflowSpec.model_validate_json(config)
         if isinstance(spec.model, SavedModel):
-            from ml_contracts.scoring import ScoredBatch
+            from ml_contracts.scoring import read_batch
 
-            batch = ScoredBatch.model_validate_json(panel)
+            batch = read_batch(panel)
             if (batch.model_digest, batch.artifact_run, batch.source_digest, batch.config_id) != (
                 out.model,
                 spec.model.artifact_run,
@@ -761,7 +763,7 @@ def _pinned(path: Path, run_id: str) -> tuple[ModelIO, WorkflowSpec, str]:
     row = current(path, run_id=run_id)
     io, out = _inventory(path, row)
     b = row.binding
-    if not out.model or b.runtime != _runtime():
+    if not out.model:
         raise ValueError("incompatible producer")
     saved = FrozenInputs.model_validate_json(io.read("inventory.json", b.snapshot))
     spec = WorkflowSpec.model_validate_json(io.read("config.json", saved.config_bytes))
@@ -769,7 +771,7 @@ def _pinned(path: Path, run_id: str) -> tuple[ModelIO, WorkflowSpec, str]:
     io.verify(out.analysis, run_id=run_id)
     if not (
         isinstance(spec.model, FitModel)
-        and spec.model.task == "classification"
+        and b.runtime == _runtime(forecast=spec.model.task == "forecasting")
         and spec.digest() == b.config == record.reproduction.config
         and record.mode == "fit_and_evaluate"
         and record.reproduction.model == out.model
