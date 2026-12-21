@@ -1,4 +1,4 @@
-"""Reproduce the frozen M12b exercise without adding a causal estimator."""
+"""Reproduce the randomized comparison without adding a causal estimator."""
 
 import csv
 from collections import Counter
@@ -10,7 +10,7 @@ import pytest
 from ml_framework import assessment
 from pydantic import ValidationError
 
-GUIDE = Path(__file__).resolve().parents[1] / "engineering/roadmap/experiments.md"
+GUIDE = Path(__file__).resolve().parents[1] / "engineering/experiments.md"
 UNITS = "ABCDEFGH"
 type Observation = tuple[str, int, int]
 

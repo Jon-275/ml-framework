@@ -111,13 +111,13 @@ def test_input_set(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
             q.prepare(dest, prior, tmp_path)
 
 
-ROADMAP = ROOT / "engineering/roadmap"
+MEASUREMENTS = ROOT / "examples/fixtures/measurements"
 
 
 @pytest.mark.parametrize("record", ["candidate", "stable"])
 def test_install_matrix(record: str) -> None:
     """Check the two builds, restoration counts and every applicable walkthrough."""
-    with (ROADMAP / f"{record}-installs.csv").open() as stream:
+    with (MEASUREMENTS / f"{record}-installs.csv").open() as stream:
         records = list(csv.DictReader(stream))
     expected = [
         (b, p, s)
@@ -135,10 +135,16 @@ def test_install_matrix(record: str) -> None:
                 assert row[metric] == ""
             else:
                 assert 0 < float(row[metric]) < math.inf
-    report = (ROADMAP / f"{record}.md").read_text()
-    for metric in ("comparison_s", "history_s", "profile_s"):
+    with (MEASUREMENTS / f"{record}-installs-expected.csv").open() as stream:
+        expected_times = list(csv.reader(stream))
+    for metric, row in zip(("comparison_s", "history_s", "profile_s"), expected_times, strict=True):
         times = [float(r[metric]) for r in records if r[metric]]
-        assert f"| {len(times)} | {min(times):.3f} | {max(times):.3f} |" in report
+        assert row == [
+            metric.removesuffix("_s").title(),
+            str(len(times)),
+            f"{min(times):.3f}",
+            f"{max(times):.3f}",
+        ]
     for profile in q.PROFILES:
         group = [r for r in records if r["profile"] == profile]
         assert len({r["packages"] for r in group}) == 1
@@ -147,8 +153,8 @@ def test_install_matrix(record: str) -> None:
 
 @pytest.mark.parametrize("record", ["candidate", "stable"])
 def test_paired_results(record: str) -> None:
-    """Reconcile the workload order, effect counts and every published figure."""
-    with (ROADMAP / f"{record}-trials.csv").open() as stream:
+    """Reconcile the workload order, effect counts and the reference measurements."""
+    with (MEASUREMENTS / f"{record}-trials.csv").open() as stream:
         rows = list(csv.reader(stream))
     assert rows.pop(0) == list(recovery_profile.COLUMNS)
     order = [
@@ -159,7 +165,7 @@ def test_paired_results(record: str) -> None:
     ]
     for row, key in zip(rows, order, strict=True):
         q.check_trial(",".join(row), key)
-    report = (ROADMAP / f"{record}.md").read_text()
+    observed = []
     for size in (1311, 8800, 17379):
         for mode in ("0", "1"):
             group = [r for r in rows if r[0] == str(size) and r[2] == mode]
@@ -171,7 +177,9 @@ def test_paired_results(record: str) -> None:
                 )
                 figures.append(f"{value:.1f}")
             label = "Interrupted" if mode == "1" else "Clean"
-            assert f"| {size:,} | {label} | " + " | ".join(figures) + " |" in report
+            observed.append([f"{size:,}", label, *figures])
+    with (MEASUREMENTS / f"{record}-recovery-expected.csv").open() as stream:
+        assert observed == list(csv.reader(stream))
 
 
 @pytest.mark.parametrize("failure", ["inventory", "upgrade", "rollback"])
@@ -211,18 +219,6 @@ def test_deprecation_probe(tmp_path: Path) -> None:
     ):
         with pytest.raises(ValueError, match="failed"):
             q.run(tmp_path, sys.executable, "-BI", "-c", substitution + "\n" + q.WARNINGS)
-
-
-def test_sequential_qualification() -> None:
-    """The stable review follows both checks on the same candidate."""
-    with (ROADMAP / "tasks.csv").open() as stream:
-        tasks = {row["id"]: row for row in csv.DictReader(stream)}
-    assert "M28c" in tasks["M24c"]["depends"].split()
-    assert {"M28c", "M24c"} <= set(tasks["M28d"]["depends"].split())
-    for key, proof in (("M28c", "drill"), ("M24c", "review")):
-        record = tasks[key]
-        if record["status"] == "Done":
-            assert record["evidence"] == proof + "@docs/roadmap/candidate.md"
 
 
 @pytest.mark.parametrize("fault", ["backup", "working", "restored", None])

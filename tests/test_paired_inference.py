@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-GUIDE = Path(__file__).resolve().parents[1] / "engineering/roadmap/inference.md"
+GUIDE = Path(__file__).resolve().parents[1] / "engineering/inference.md"
 
 
 @pytest.mark.parametrize(
@@ -44,7 +44,7 @@ def test_hand_calculation(case: str, candidate: tuple[int, ...], endpoints: int)
 
 def test_review_routes() -> None:
     """Keep the decision reachable from both entry points."""
-    for name in ("README.md", "sampling.md"):
+    for name in ("README.md", "experiments.md"):
         assert "](inference.md)" in GUIDE.with_name(name).read_text()
 
 
@@ -108,7 +108,7 @@ def test_registered_forecast_outcomes_and_denominators() -> None:
     """Check the stored aggregate independently of the trial runner."""
     import json
 
-    path = GUIDE.parent / "enhancements/forecast-trials.jsonl"
+    path = GUIDE.parents[1] / "examples/fixtures/measurements/forecast-trials.jsonl"
     start, *rows, end = [json.loads(line) for line in path.read_text().splitlines()]
     assert start["seed"] == 270902 and start["repetitions"] == start["draws"] == 1000
     assert end == {"event": "complete", "passed": True}

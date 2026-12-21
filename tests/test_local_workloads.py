@@ -78,7 +78,7 @@ def test_no_output_after_failure(capsys: pytest.CaptureFixture[str]) -> None:
 
 
 def test_reference_has_every_size_and_repeat() -> None:
-    path = Path(__file__).resolve().parents[1] / "engineering" / "roadmap" / "workloads.csv"
+    path = Path(__file__).resolve().parents[1] / "examples/fixtures/measurements" / "workloads.csv"
     with path.open() as stream:
         reader = csv.DictReader(stream)
         assert reader.fieldnames == list(trial.COLUMNS)

@@ -13,7 +13,7 @@ from ml_framework.forecast_models import UnknownForecasterError, forecaster_id
 from packaging.requirements import Requirement
 
 ROOT = Path(__file__).resolve().parents[1]
-GUIDE = ROOT / "engineering/roadmap/estimators.md"
+GUIDE = ROOT / "engineering/estimators.md"
 TASKS = {"classification", "regression", "clustering", "forecasting"}
 
 

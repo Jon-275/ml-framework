@@ -1,4 +1,4 @@
-"""Run the frozen M09b experiment once. See engineering/roadmap/sampling.md."""
+"""Evaluate cluster intervals on the fixed synthetic experiment."""
 
 from __future__ import annotations
 

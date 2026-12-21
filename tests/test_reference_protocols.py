@@ -1,4 +1,4 @@
-"""Small independent examples for the proposed consumer protocols."""
+"""Small independent examples for the consumer comparisons."""
 
 import csv
 from datetime import UTC, datetime, timedelta
@@ -101,10 +101,10 @@ def test_close_reconciliation() -> None:
 
 
 def test_reference_protocols_are_linked() -> None:
-    roadmap = Path(__file__).resolve().parents[1] / "engineering/roadmap"
-    for name in ("pilots.md", "interfaces.md"):
-        assert f"]({name})" in (roadmap / "README.md").read_text()
-        assert (roadmap / name).is_file()
+    guide = Path(__file__).resolve().parents[1] / "engineering/README.md"
+    for name in ("compare", "decisions"):
+        assert f"](../docs/{name}.md)" in guide.read_text()
+        assert (guide.parents[1] / f"docs/{name}.md").is_file()
 
 
 def test_minimal_budget_comparison() -> None:

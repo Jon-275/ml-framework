@@ -82,7 +82,7 @@ def test_storage_and_limits(capsys: pytest.CaptureFixture[str]) -> None:
 def test_published_matrix() -> None:
     import math
 
-    path = Path(__file__).resolve().parents[1] / "engineering" / "roadmap" / "scaling.csv"
+    path = Path(__file__).resolve().parents[1] / "examples/fixtures/measurements" / "scaling.csv"
     with path.open() as stream:
         reader = csv.DictReader(stream)
         assert reader.fieldnames == list(trial.HEADER)
@@ -104,14 +104,14 @@ def test_published_matrix() -> None:
                 assert (float(row["child_mib"]) > 0) == (row["mode"] == "pool")
 
 
-def test_guide_uses_single_rounding() -> None:
+def test_summary_uses_single_rounding() -> None:
     from decimal import ROUND_HALF_UP, Decimal
     from statistics import median
 
-    root = Path(__file__).resolve().parents[1] / "engineering" / "roadmap"
+    root = Path(__file__).resolve().parents[1] / "examples/fixtures/measurements"
     with (root / "scaling.csv").open() as data:
         samples = list(csv.DictReader(data))
-    guide = (root / "scaling.md").read_text()
+    observed = []
 
     def display(t: Decimal) -> str:
         return str(t.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
@@ -122,7 +122,9 @@ def test_guide_uses_single_rounding() -> None:
             fields = [display(median(Decimal(r[k]) for r in rows)) for k in trial.HEADER[3:8]]
             times = [Decimal(r["total_ms"]) for r in rows]
             interval = f"{display(min(times))}–{display(max(times))}"
-            assert "| " + " | ".join([f"{n:,}", mode.title(), *fields, interval]) + " |" in guide
+            observed.append([f"{n:,}", mode.title(), *fields, interval])
+    with (root / "scaling-expected.csv").open() as stream:
+        assert observed == list(csv.reader(stream))
 
 
 def test_capacity_receipt_and_legacy_signature(tmp_path: Path) -> None:
@@ -194,7 +196,7 @@ def test_failed_capacity_trial_leaves_a_visible_stop(tmp_path: Path) -> None:
 def test_capacity_publication_reconciles_every_process() -> None:
     from examples.capacity_summary import summary
 
-    root = Path(__file__).resolve().parents[1] / "engineering/roadmap/enhancements"
+    root = Path(__file__).resolve().parents[1] / "examples/fixtures/measurements/capacity"
     with (root / "stages.csv").open() as stream:
         records = list(csv.DictReader(stream))
     with (root.parent / "scaling.csv").open() as stream:

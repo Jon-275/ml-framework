@@ -1,4 +1,4 @@
-"""Check the proposed release unit independently of historical candidate receipts."""
+"""Check package versions, dependencies and installation integrity."""
 
 import hashlib
 import importlib.metadata as md
@@ -218,21 +218,3 @@ def test_forecast_install_generation(tmp_path: Path, build: str, version: str) -
     assert json.loads(expected) == dict.fromkeys(PACKAGES, version)
     assert (q.WARNINGS in probe) == (build != "prior")
     assert "import statsforecast, mlforecast" in probe
-
-
-def test_local_support_decision() -> None:
-    """Keep stable acceptance evidence separate from publishing a release."""
-    import csv
-
-    docs = ROOT / "engineering/roadmap"
-    with (docs / "tasks.csv").open() as source:
-        task = next(t for t in csv.DictReader(source) if t["id"] == "M28d")
-    assert task["status"] == "Done" and not task["hold"]
-    assert task["evidence"] == "review@docs/roadmap/stable.md"
-    with (docs / "releases.csv").open() as source:
-        release = next(r for r in csv.DictReader(source) if r["version"] == "1.0.0")
-    assert "waiver" in release["gate"]
-    assert "stable.md" in (docs / "README.md").read_text()
-    record = (docs / "stable.md").read_text()
-    assert "ef80989fa6c68e02eb1071ba31c87224e9641c9a" in record
-    assert "Jon Malone" in record and "best-effort" in record
