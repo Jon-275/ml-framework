@@ -70,3 +70,20 @@ and individual scores out of notifications and logs.
 
 See the [contribution rules](../AGENTS.md) and
 [design and writing guidance](../.agents/skills/repo-clarity/SKILL.md).
+
+## Choose the evidence boundary
+
+Start with the record you already have. A run ID, an assessment digest
+and a score file identify different things.
+
+| Input and entry point | Owner | Effects and checks |
+|---|---|---|
+| Model, policy and snapshot for binary training · `run_experiment` | [Delivery runner](../packages/ml_delivery/src/ml_delivery/runner.py) | Takes the model job lock, starts or reopens a run and checks the stored artifacts and predictions. The training diagnostic is average precision. Read the policy metric on the matched validation panel for the decision. |
+| Decision directory and finished binary run · `export_scores` | [Intake](../packages/ml_delivery/src/ml_delivery/intake.py) | Checks mapping, policy, snapshot and prediction identities before writing the private batch. Reconcile every partition and verify the manifest. Only the validation partition supports the comparison. |
+| Actuals and two sets of predictions · `compare` | [Assessment](../packages/ml_framework/src/ml_framework/assessment.py) | Matches the entire declared panel in memory. Counts independent entities, computes paired losses and returns blockers. Does not train, persist a claim or activate a model. |
+| Sealed assessment digest · `audit_brief` | [Audit brief](../packages/ml_delivery/src/ml_delivery/brief.py) | Reads the result and verifies the seal. Use a separate authorized evaluation to consume reserved outcomes. Never rerun an evaluation to fix a missing presentation. |
+
+Run the [renewal example](../docs/data.md) and the
+[paired comparison](../examples/compare_predictions.py) in separate
+private directories. The [boundary checks](../tests/test_workflow_03.py)
+exercise the paired calculation with training and workspace imports denied.
