@@ -18,7 +18,7 @@ from typing import Annotated, Literal
 
 from ml_contracts.base import ContractBase
 from ml_contracts.development import Selection
-from ml_contracts.scoring import ScoredBatch
+from ml_contracts.scoring import read_batch
 from ml_contracts.workflow import DraftReceipt
 from ml_reporting import ModelIO
 from pydantic import Field
@@ -248,7 +248,7 @@ def _check_panel(data: bytes, expected_counts: dict[str, int]) -> None:
                 raise ValueError
             return
         if "score" in expected_counts:
-            batch = ScoredBatch.model_validate_json(data)
+            batch = read_batch(data)
             if batch.counts != expected_counts:
                 raise ValueError
             return

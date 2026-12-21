@@ -243,7 +243,7 @@ class FitModel(ContractBase):
 class SavedModel(ContractBase):
     """A pinned fitted run, never a mutable active-model alias."""
 
-    task: Literal["classification"]
+    task: Literal["classification", "regression", "clustering", "forecasting"]
     artifact_run: Name
 
 
@@ -489,8 +489,16 @@ class WorkflowSpec(ContractBase):
                     raise SafeValueError("provide one candidate and reference for comparison")
             elif self.mode not in ("score", "monitor") or self.split.strategy != "batch":
                 raise SafeValueError("use a batch for a saved model")
-            elif self.output.unit != "score":
-                raise SafeValueError("use score units for a saved classifier")
+            elif (
+                self.output.unit
+                != {
+                    "classification": "score",
+                    "regression": "USD",
+                    "clustering": "cluster",
+                    "forecasting": "kW",
+                }[self.model.task]
+            ):
+                raise SafeValueError("match output units to the saved model")
         labelled = self.mode in ("fit_and_evaluate", "compare") and self.model.task != "clustering"
         if bool(self.data.target) != labelled or (self.data.positive is not None) != (
             labelled and self.model.task == "classification"

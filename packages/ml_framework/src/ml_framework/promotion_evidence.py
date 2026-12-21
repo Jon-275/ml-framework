@@ -55,7 +55,7 @@ from ml_contracts.promotion import (
     decide,
     workflow_seed,
 )
-from ml_contracts.scoring import ScoredBatch
+from ml_contracts.scoring import ScoredBatch, TabularBatch, read_batch
 from ml_contracts.timestamps import EvidenceTime
 from ml_contracts.workflow import (
     Calibration,
@@ -916,11 +916,11 @@ def assemble_analysis(
             raise ValueError("unmatched monitor receipt")
         return _monitor_report(run_id, spec, signals, runtime_digest, elapsed_seconds)
     if spec.mode == "score":
-        batch = ScoredBatch.model_validate_json(
-            json.dumps(json.loads(panel, object_pairs_hook=_unique_fields))
-        )
+        batch = read_batch(json.dumps(json.loads(panel, object_pairs_hook=_unique_fields)))
         if (
             not isinstance(spec.model, SavedModel)
+            or spec.model.task
+            != (batch.task if isinstance(batch, TabularBatch) else "classification")
             or spec.model.artifact_run != batch.artifact_run
             or spec.digest() != config_id
             or batch.config_id != config_id
@@ -1100,7 +1100,7 @@ def _calibration_details(panel: _Panel, primary: MetricRecord, floor: int) -> tu
 
 
 def _score_coverage(
-    run_id: str, spec: WorkflowSpec, batch: ScoredBatch, runtime: str, elapsed: float
+    run_id: str, spec: WorkflowSpec, batch: ScoredBatch | TabularBatch, runtime: str, elapsed: float
 ) -> AnalysisRecord:
     """Report coverage only. A future mature comparison requires separate evidence."""
     n = len(batch.rows)
@@ -1112,13 +1112,13 @@ def _score_coverage(
         schema_version="analysis.v1",
         analysis_id=identity,
         run_id=run_id,
-        task="classification",
+        task=spec.model.task,
         mode="score",
         run_status="committed",
         decision=Decision(
             question=spec.purpose.question,
             verdict="unavailable",
-            summary=f"Scored all {n} observations. Outcome comparison unavailable.",
+            summary="Scored all approved observations. Outcome comparison unavailable.",
             owner=spec.purpose.reviewer,
             action="Compare with mature outcomes in a separate review.",
             blockers=(),
@@ -1126,7 +1126,7 @@ def _score_coverage(
             criteria="Each approved key must have one private score.",
         ),
         data=Dispositions(
-            design=f"Applied the saved classifier from {batch.artifact_run} at "
+            design=f"Applied the saved {spec.model.task} model from {batch.artifact_run} at "
             f"the UTC cutoff {spec.data.cutoff.isoformat()}.",
             source=n,
             rejected=0,
@@ -1146,12 +1146,12 @@ def _score_coverage(
             C03=none,
             C04=Module(status="available", detail="Reused the saved feature transform."),
             C05=Module(status="available", detail=batch.model_digest),
-            C06=Module(status="available", detail=f"Matched {n} of {n} batch keys."),
+            C06=Module(status="available", detail="Matched all approved batch keys."),
             C07=Module(status="inapplicable", detail="No outcome evidence."),
             C08=Module(status="available", detail=run_id),
             C09=none,
             C10=Module(status="available", detail="Reused the saved isotonic mapping.")
-            if batch.calibrated
+            if isinstance(batch, ScoredBatch) and batch.calibrated
             else none,
             C11=none,
             C12=none,
