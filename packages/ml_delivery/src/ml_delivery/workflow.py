@@ -220,12 +220,40 @@ class Session:
     workspace: Path
 
     def status(
-        self, *, request_id: str | None = None, job_id: str | None = None, run_id: str | None = None
+        self,
+        *,
+        request_id: str | None = None,
+        job_id: str | None = None,
+        run_id: str | None = None,
+        schedule_id: str | None = None,
     ) -> Receipt:
         """Read one request identity, without accepting or repairing work."""
-        from .workflow_execution import lookup
+        from .workflow_execution import _key, _ports, current, lookup
+        from .workflow_schedule import status
 
+        if sum(value is not None for value in (request_id, job_id, run_id, schedule_id)) != 1:
+            raise ValueError("Choose exactly one workflow selector.")
+        if schedule_id is not None:
+            result = status(self, schedule_id=schedule_id)
+            if result is None:
+                raise LookupError("Schedule unavailable.")
+            return result
+        if request_id is not None and (series := status(self, request_id=request_id)):
+            io = _ports(self.workspace, _key(self.workspace))
+            if io.report_lookup(request_id) is not None:
+                raise ValueError("ambiguous request ID, choose a schedule or run")
+            try:
+                current(self.workspace, request_id=request_id)
+            except LookupError:
+                return series
+            raise ValueError("ambiguous request ID, choose a schedule or job")
         return lookup(self.workspace, "status", request_id=request_id, job_id=job_id, run_id=run_id)
+
+    def stop_schedule(self, *, schedule_id: str, request_id: str) -> Receipt:
+        """Stop future daily submissions while keeping accepted job links."""
+        from .workflow_schedule import stop
+
+        return stop(self, schedule_id=schedule_id, request_id=request_id)
 
     def compare(self, *, run_id: str, against: str, request_id: str) -> Receipt:
         """Compare two matching saved validation panels without fitting."""
@@ -454,6 +482,12 @@ class Workflow:
             limitations=result.limitations,
             evidence_status="verified" if result.data_valid else "invalid",
         )
+
+    def schedule(self, *, request_id: str) -> Receipt:
+        """Explicitly register a granted daily workflow in this private workspace."""
+        from .workflow_schedule import register
+
+        return register(self, request_id=request_id)
 
     def submit(self, *, request_id: str) -> Receipt:
         """Freeze and queue a request without implicitly launching a worker."""

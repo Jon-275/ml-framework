@@ -34,6 +34,14 @@ def add_workflow(sub: argparse._SubParsersAction[EnvelopeArgumentParser]) -> Non
         cmd = verbs.add_parser(verb, help="execute a fixed local renewal design")
         cmd.add_argument("path")
         cmd.add_argument("--request-id", required=True)
+    schedule = verbs.add_parser(
+        "schedule", help="register a daily workflow with operator permission"
+    )
+    schedule.add_argument("path")
+    schedule.add_argument("--request-id", required=True)
+    stop = verbs.add_parser("stop-schedule", help="stop future scheduled submissions")
+    stop.add_argument("--schedule-id", required=True)
+    stop.add_argument("--request-id", required=True)
     pair = verbs.add_parser("compare", help="compare saved validation panels")
     for arg in ("--run-id", "--against", "--request-id"):
         pair.add_argument(arg, required=True)
@@ -48,7 +56,7 @@ def add_workflow(sub: argparse._SubParsersAction[EnvelopeArgumentParser]) -> Non
             cmd.add_argument("--request-id", required=True)
     status = verbs.add_parser("status", help="reopen one accepted request")
     match = status.add_mutually_exclusive_group(required=True)
-    for flag in ("--request-id", "--job-id", "--run-id"):
+    for flag in ("--request-id", "--job-id", "--run-id", "--schedule-id"):
         match.add_argument(flag)
     for verb in ("verify", "inspect", "report"):
         cmd = verbs.add_parser(
@@ -84,8 +92,15 @@ def _call(args: argparse.Namespace) -> Receipt:
         return session.retry(run_id=args.run_id, request_id=args.request_id)
     if args.operation == "cancel":
         return session.cancel(job_id=args.job_id, request_id=args.request_id)
+    if args.operation == "stop-schedule":
+        return session.stop_schedule(schedule_id=args.schedule_id, request_id=args.request_id)
     if args.operation == "status":
-        return session.status(request_id=args.request_id, job_id=args.job_id, run_id=args.run_id)
+        return session.status(
+            request_id=args.request_id,
+            job_id=args.job_id,
+            run_id=args.run_id,
+            schedule_id=args.schedule_id,
+        )
     if args.operation == "verify":
         return session.verify(run_id=args.run_id)
     if args.operation == "inspect":
@@ -101,6 +116,8 @@ def _call(args: argparse.Namespace) -> Receipt:
         saved = workflow.export(args.output, request_id=args.request_id)
         return replace(saved, operation="draft")
     workflow = Workflow.load(args.path, workspace=workspace)
+    if args.operation == "schedule":
+        return workflow.schedule(request_id=args.request_id)
     if args.operation == "submit":
         return workflow.submit(request_id=args.request_id)
     if args.operation == "run":
@@ -153,6 +170,13 @@ def execute_workflow(args: argparse.Namespace) -> None:
             field=args.operation,
             request_id=request_id,
         ) from None
+    except PermissionError:
+        raise CLIError(
+            "WORKFLOW_ACCESS",
+            "Check private workspace access and operator scope.",
+            field=args.operation,
+            request_id=request_id,
+        ) from None
     except (ValueError, OSError):
         raise CLIError(
             "WORKFLOW_INVALID",
@@ -171,6 +195,8 @@ def execute_workflow(args: argparse.Namespace) -> None:
             print("Limitations", ", ".join(result.limitations))
         if result.run_id:
             print("Run", result.run_id)
+        if result.schedule_id:
+            print("Schedule", result.schedule_id)
         if result.job_id:
             print("Job", result.job_id)
         if result.decision:

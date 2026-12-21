@@ -16,7 +16,7 @@ from ml_adapters import control
 from ml_adapters import workflow_ledger as ledger
 from ml_contracts.workflow import ExecutionBudget
 
-from .workflow import BaseRun, Receipt
+from .workflow import BaseRun, Receipt, Session
 from .workflow_execution import (
     FrozenInputs,
     _check,
@@ -102,10 +102,15 @@ def claim(root: Path) -> Receipt:
 
 def worker(root: Path, *, once: bool) -> Receipt:
     """Process one request, or remain in the dedicated operator process."""
+    from .workflow_schedule import tick
+
+    session = Session(root)
     if once:
+        tick(session)
         return claim(root)
     while True:
         try:
+            tick(session)
             claim(root)
         except (FileNotFoundError, LookupError, control.LockBusyError):
             sleep(1)
