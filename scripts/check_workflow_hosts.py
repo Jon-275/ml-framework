@@ -118,6 +118,13 @@ def app(folder: Path, raw: bytes, *, approved: str, revision: str) -> None:
     check(folder, raw, host="app", approved=approved, revision=revision)
 
 
+def agy(folder: Path, raw: bytes, *, approved: str, revision: str) -> None:
+    """Check signed-off agy evidence without launching or altering the client."""
+    from scripts.check_workflow_traces import check
+
+    check(folder, raw, host="agy", approved=approved, revision=revision)
+
+
 def inventory(
     project: Path,
     home: Path,

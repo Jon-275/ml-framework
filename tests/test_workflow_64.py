@@ -32,6 +32,8 @@ def rehearsal(folder: Path, host: str, model: str) -> dict[str, Any]:
         return digest
 
     checks = {name: artifact(name) for name in LIFECYCLE}
+    if host == "agy":
+        checks["chat_notebook_job_handoff"] = artifact("handoff")
     cases = []
     for name in NAMES:
         for kind in ("success", "failure", "non_trigger"):
