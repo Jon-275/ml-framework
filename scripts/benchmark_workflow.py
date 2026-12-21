@@ -22,7 +22,7 @@ import subprocess
 import sys
 import uuid
 import warnings
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
@@ -648,6 +648,270 @@ def measure(path: Path) -> Record:
         )
         _save(path / "partial.json", samples)
         raise
+
+
+# Ordered scale steps. Missing cells stay explicit even when comparing a smaller pilot.
+MATRIX = {
+    "renewal-1500x1": (
+        "validation",
+        "freeze",
+        "transformation",
+        "fit",
+        "inference",
+        "evidence",
+        "render",
+        "manifest",
+        "readback",
+    ),
+    **{
+        f"{kind}-{size}": ("fit", "inference", "evidence")
+        for size in ("15000x20", "150000x100")
+        for kind in ("mixed", "sparse", "repeated")
+    },
+    **{f"pairs-{n}": ("validation", "evidence") for n in (6, 1000)},
+    **{f"clusters-{n}": ("fit", "inference", "evidence") for n in (2, 10)},
+    **{
+        f"meters-{size}-h{lead}": ("fit", "inference", "evidence")
+        for size in ("3x1008", "30x4032")
+        for lead in (24, 168)
+    },
+    "search-nine": ("search", "fit"),
+    "score": ("fresh_score", "cached_score"),
+    "report-only": ("render", "manifest", "readback"),
+    "worker": ("pickup", "recovery"),
+}
+_EXTRA = {"projection", "search", "fresh_score", "cached_score", "pickup", "recovery"}
+
+
+def _integer(value: object, minimum: int = 0) -> bool:
+    return type(value) is int and minimum <= value < 2**63
+
+
+def _fingerprint(value: object, length: int = 64) -> bool:
+    return (
+        type(value) is str and len(value) == length and re.fullmatch("[0-9a-f]+", value) is not None
+    )
+
+
+def _validate_matrix(plan: Record) -> None:
+    if (
+        set(plan) != {"protocol", "seed", "old", "new", "platform", "cells"}
+        or plan["protocol"] != "workflow-pairs/1"
+        or not _integer(plan["seed"])
+        or not all(_fingerprint(plan[key], 40) for key in ("old", "new"))
+        or plan["old"] == plan["new"]
+    ):
+        raise ValueError("Expected a pinned pair of revisions.")
+    platform = plan["platform"]
+    names = {"cpu", "system", "architecture", "python", "power", "filesystem"}
+    if (
+        set(platform) != names | {"memory_bytes", "cores", "lock", "native_threads"}
+        or any(type(platform[key]) is not str or not platform[key].strip() for key in names)
+        or not _integer(platform["memory_bytes"], 1)
+        or not _integer(platform["cores"], 1)
+        or not _fingerprint(platform["lock"])
+        or platform["native_threads"] != THREADS
+    ):
+        raise ValueError("Incomplete benchmark platform.")
+    cells = plan["cells"]
+    if type(cells) is not dict or not cells or not set(cells) <= set(MATRIX):
+        raise ValueError("Unknown or empty comparison matrix.")
+    for name, cell in cells.items():
+        if (
+            set(cell) != {"identity", "old", "new"}
+            or set(cell["identity"]) != set(IDENTITY)
+            or not all(_fingerprint(value) for value in cell["identity"].values())
+        ):
+            raise ValueError("Incomplete fixture identity.")
+        for side in ("old", "new"):
+            work = cell[side]
+            if (
+                type(work) is not list
+                or len(work) != len(set(work))
+                or not set(work) <= set(phases("warm")) | _EXTRA
+            ):
+                raise ValueError("Invalid phase plan.")
+        if (
+            not cell["old"]
+            or not set(cell["old"]) <= set(cell["new"])
+            or not set(MATRIX[name]) <= set(cell["new"])
+        ):
+            raise ValueError("No equivalent work or mandatory candidate phase missing.")
+        smaller = (
+            name.replace("150000x100", "15000x20")
+            .replace("30x4032", "3x1008")
+            .replace("pairs-1000", "pairs-6")
+            .replace("clusters-10", "clusters-2")
+        )
+        if smaller not in cells or ("15000x20" in name and "renewal-1500x1" not in cells):
+            raise ValueError("Measure the smaller workload first.")
+
+
+def paired_order(plan: Record) -> Iterator[tuple[str, str, int, str]]:
+    """Precommit the within-pair order, alternating the first revision on each repetition."""
+    _validate_matrix(plan)
+    for cell in MATRIX:
+        if cell not in plan["cells"]:
+            continue
+        for mode in ("cold", "warm"):
+            first = int(digest([plan["seed"], cell, mode]), 16) % 2
+            for repeat in range(WARMUPS + REPETITIONS):
+                for side in ("old", "new") if (repeat + first) % 2 == 0 else ("new", "old"):
+                    yield cell, mode, repeat, side
+
+
+def _admit_pair(row: Record, total_memory: int) -> None:
+    fields = (
+        "wall_ns",
+        "rss_bytes",
+        "temporary_bytes",
+        "compute_threads",
+        "available_bytes",
+        "scratch_bytes",
+        "required_bytes",
+    )
+    if (
+        row["integrity"] is not True
+        or not all(_integer(row[name]) for name in fields)
+        or not 0 < row["wall_ns"] <= 600 * 10**9
+        or not 0 < row["rss_bytes"] <= 4 * GIB
+        or row["temporary_bytes"] > GIB
+        or row["compute_threads"] != 1
+        or not total_memory <= 4 * row["available_bytes"] <= 4 * total_memory
+        or not 0 < row["required_bytes"] <= row["scratch_bytes"]
+        or row["scratch_bytes"] < 2 * GIB
+    ):
+        raise ValueError("Integrity or resource budget failed. Stop this workload.")
+    for counters in row["phases"].values():
+        if (
+            set(counters) != set(COUNTERS)
+            or not all(_integer(value) for value in counters.values())
+            or not counters["threads"]
+            or not counters["rss_bytes"]
+            or not counters["wall_ns"]
+            or any(
+                counters[name] > row[name] for name in ("wall_ns", "rss_bytes", "temporary_bytes")
+            )
+        ):
+            raise ValueError("Incomplete or inconsistent phase measurements.")
+
+
+def _contrast(old: list[int], new: list[int]) -> Record:
+    """Preserve absolute differences if a ratio would divide by zero."""
+    result: Record = dict(old=None, new=_stats(new), paired_delta=None, paired_ratio=None)
+    if old:
+        result["old"] = _stats(old)
+        result["paired_delta"] = _stats([y - x for x, y in zip(old, new, strict=True)])
+        if all(old):
+            ratios = [y / x for x, y in zip(old, new, strict=True)]
+            center = median(ratios)
+            result["paired_ratio"] = dict(
+                n=len(old),
+                p50=center,
+                p95=sorted(ratios)[math.ceil(0.95 * len(old)) - 1],
+                mad=median(abs(r - center) for r in ratios),
+            )
+    return result
+
+
+def _investigate(key: str, stats: Record, old: list[int], new: list[int]) -> bool:
+    if not old:
+        return False
+    if key in ("wall_ns", "cpu_ns"):
+        return (
+            stats["new"]["p50"] * 100 > stats["old"]["p50"] * 115
+            or stats["new"]["p95"] * 100 > stats["old"]["p95"] * 125
+            or bool(stats["paired_ratio"] and stats["paired_ratio"]["p50"] > 1.15)
+        )
+    if key in ("rss_bytes", "temporary_bytes", "output_bytes"):
+        return (
+            max(new) * 100 > max(old) * 120
+            or any(stats["new"][q] * 100 > stats["old"][q] * 120 for q in ("p50", "p95"))
+            or bool(stats["paired_ratio"] and stats["paired_ratio"]["p50"] > 1.20)
+        )
+    return False
+
+
+def compare(plan: Record, records: Iterable[Record], expected_digest: str) -> Record:
+    """Check independently pinned paired observations without launching any work.
+
+    Consume records in paired_order. A hard failure aborts the stream immediately.
+    Threshold alerts require investigation. Neither a partial matrix nor a clean
+    comparison establishes production limits.
+    """
+    try:
+        if digest(plan) != expected_digest:
+            raise ValueError("Plan changed.")
+        return _compare(json.loads(json.dumps(plan)), iter(records), expected_digest)
+    except (TypeError, KeyError, AttributeError, StopIteration, OverflowError):
+        raise ValueError("Invalid or incomplete paired observations.") from None
+
+
+def _compare(plan: Record, rows: Iterator[Record], key: str) -> Record:
+    from itertools import groupby
+
+    platform = plan["platform"]
+    stamp = digest(platform)
+    result: Record = {}
+    alerts: list[str] = []
+    launches: set[int] = set()
+    for (name, mode), slots in groupby(paired_order(plan), lambda entry: entry[:2]):
+        config = plan["cells"][name]
+        group: dict[str, list[Metrics]] = {"old": [], "new": []}
+        warm: dict[str, int] = {}
+        for _, _, repeat, side in slots:
+            row = next(rows)
+            required = (["startup"] if mode == "cold" else []) + config[side]
+            if (
+                row["attempt"] != key
+                or row["platform"] != stamp
+                or row["revision"] != plan[side]
+                or row["identity"] != config["identity"]
+                or (row["cell"], row["mode"], row["side"]) != (name, mode, side)
+                or not _integer(row["repeat"])
+                or row["repeat"] != repeat
+                or not _integer(row["call"])
+                or row["call"] != (repeat if mode == "warm" else 0)
+                or not _integer(row["pid"], 1)
+                or set(row["phases"]) != set(required)
+            ):
+                raise ValueError("Changed identity, phase coverage or pair order.")
+            _admit_pair(row, platform["memory_bytes"])
+            pid = row["pid"]
+            if mode == "cold" or repeat == 0:
+                if pid in launches:
+                    raise ValueError("Ambiguous subprocess identity.")
+                launches.add(pid)
+                warm[side] = pid
+            elif pid != warm[side]:
+                raise ValueError("Lost warm process.")
+            if repeat >= WARMUPS:
+                group[side].append({phase: dict(values) for phase, values in row["phases"].items()})
+        report: Record = {}
+        for phase in group["new"][0]:
+            summary = {}
+            for counter in COUNTERS:
+                old = [sample[phase][counter] for sample in group["old"] if phase in sample]
+                new = [sample[phase][counter] for sample in group["new"]]
+                stats = _contrast(old, new)
+                summary[counter] = stats
+                if _investigate(counter, stats, old, new):
+                    alerts.append(f"{name}/{mode}/{phase}/{counter}")
+            report[phase] = summary
+        result.setdefault(name, {})[mode] = report
+    sentinel = object()
+    if next(rows, sentinel) is not sentinel:
+        raise ValueError("Unexpected observations after the last pair.")
+    missing = [name for name in MATRIX if name not in result]
+    return dict(
+        attempt=key,
+        platform=stamp,
+        cells=result,
+        missing=missing,
+        alerts=alerts,
+        status="investigate" if alerts else "partial" if missing else "measured",
+        capacity="unqualified",
+    )
 
 
 if __name__ == "__main__":
