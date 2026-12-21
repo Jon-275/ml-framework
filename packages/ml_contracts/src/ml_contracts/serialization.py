@@ -19,8 +19,10 @@ from .model import ForecastSpec, ModelContract
 from .prediction import PredictionRecord
 from .promotion import EvaluationRecord, PromotionDecision, PromotionPolicy
 from .simulation import SimulationInputs
+from .workflow import WorkflowSpec
 
 CONTRACT_TYPES: dict[str, type[ContractBase]] = {
+    "workflow": WorkflowSpec,
     "decision-spec": DecisionSpec,
     "field-mapping": FieldMapping,
     "operations-spec": OperationsSpec,

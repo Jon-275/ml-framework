@@ -1,0 +1,1645 @@
+{
+  "$defs": {
+    "Calibration": {
+      "additionalProperties": false,
+      "description": "Exclusive development tail for probability mapping.",
+      "properties": {
+        "minimum_per_class": {
+          "exclusiveMinimum": 0,
+          "title": "Minimum Per Class",
+          "type": "integer"
+        },
+        "mode": {
+          "const": "isotonic-clip-v1",
+          "title": "Mode",
+          "type": "string"
+        },
+        "partition": {
+          "const": "development_tail",
+          "title": "Partition",
+          "type": "string"
+        },
+        "rows": {
+          "exclusiveMinimum": 0,
+          "title": "Rows",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "mode",
+        "partition",
+        "rows",
+        "minimum_per_class"
+      ],
+      "title": "Calibration",
+      "type": "object"
+    },
+    "Clusters": {
+      "additionalProperties": false,
+      "description": "K-means restarts and cluster count.",
+      "properties": {
+        "n_clusters": {
+          "maximum": 20,
+          "minimum": 2,
+          "title": "N Clusters",
+          "type": "integer"
+        },
+        "n_init": {
+          "maximum": 20,
+          "minimum": 1,
+          "title": "N Init",
+          "type": "integer"
+        },
+        "random_state": {
+          "$ref": "#/$defs/Seed"
+        }
+      },
+      "required": [
+        "n_clusters",
+        "n_init",
+        "random_state"
+      ],
+      "title": "Clusters",
+      "type": "object"
+    },
+    "Disabled": {
+      "additionalProperties": false,
+      "description": "No operation requested.",
+      "properties": {
+        "mode": {
+          "const": "none",
+          "title": "Mode",
+          "type": "string"
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "title": "Disabled",
+      "type": "object"
+    },
+    "ETS": {
+      "additionalProperties": false,
+      "description": "Built-in exponential smoothing form.",
+      "properties": {
+        "model": {
+          "enum": [
+            "ZZZ",
+            "AAA",
+            "AAN"
+          ],
+          "title": "Model",
+          "type": "string"
+        }
+      },
+      "required": [
+        "model"
+      ],
+      "title": "ETS",
+      "type": "object"
+    },
+    "Evaluation": {
+      "additionalProperties": false,
+      "description": "Evidence and support required before recommending review.",
+      "properties": {
+        "alpha": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Fraction"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "baseline": {
+          "enum": [
+            "training_prevalence",
+            "training_median",
+            "two_clusters",
+            "seasonal_naive",
+            "supplied"
+          ],
+          "title": "Baseline",
+          "type": "string"
+        },
+        "bootstrap_resamples": {
+          "maximum": 100000,
+          "minimum": 0,
+          "title": "Bootstrap Resamples",
+          "type": "integer"
+        },
+        "direction": {
+          "enum": [
+            "maximize",
+            "minimize"
+          ],
+          "title": "Direction",
+          "type": "string"
+        },
+        "extra_reference": {
+          "anyOf": [
+            {
+              "const": "naive",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Extra Reference"
+        },
+        "independent_unit": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+          "title": "Independent Unit",
+          "type": "string"
+        },
+        "min_events": {
+          "minimum": 0,
+          "title": "Min Events",
+          "type": "integer"
+        },
+        "min_group_units": {
+          "exclusiveMinimum": 0,
+          "title": "Min Group Units",
+          "type": "integer"
+        },
+        "min_rows": {
+          "exclusiveMinimum": 0,
+          "title": "Min Rows",
+          "type": "integer"
+        },
+        "min_units": {
+          "minimum": 2,
+          "title": "Min Units",
+          "type": "integer"
+        },
+        "minimum_improvement": {
+          "minimum": 0,
+          "title": "Minimum Improvement",
+          "type": "number"
+        },
+        "multiplicity": {
+          "const": "primary_only",
+          "title": "Multiplicity",
+          "type": "string"
+        },
+        "operating_threshold": {
+          "title": "Operating Threshold",
+          "type": "null"
+        },
+        "policy": {
+          "pattern": "^[a-z][a-z0-9_.-]{0,127}$",
+          "title": "Policy",
+          "type": "string"
+        },
+        "primary": {
+          "enum": [
+            "roc_auc",
+            "mae",
+            "brier",
+            "silhouette",
+            "mase"
+          ],
+          "title": "Primary",
+          "type": "string"
+        },
+        "secondary": {
+          "items": {
+            "enum": [
+              "average_precision",
+              "roc_auc",
+              "rmse",
+              "bias",
+              "adjusted_rand",
+              "mae"
+            ],
+            "type": "string"
+          },
+          "title": "Secondary",
+          "type": "array"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Seed"
+            },
+            {
+              "const": "evidence_digest",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Seed"
+        },
+        "seeds": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/Seed"
+          },
+          "title": "Seeds",
+          "type": "array"
+        },
+        "slices": {
+          "maxItems": 1,
+          "minItems": 1,
+          "prefixItems": [
+            {
+              "const": "all",
+              "type": "string"
+            }
+          ],
+          "title": "Slices",
+          "type": "array"
+        },
+        "stability_min": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Fraction"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "stability_statistic": {
+          "anyOf": [
+            {
+              "const": "min_aligned_agreement",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Stability Statistic"
+        },
+        "uncertainty": {
+          "enum": [
+            "paired_linear_capped",
+            "paired_order",
+            "descriptive"
+          ],
+          "title": "Uncertainty",
+          "type": "string"
+        },
+        "weight": {
+          "enum": [
+            "row",
+            "series",
+            "entity"
+          ],
+          "title": "Weight",
+          "type": "string"
+        }
+      },
+      "required": [
+        "policy",
+        "baseline",
+        "primary",
+        "direction",
+        "secondary",
+        "operating_threshold",
+        "minimum_improvement",
+        "min_rows",
+        "min_units",
+        "min_events",
+        "independent_unit",
+        "weight",
+        "alpha",
+        "bootstrap_resamples",
+        "uncertainty",
+        "seed",
+        "slices",
+        "min_group_units",
+        "multiplicity"
+      ],
+      "title": "Evaluation",
+      "type": "object"
+    },
+    "ExecutionBudget": {
+      "additionalProperties": false,
+      "description": "Job resource limits and transient failure policy.",
+      "properties": {
+        "backoff_seconds": {
+          "exclusiveMinimum": 0,
+          "title": "Backoff Seconds",
+          "type": "integer"
+        },
+        "concurrency": {
+          "const": 1,
+          "default": 1,
+          "title": "Concurrency",
+          "type": "integer"
+        },
+        "deterministic": {
+          "const": true,
+          "title": "Deterministic",
+          "type": "boolean"
+        },
+        "max_seconds": {
+          "exclusiveMinimum": 0,
+          "title": "Max Seconds",
+          "type": "integer"
+        },
+        "memory_mib": {
+          "exclusiveMinimum": 0,
+          "title": "Memory Mib",
+          "type": "integer"
+        },
+        "overlap": {
+          "const": "skip_recorded",
+          "title": "Overlap",
+          "type": "string"
+        },
+        "retry_limit": {
+          "minimum": 0,
+          "title": "Retry Limit",
+          "type": "integer"
+        },
+        "schedule": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Schedule"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "threads": {
+          "const": 1,
+          "default": 1,
+          "title": "Threads",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "max_seconds",
+        "memory_mib",
+        "deterministic",
+        "retry_limit",
+        "backoff_seconds",
+        "overlap"
+      ],
+      "title": "ExecutionBudget",
+      "type": "object"
+    },
+    "Explanation": {
+      "additionalProperties": false,
+      "description": "Held-out aggregate and restricted local explanations.",
+      "properties": {
+        "local": {
+          "const": "private_only",
+          "title": "Local",
+          "type": "string"
+        },
+        "method": {
+          "const": "ridge_terms_and_permutation",
+          "title": "Method",
+          "type": "string"
+        },
+        "population": {
+          "const": "validation",
+          "title": "Population",
+          "type": "string"
+        },
+        "reference": {
+          "const": "training",
+          "title": "Reference",
+          "type": "string"
+        },
+        "repeats": {
+          "exclusiveMinimum": 0,
+          "title": "Repeats",
+          "type": "integer"
+        },
+        "seed": {
+          "$ref": "#/$defs/Seed"
+        },
+        "tolerance": {
+          "exclusiveMinimum": 0,
+          "maximum": 1e-08,
+          "title": "Tolerance",
+          "type": "number"
+        }
+      },
+      "required": [
+        "method",
+        "population",
+        "reference",
+        "repeats",
+        "seed",
+        "tolerance",
+        "local"
+      ],
+      "title": "Explanation",
+      "type": "object"
+    },
+    "FitModel": {
+      "additionalProperties": false,
+      "description": "Keep the authored spelling for legacy digests. Resolve through the engine.",
+      "properties": {
+        "algorithm": {
+          "pattern": "^[a-z][a-z0-9._-]{0,95}$",
+          "title": "Algorithm",
+          "type": "string"
+        },
+        "id": {
+          "pattern": "^[a-z][a-z0-9_.-]{0,127}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "implementation": {
+          "pattern": "^\\d+\\.\\d+\\.\\d+$",
+          "title": "Implementation",
+          "type": "string"
+        },
+        "library": {
+          "enum": [
+            "scikit-learn",
+            "statsforecast"
+          ],
+          "title": "Library",
+          "type": "string"
+        },
+        "parameters": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Logistic"
+            },
+            {
+              "$ref": "#/$defs/Forest"
+            },
+            {
+              "$ref": "#/$defs/Ridge"
+            },
+            {
+              "$ref": "#/$defs/Clusters"
+            },
+            {
+              "$ref": "#/$defs/ETS"
+            }
+          ],
+          "title": "Parameters"
+        },
+        "provider": {
+          "const": "builtin",
+          "title": "Provider",
+          "type": "string"
+        },
+        "task": {
+          "enum": [
+            "classification",
+            "regression",
+            "clustering",
+            "forecasting"
+          ],
+          "title": "Task",
+          "type": "string"
+        },
+        "transform": {
+          "enum": [
+            "standard_numeric_onehot",
+            "none"
+          ],
+          "title": "Transform",
+          "type": "string"
+        },
+        "version": {
+          "pattern": "^\\d+\\.\\d+\\.\\d+$",
+          "title": "Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "task",
+        "algorithm",
+        "provider",
+        "library",
+        "implementation",
+        "parameters",
+        "transform"
+      ],
+      "title": "FitModel",
+      "type": "object"
+    },
+    "Fixed": {
+      "additionalProperties": false,
+      "description": "No search.",
+      "properties": {
+        "mode": {
+          "const": "fixed",
+          "title": "Mode",
+          "type": "string"
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "title": "Fixed",
+      "type": "object"
+    },
+    "Forest": {
+      "additionalProperties": false,
+      "description": "Bounded single-thread classifier settings.",
+      "properties": {
+        "n_estimators": {
+          "exclusiveMinimum": 0,
+          "maximum": 500,
+          "title": "N Estimators",
+          "type": "integer"
+        },
+        "n_jobs": {
+          "const": 1,
+          "title": "N Jobs",
+          "type": "integer"
+        },
+        "random_state": {
+          "$ref": "#/$defs/Seed"
+        }
+      },
+      "required": [
+        "n_estimators",
+        "random_state",
+        "n_jobs"
+      ],
+      "title": "Forest",
+      "type": "object"
+    },
+    "Fraction": {
+      "exclusiveMaximum": 1,
+      "exclusiveMinimum": 0,
+      "type": "number"
+    },
+    "Grid": {
+      "additionalProperties": false,
+      "description": "Candidate regularization values in tie-break order.",
+      "properties": {
+        "C": {
+          "items": {
+            "exclusiveMinimum": 0,
+            "type": "number"
+          },
+          "maxItems": 100,
+          "minItems": 1,
+          "title": "C",
+          "type": "array"
+        }
+      },
+      "required": [
+        "C"
+      ],
+      "title": "Grid",
+      "type": "object"
+    },
+    "InputField": {
+      "additionalProperties": false,
+      "description": "One physical binding, including the clock for point-in-time availability.",
+      "properties": {
+        "available_at": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+          "title": "Available At",
+          "type": "string"
+        },
+        "column": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+          "title": "Column",
+          "type": "string"
+        },
+        "dtype": {
+          "enum": [
+            "string",
+            "integer",
+            "float",
+            "datetime"
+          ],
+          "title": "Dtype",
+          "type": "string"
+        },
+        "nullable": {
+          "const": false,
+          "title": "Nullable",
+          "type": "boolean"
+        },
+        "role": {
+          "enum": [
+            "key",
+            "entity",
+            "time",
+            "feature",
+            "target",
+            "candidate",
+            "reference"
+          ],
+          "title": "Role",
+          "type": "string"
+        },
+        "source": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+          "title": "Source",
+          "type": "string"
+        },
+        "unit": {
+          "$ref": "#/$defs/Name"
+        }
+      },
+      "required": [
+        "source",
+        "column",
+        "role",
+        "dtype",
+        "unit",
+        "available_at",
+        "nullable"
+      ],
+      "title": "InputField",
+      "type": "object"
+    },
+    "InputSpec": {
+      "additionalProperties": false,
+      "description": "Approved relative source alias and a complete, unique field mapping.",
+      "properties": {
+        "cutoff": {
+          "$ref": "#/$defs/Instant"
+        },
+        "dataset": {
+          "pattern": "^[a-z][a-z0-9_.-]{0,127}$",
+          "title": "Dataset",
+          "type": "string"
+        },
+        "entity": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+          "title": "Entity",
+          "type": "string"
+        },
+        "exclusions": {
+          "const": "purge_unavailable",
+          "title": "Exclusions",
+          "type": "string"
+        },
+        "expected_rows": {
+          "exclusiveMinimum": 0,
+          "title": "Expected Rows",
+          "type": "integer"
+        },
+        "fields": {
+          "items": {
+            "$ref": "#/$defs/InputField"
+          },
+          "title": "Fields",
+          "type": "array"
+        },
+        "format": {
+          "const": "csv",
+          "title": "Format",
+          "type": "string"
+        },
+        "key": {
+          "items": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Key",
+          "type": "array"
+        },
+        "mature_at": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Mature At"
+        },
+        "missing": {
+          "const": "reject",
+          "title": "Missing",
+          "type": "string"
+        },
+        "positive": {
+          "anyOf": [
+            {
+              "const": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Positive"
+        },
+        "preparation": {
+          "pattern": "^[a-z][a-z0-9_.-]{0,127}$",
+          "title": "Preparation",
+          "type": "string"
+        },
+        "privacy": {
+          "const": "private",
+          "title": "Privacy",
+          "type": "string"
+        },
+        "revision": {
+          "$ref": "#/$defs/Name"
+        },
+        "source": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,95}\\.csv$",
+          "title": "Source",
+          "type": "string"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Target"
+        },
+        "time": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+          "title": "Time",
+          "type": "string"
+        },
+        "timezone": {
+          "const": "UTC",
+          "title": "Timezone",
+          "type": "string"
+        },
+        "totals": {
+          "items": {
+            "$ref": "#/$defs/Total"
+          },
+          "title": "Totals",
+          "type": "array"
+        }
+      },
+      "required": [
+        "source",
+        "format",
+        "dataset",
+        "revision",
+        "preparation",
+        "timezone",
+        "cutoff",
+        "key",
+        "entity",
+        "time",
+        "mature_at",
+        "target",
+        "positive",
+        "expected_rows",
+        "totals",
+        "missing",
+        "exclusions",
+        "privacy",
+        "fields"
+      ],
+      "title": "InputSpec",
+      "type": "object"
+    },
+    "Instant": {
+      "format": "date-time",
+      "type": "string"
+    },
+    "Logistic": {
+      "additionalProperties": false,
+      "description": "Fixed logistic solver settings.",
+      "properties": {
+        "max_iter": {
+          "exclusiveMinimum": 0,
+          "maximum": 10000,
+          "title": "Max Iter",
+          "type": "integer"
+        },
+        "random_state": {
+          "$ref": "#/$defs/Seed"
+        }
+      },
+      "required": [
+        "max_iter",
+        "random_state"
+      ],
+      "title": "Logistic",
+      "type": "object"
+    },
+    "Monitor": {
+      "additionalProperties": false,
+      "description": "Immutable half-open reference and observation windows.",
+      "properties": {
+        "alert": {
+          "const": "once_per_episode",
+          "title": "Alert",
+          "type": "string"
+        },
+        "alert_above": {
+          "$ref": "#/$defs/Fraction"
+        },
+        "as_of": {
+          "$ref": "#/$defs/Instant"
+        },
+        "input_edges": {
+          "items": {
+            "type": "number"
+          },
+          "title": "Input Edges",
+          "type": "array"
+        },
+        "min_units": {
+          "exclusiveMinimum": 0,
+          "title": "Min Units",
+          "type": "integer"
+        },
+        "mode": {
+          "const": "compare_windows",
+          "title": "Mode",
+          "type": "string"
+        },
+        "observe_end": {
+          "$ref": "#/$defs/Instant"
+        },
+        "observe_start": {
+          "$ref": "#/$defs/Instant"
+        },
+        "recover_below": {
+          "$ref": "#/$defs/Fraction"
+        },
+        "reference_end": {
+          "$ref": "#/$defs/Instant"
+        },
+        "reference_run": {
+          "$ref": "#/$defs/Name"
+        },
+        "reference_start": {
+          "$ref": "#/$defs/Instant"
+        },
+        "score_edges": {
+          "items": {
+            "$ref": "#/$defs/Fraction"
+          },
+          "title": "Score Edges",
+          "type": "array"
+        },
+        "score_run": {
+          "$ref": "#/$defs/Name"
+        },
+        "statistic": {
+          "const": "total_variation",
+          "title": "Statistic",
+          "type": "string"
+        }
+      },
+      "required": [
+        "mode",
+        "reference_run",
+        "reference_start",
+        "reference_end",
+        "observe_start",
+        "observe_end",
+        "as_of",
+        "input_edges",
+        "score_edges",
+        "statistic",
+        "alert_above",
+        "recover_below",
+        "min_units",
+        "alert",
+        "score_run"
+      ],
+      "title": "Monitor",
+      "type": "object"
+    },
+    "Name": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$",
+      "type": "string"
+    },
+    "NoExplanation": {
+      "additionalProperties": false,
+      "description": "No explanation requested.",
+      "properties": {
+        "method": {
+          "const": "none",
+          "title": "Method",
+          "type": "string"
+        }
+      },
+      "required": [
+        "method"
+      ],
+      "title": "NoExplanation",
+      "type": "object"
+    },
+    "NoOutcomes": {
+      "additionalProperties": false,
+      "description": "Label-free coverage only.",
+      "properties": {
+        "baseline": {
+          "title": "Baseline",
+          "type": "null"
+        },
+        "primary": {
+          "title": "Primary",
+          "type": "null"
+        }
+      },
+      "required": [
+        "primary",
+        "baseline"
+      ],
+      "title": "NoOutcomes",
+      "type": "object"
+    },
+    "Pair": {
+      "additionalProperties": false,
+      "description": "Two supplied prediction sources under a common training cutoff.",
+      "properties": {
+        "candidate": {
+          "$ref": "#/$defs/Name"
+        },
+        "reference": {
+          "$ref": "#/$defs/Name"
+        },
+        "task": {
+          "const": "regression",
+          "title": "Task",
+          "type": "string"
+        },
+        "train_entities": {
+          "items": {
+            "$ref": "#/$defs/Name"
+          },
+          "minItems": 1,
+          "title": "Train Entities",
+          "type": "array"
+        },
+        "training_end": {
+          "$ref": "#/$defs/Instant"
+        }
+      },
+      "required": [
+        "task",
+        "candidate",
+        "reference",
+        "training_end",
+        "train_entities"
+      ],
+      "title": "Pair",
+      "type": "object"
+    },
+    "Panel": {
+      "additionalProperties": false,
+      "description": "Use an already identified panel with no training split.",
+      "properties": {
+        "strategy": {
+          "enum": [
+            "supplied",
+            "batch"
+          ],
+          "title": "Strategy",
+          "type": "string"
+        }
+      },
+      "required": [
+        "strategy"
+      ],
+      "title": "Panel",
+      "type": "object"
+    },
+    "Partition": {
+      "additionalProperties": false,
+      "description": "A group or forward development, validation and sealed split.",
+      "properties": {
+        "audit_fraction": {
+          "$ref": "#/$defs/Fraction"
+        },
+        "gap_hours": {
+          "minimum": 0,
+          "title": "Gap Hours",
+          "type": "integer"
+        },
+        "group_by": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+          "title": "Group By",
+          "type": "string"
+        },
+        "seed": {
+          "$ref": "#/$defs/Seed"
+        },
+        "strategy": {
+          "enum": [
+            "temporal",
+            "group"
+          ],
+          "title": "Strategy",
+          "type": "string"
+        },
+        "training_window": {
+          "enum": [
+            "expanding",
+            "all_train"
+          ],
+          "title": "Training Window",
+          "type": "string"
+        },
+        "validation_fraction": {
+          "$ref": "#/$defs/Fraction"
+        }
+      },
+      "required": [
+        "strategy",
+        "validation_fraction",
+        "audit_fraction",
+        "gap_hours",
+        "group_by",
+        "seed",
+        "training_window"
+      ],
+      "title": "Partition",
+      "type": "object"
+    },
+    "Presentation": {
+      "additionalProperties": false,
+      "description": "Private aggregate output. Raw exports require a different authorization route.",
+      "properties": {
+        "audience": {
+          "const": "internal",
+          "title": "Audience",
+          "type": "string"
+        },
+        "destination": {
+          "pattern": "^[a-z][a-z0-9_.-]{0,127}$",
+          "title": "Destination",
+          "type": "string"
+        },
+        "failure": {
+          "const": "preserve",
+          "title": "Failure",
+          "type": "string"
+        },
+        "formats": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "const": "json",
+              "type": "string"
+            },
+            {
+              "const": "markdown",
+              "type": "string"
+            }
+          ],
+          "title": "Formats",
+          "type": "array"
+        },
+        "identity": {
+          "const": "content",
+          "title": "Identity",
+          "type": "string"
+        },
+        "include_row_scores": {
+          "const": false,
+          "default": false,
+          "title": "Include Row Scores",
+          "type": "boolean"
+        },
+        "logs": {
+          "const": "redacted",
+          "title": "Logs",
+          "type": "string"
+        },
+        "min_cell": {
+          "exclusiveMinimum": 0,
+          "title": "Min Cell",
+          "type": "integer"
+        },
+        "redaction": {
+          "const": "aggregate",
+          "title": "Redaction",
+          "type": "string"
+        },
+        "replay": {
+          "const": "verify",
+          "title": "Replay",
+          "type": "string"
+        },
+        "retention_days": {
+          "exclusiveMinimum": 0,
+          "title": "Retention Days",
+          "type": "integer"
+        },
+        "sections": {
+          "const": "standard",
+          "title": "Sections",
+          "type": "string"
+        },
+        "unit": {
+          "enum": [
+            "score",
+            "USD",
+            "kW",
+            "cluster"
+          ],
+          "title": "Unit",
+          "type": "string"
+        }
+      },
+      "required": [
+        "audience",
+        "unit",
+        "formats",
+        "sections",
+        "redaction",
+        "min_cell",
+        "destination",
+        "identity",
+        "retention_days",
+        "replay",
+        "logs",
+        "failure"
+      ],
+      "title": "Presentation",
+      "type": "object"
+    },
+    "Purpose": {
+      "additionalProperties": false,
+      "description": "Decision and supplied interpretation of the target.",
+      "properties": {
+        "decision": {
+          "pattern": "^[a-z][a-z0-9_.-]{0,127}$",
+          "title": "Decision",
+          "type": "string"
+        },
+        "excluded_uses": {
+          "items": {
+            "$ref": "#/$defs/Text"
+          },
+          "minItems": 1,
+          "title": "Excluded Uses",
+          "type": "array"
+        },
+        "horizon_hours": {
+          "minimum": 0,
+          "title": "Horizon Hours",
+          "type": "integer"
+        },
+        "intended_use": {
+          "$ref": "#/$defs/Text"
+        },
+        "observation": {
+          "$ref": "#/$defs/Text"
+        },
+        "outcome": {
+          "$ref": "#/$defs/Text"
+        },
+        "owner": {
+          "pattern": "^[a-z][a-z0-9_.-]{0,127}$",
+          "title": "Owner",
+          "type": "string"
+        },
+        "population": {
+          "$ref": "#/$defs/Text"
+        },
+        "question": {
+          "$ref": "#/$defs/Text"
+        },
+        "reviewer": {
+          "pattern": "^[a-z][a-z0-9_.-]{0,127}$",
+          "title": "Reviewer",
+          "type": "string"
+        },
+        "success": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "required": [
+        "decision",
+        "question",
+        "population",
+        "observation",
+        "outcome",
+        "horizon_hours",
+        "intended_use",
+        "excluded_uses",
+        "owner",
+        "reviewer",
+        "success"
+      ],
+      "title": "Purpose",
+      "type": "object"
+    },
+    "Ridge": {
+      "additionalProperties": false,
+      "description": "Positive regularization on the original target scale.",
+      "properties": {
+        "alpha": {
+          "exclusiveMinimum": 0,
+          "title": "Alpha",
+          "type": "number"
+        }
+      },
+      "required": [
+        "alpha"
+      ],
+      "title": "Ridge",
+      "type": "object"
+    },
+    "Rolling": {
+      "additionalProperties": false,
+      "description": "Non-overlapping origins with a single common reserve.",
+      "properties": {
+        "frequency": {
+          "const": "hourly",
+          "title": "Frequency",
+          "type": "string"
+        },
+        "gap_hours": {
+          "const": 0,
+          "title": "Gap Hours",
+          "type": "integer"
+        },
+        "group_by": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+          "title": "Group By",
+          "type": "string"
+        },
+        "horizons": {
+          "items": {
+            "exclusiveMinimum": 0,
+            "type": "integer"
+          },
+          "title": "Horizons",
+          "type": "array"
+        },
+        "reserve_steps": {
+          "exclusiveMinimum": 0,
+          "title": "Reserve Steps",
+          "type": "integer"
+        },
+        "season": {
+          "minimum": 2,
+          "title": "Season",
+          "type": "integer"
+        },
+        "seed": {
+          "$ref": "#/$defs/Seed"
+        },
+        "strategy": {
+          "const": "rolling",
+          "title": "Strategy",
+          "type": "string"
+        },
+        "stride": {
+          "exclusiveMinimum": 0,
+          "title": "Stride",
+          "type": "integer"
+        },
+        "training_window": {
+          "const": "672_hours",
+          "title": "Training Window",
+          "type": "string"
+        },
+        "windows": {
+          "minimum": 2,
+          "title": "Windows",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "strategy",
+        "group_by",
+        "gap_hours",
+        "training_window",
+        "frequency",
+        "horizons",
+        "season",
+        "windows",
+        "stride",
+        "reserve_steps",
+        "seed"
+      ],
+      "title": "Rolling",
+      "type": "object"
+    },
+    "SavedModel": {
+      "additionalProperties": false,
+      "description": "A pinned fitted run, never a mutable active-model alias.",
+      "properties": {
+        "artifact_run": {
+          "$ref": "#/$defs/Name"
+        },
+        "task": {
+          "const": "classification",
+          "title": "Task",
+          "type": "string"
+        }
+      },
+      "required": [
+        "task",
+        "artifact_run"
+      ],
+      "title": "SavedModel",
+      "type": "object"
+    },
+    "Schedule": {
+      "additionalProperties": false,
+      "description": "An inert daily template requiring separate permission to register.",
+      "properties": {
+        "frequency": {
+          "const": "daily",
+          "title": "Frequency",
+          "type": "string"
+        },
+        "input_cutoff": {
+          "const": "scheduled_instant",
+          "title": "Input Cutoff",
+          "type": "string"
+        },
+        "local_time": {
+          "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$",
+          "title": "Local Time",
+          "type": "string"
+        },
+        "missed": {
+          "const": "skip_recorded",
+          "title": "Missed",
+          "type": "string"
+        },
+        "timezone": {
+          "pattern": "^[A-Za-z_]+(/[A-Za-z_+-]+)*$",
+          "title": "Timezone",
+          "type": "string"
+        }
+      },
+      "required": [
+        "timezone",
+        "local_time",
+        "frequency",
+        "input_cutoff",
+        "missed"
+      ],
+      "title": "Schedule",
+      "type": "object"
+    },
+    "Search": {
+      "additionalProperties": false,
+      "description": "Declare the complete development selection procedure.",
+      "properties": {
+        "aggregation": {
+          "const": "equal_fold_mean",
+          "title": "Aggregation",
+          "type": "string"
+        },
+        "blocks": {
+          "const": "equal_expanding",
+          "title": "Blocks",
+          "type": "string"
+        },
+        "folds": {
+          "maximum": 50,
+          "minimum": 2,
+          "title": "Folds",
+          "type": "integer"
+        },
+        "mode": {
+          "const": "grid",
+          "title": "Mode",
+          "type": "string"
+        },
+        "objective": {
+          "const": "roc_auc",
+          "title": "Objective",
+          "type": "string"
+        },
+        "seed": {
+          "$ref": "#/$defs/Seed"
+        },
+        "space": {
+          "$ref": "#/$defs/Grid"
+        },
+        "stop": {
+          "const": "complete_or_block",
+          "title": "Stop",
+          "type": "string"
+        },
+        "strategy": {
+          "const": "forward",
+          "title": "Strategy",
+          "type": "string"
+        },
+        "tie": {
+          "const": "first_declared",
+          "title": "Tie",
+          "type": "string"
+        },
+        "timeout_seconds": {
+          "exclusiveMinimum": 0,
+          "title": "Timeout Seconds",
+          "type": "integer"
+        },
+        "trials": {
+          "exclusiveMinimum": 0,
+          "title": "Trials",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "mode",
+        "space",
+        "folds",
+        "strategy",
+        "objective",
+        "aggregation",
+        "blocks",
+        "seed",
+        "trials",
+        "timeout_seconds",
+        "tie",
+        "stop"
+      ],
+      "title": "Search",
+      "type": "object"
+    },
+    "Seed": {
+      "maximum": 4294967295,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "Text": {
+      "maxLength": 512,
+      "minLength": 1,
+      "pattern": "^[^\\x00-\\x1f`$}{]+$",
+      "type": "string"
+    },
+    "Total": {
+      "additionalProperties": false,
+      "description": "A control sum in the field's own unit.",
+      "properties": {
+        "column": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+          "title": "Column",
+          "type": "string"
+        },
+        "expected": {
+          "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
+          "title": "Expected",
+          "type": "string"
+        }
+      },
+      "required": [
+        "column",
+        "expected"
+      ],
+      "title": "Total",
+      "type": "object"
+    }
+  },
+  "$id": "urn:ml-platform:contracts:workflow:1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "One versioned design. The engine checks algorithm and provider membership separately.",
+  "properties": {
+    "calibration": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Disabled"
+        },
+        {
+          "$ref": "#/$defs/Calibration"
+        }
+      ],
+      "title": "Calibration"
+    },
+    "data": {
+      "$ref": "#/$defs/InputSpec"
+    },
+    "evaluation": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Evaluation"
+        },
+        {
+          "$ref": "#/$defs/NoOutcomes"
+        }
+      ],
+      "title": "Evaluation"
+    },
+    "execution": {
+      "$ref": "#/$defs/ExecutionBudget"
+    },
+    "explanation": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/NoExplanation"
+        },
+        {
+          "$ref": "#/$defs/Explanation"
+        }
+      ],
+      "title": "Explanation"
+    },
+    "mode": {
+      "enum": [
+        "fit_and_evaluate",
+        "compare",
+        "score",
+        "monitor"
+      ],
+      "title": "Mode",
+      "type": "string"
+    },
+    "model": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/FitModel"
+        },
+        {
+          "$ref": "#/$defs/SavedModel"
+        },
+        {
+          "$ref": "#/$defs/Pair"
+        }
+      ],
+      "title": "Model"
+    },
+    "monitoring": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Disabled"
+        },
+        {
+          "$ref": "#/$defs/Monitor"
+        }
+      ],
+      "title": "Monitoring"
+    },
+    "output": {
+      "$ref": "#/$defs/Presentation"
+    },
+    "purpose": {
+      "$ref": "#/$defs/Purpose"
+    },
+    "schema": {
+      "const": "workflow/1",
+      "title": "Schema",
+      "type": "string"
+    },
+    "split": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Partition"
+        },
+        {
+          "$ref": "#/$defs/Rolling"
+        },
+        {
+          "$ref": "#/$defs/Panel"
+        }
+      ],
+      "title": "Split"
+    },
+    "tuning": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Fixed"
+        },
+        {
+          "$ref": "#/$defs/Search"
+        }
+      ],
+      "title": "Tuning"
+    }
+  },
+  "required": [
+    "schema",
+    "mode",
+    "purpose",
+    "data",
+    "split",
+    "model",
+    "tuning",
+    "calibration",
+    "explanation",
+    "monitoring",
+    "evaluation",
+    "execution",
+    "output"
+  ],
+  "title": "WorkflowSpec",
+  "type": "object"
+}
