@@ -19,7 +19,7 @@ ml-delivery = { workspace = true }
 dev = [
     "pytest>=8,<10", "pytest-timeout>=2.3,<3", "hypothesis>=6",
     "ruff>=0.17,<1", "mypy>=2.4,<3", "pandas-stubs", "hatchling>=1.27,<2",
-    "types-defusedxml>=0.7,<0.8", "types-jsonschema", "jsonschema>=4.23,<5",
+    "types-defusedxml>=0.7,<0.8", "types-jsonschema", "types-PyYAML>=6,<7", "jsonschema>=4.23,<5",
     "import-linter>=2,<3",
 ]
 
