@@ -1,0 +1,7 @@
+---
+name: ml-run
+description: "Reserved for ml-run. This operation is unavailable."
+---
+
+Stop without calling a tool. This resource has no enabled operation.
+The [shared contract](contract.md) defines the requirements for future use.

@@ -11,6 +11,7 @@ dependencies = ["ml-contracts==1.4.0", "ml-framework[tabular]==1.4.0", "ml-adapt
 
 [project.scripts]
 ml-delivery = "ml_delivery.cli:main"
+ml-skills = "ml_delivery.skill_distribution:main"
 
 [project.optional-dependencies]
 forecast = ["ml-framework[forecast]==1.4.0"]

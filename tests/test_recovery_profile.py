@@ -64,6 +64,7 @@ def test_local_entry_points(tmp_path: Path) -> None:
     assert scripts == {
         "ml-contracts": "ml_contracts.cli:main",
         "ml-delivery": "ml_delivery.cli:main",
+        "ml-skills": "ml_delivery.skill_distribution:main",
     }
     for verb in ("serve", "deploy", "managed"):
         with pytest.raises(SystemExit) as blocked:
