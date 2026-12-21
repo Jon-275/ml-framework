@@ -27,13 +27,12 @@ from ml_contracts import (
     load_contract,
 )
 from ml_contracts.base import ContractBase
-from ml_contracts.csv_format import CSVValidationError, format_csv, parse_cell, parse_csv
+from ml_contracts.csv_format import CSVTable, CSVValidationError, format_csv, parse_cell, parse_csv
 from ml_contracts.features import FeatureSpec
 from ml_contracts.intake import DecisionSpec, FieldMapping, OperationsSpec, OutputSpec
-from ml_contracts.workflow import Partition, WorkflowSpec
+from ml_contracts.workflow import Calibration, Partition, WorkflowSpec
 from ml_framework.coverage import MIN_SUPPORT, training_coverage
 from ml_framework.data import (
-    DatasetSplit,
     keys,
     normalize,
     row_key,
@@ -180,6 +179,107 @@ def _instant(value: str) -> datetime:
     return datetime.fromisoformat(value)
 
 
+@dataclass(frozen=True)
+class _Roster:
+    """Retained provisional fit inputs and exact accounting after timestamp purges."""
+
+    train: pd.DataFrame
+    counts: dict[str, int]
+    purges: dict[int, str]
+    digest: str
+    calibration: pd.DataFrame | None
+
+
+class _InvalidCalibration(ValueError):
+    """The requested development tail cannot support calibration."""
+
+
+def _renewal_roster(
+    frame: pd.DataFrame,
+    spec: DatasetSpec,
+    maturities: dict[str, tuple[int, datetime]],
+    gap_hours: int,
+    calibration: Calibration | None,
+) -> _Roster:
+    """Choose whole temporal cutoffs first, then purge using observed UTC clocks."""
+    time = spec.time_column
+    if time is None:
+        raise ValueError("renewal requires observation times")
+    # A day is not necessarily one observation period. Preserve the legacy
+    # fraction and tie rules but disable its period-count purge for this path.
+    outer = scoring_spec(spec).model_copy(
+        update={"split": spec.split.model_copy(update={"label_horizon": 0})}
+    )
+    split = split_dataset(frame, outer)
+    stages = {"train": split.train}
+    if calibration:
+        # The splitter returns canonical key order, not chronological order.
+        ordered = split.train.sort_values(time, kind="stable")
+        cut = len(ordered) - calibration.rows
+        if cut < 2 or ordered[time].iloc[cut - 1] == ordered[time].iloc[cut]:
+            raise _InvalidCalibration
+        stages = {"train": ordered.iloc[:cut], "calibration": ordered.iloc[cut:]}
+    stages.update(validation=split.validation, audit=split.test)
+    assignments: dict[str, JsonValue] = {}
+    counts: dict[str, int] = {}
+    purges: dict[int, str] = {}
+    names = list(stages)
+    for index, (name, part) in enumerate(stages.items()):
+        members = keys(part, outer)
+        late: set[str] = set()
+        if name != "audit":
+            boundary = stages[names[index + 1]][time].min().to_pydatetime()
+            late = {
+                key
+                for key in members
+                if (boundary - maturities[key][1]) // timedelta(hours=1) < gap_hours
+            }
+            for key in late:
+                purges[maturities[key][0]] = f"{name}_label_too_late"
+        remaining = part.loc[[key not in late for key in members]]
+        if remaining.empty or (name == "train" and remaining[time].nunique() < 2):
+            if calibration and name in ("train", "calibration"):
+                raise _InvalidCalibration
+            raise ValueError("insufficient temporal support")
+        stages[name] = remaining
+        counts[name] = len(remaining)
+        assignments.update((key, "purged" if key in late else name) for key in members)
+    counts["purged"] = len(purges)
+    if assignments.keys() != maturities.keys() or sum(counts.values()) != len(maturities):
+        raise ValueError("incomplete partition coverage")
+    return _Roster(
+        stages["train"],
+        counts,
+        purges,
+        canonical_digest({"schema": "renewal-inspection/1", "roster": assignments}),
+        stages.get("calibration"),
+    )
+
+
+def _check_calibration(
+    roster: _Roster,
+    table: CSVTable,
+    mapping: FieldMapping,
+    maturities: dict[str, tuple[int, datetime]],
+    calibration: Calibration,
+) -> None:
+    """Count classes only for retained fit and calibration rows, never held-out labels."""
+    target = mapping.dataset.target
+    if target is None or roster.calibration is None:
+        raise _InvalidCalibration
+    source = next(f.source for f in mapping.fields if f.column == target)
+    column = table.header.index(source)
+    typed = FeatureSpec(name=target, dtype="integer")
+    positions = {row: i for i, row in enumerate(table.row_numbers)}
+    for part, required in ((roster.train, 1), (roster.calibration, calibration.minimum_per_class)):
+        positives = sum(
+            parse_cell(typed, table.rows[positions[maturities[key][0]]][column]) == 1
+            for key in keys(part, mapping.dataset)
+        )
+        if min(positives, len(part) - positives) < required:
+            raise _InvalidCalibration
+
+
 @dataclass
 class _Inspected:
     """Only the inspected, reconciled bytes can be submitted to SnapshotStore."""
@@ -188,7 +288,7 @@ class _Inspected:
     frame: pd.DataFrame
     timing_digest: str
     row_numbers: tuple[int, ...] = ()
-    split: DatasetSplit | None = None
+    split: _Roster | None = None
 
     def read(self, spec: DatasetSpec) -> pd.DataFrame:
         """Expose the exact rows checked by this inspection."""
@@ -208,7 +308,11 @@ def _inspect(source: Path, m: FieldMapping) -> _Inspected:
 
 
 def _inspect_payload(
-    payload: bytes, m: FieldMapping, *, workflow: Partition | None = None
+    payload: bytes,
+    m: FieldMapping,
+    *,
+    workflow: Partition | None = None,
+    calibration: Calibration | None = None,
 ) -> _Inspected:
     """Check the same CSV controls for both routes. Workflow preview never returns labels."""
     spec = m.dataset
@@ -250,6 +354,7 @@ def _inspect_payload(
         )
     seen: dict[str, int] = {}
     ambiguous: set[int] = set()
+    entity_rows: dict[str, list[tuple[str, int]]] = {}
     rows = []
     timing = []
     maturities: dict[str, tuple[int, datetime]] = {}
@@ -300,6 +405,9 @@ def _inspect_payload(
                 issue(n, f.column, "invalid_value", f"Supply a valid {columns[f.column].dtype}.")
         if all(key in record for key in spec.primary_key):
             key = row_key(tuple(record[k] for k in spec.primary_key))
+            if workflow and all(c in record for c in spec.entity_columns):
+                entity = row_key(tuple(record[c] for c in spec.entity_columns))
+                entity_rows.setdefault(entity, []).append((key, n))
             first = seen.setdefault(key, n)
             if first != n:
                 if workflow is not None and first not in ambiguous:
@@ -365,6 +473,11 @@ def _inspect_payload(
             rows.append(record)
             if workflow is None:
                 timing.append(row_key(tuple(raw[k] for k in sorted(required))))
+    # A composite primary key does not grant permission to reuse an entity's history.
+    for occurrences in entity_rows.values():
+        if len({key for key, _ in occurrences}) > 1:
+            for _, number in occurrences:
+                issue(number, "entity", "repeated_entity", "Use one observation per entity.")
     if len(table) != m.expected_rows:
         issue(0, "expected_rows", "count_mismatch", "Reconcile the file with the owner count.")
     for c in m.controls:
@@ -372,11 +485,25 @@ def _inspect_payload(
             issue(0, c.column, "total_mismatch", "Reconcile with the independent control total.")
     frame = pd.DataFrame(rows, dtype=object)
     eligible = len(table) - len({item["row"] for item in issues if item["row"]})
-    parts = None
+    roster = None
     # Never derive a split on a filtered subset. Wait for a complete file.
-    if not issues and spec.split.strategy == "temporal" and spec.time_column:
+    if not issues and workflow is not None:
         try:
-            parts = split_dataset(frame, spec if workflow is None else scoring_spec(spec))
+            roster = _renewal_roster(frame, spec, maturities, workflow.gap_hours, calibration)
+            if calibration:
+                _check_calibration(roster, table, m, maturities, calibration)
+        except _InvalidCalibration:
+            issue(
+                0,
+                "calibration",
+                "invalid_calibration",
+                "Reserve a separate mature tail with enough examples of both classes.",
+            )
+        except ValueError:
+            issue(0, "split", "invalid_split", "Check split fractions, gap and distinct dates.")
+    elif not issues and spec.split.strategy == "temporal" and spec.time_column:
+        try:
+            parts = split_dataset(frame, spec)
         except ValueError:
             issue(0, "split", "invalid_split", "Check split fractions, horizon and distinct dates.")
         else:
@@ -387,8 +514,7 @@ def _inspect_payload(
                 boundary = following[spec.time_column].min().to_pydatetime()
                 for source_key in keys(part, spec):
                     source_row, known = maturities[source_key]
-                    gap = workflow.gap_hours if workflow is not None else 0
-                    if (boundary - known) // timedelta(hours=1) < gap:
+                    if known > boundary:
                         eligible -= 1
                         issue(
                             source_row,
@@ -410,7 +536,7 @@ def _inspect_payload(
         frame,
         canonical_digest([entry for entry in sorted(timing)]),
         tuple(table.row_numbers),
-        parts,
+        roster,
     )
 
 
@@ -441,7 +567,7 @@ class Inspection:
         return result
 
 
-def _training_summary(split: DatasetSplit, mapping: FieldMapping, minimum: int) -> dict[str, Any]:
+def _training_summary(split: _Roster, mapping: FieldMapping, minimum: int) -> dict[str, Any]:
     """Expose only supported training coverage, never raw features, keys or labels."""
     train = split.train
     dataset = mapping.dataset
@@ -484,7 +610,8 @@ def inspect_rows(payload: bytes, spec: WorkflowSpec) -> Inspection:
     mapping = expand(spec).mapping
     if not isinstance(spec.split, Partition):
         raise ValueError("expected renewal partitions")
-    inspected = _inspect_payload(payload, mapping, workflow=spec.split)
+    calibration = spec.calibration if isinstance(spec.calibration, Calibration) else None
+    inspected = _inspect_payload(payload, mapping, workflow=spec.split, calibration=calibration)
     report = inspected.report
     problems = report["issues"]
     total = report["input_rows"]
@@ -498,12 +625,13 @@ def inspect_rows(payload: bytes, spec: WorkflowSpec) -> Inspection:
         if item["row"]:
             reasons.setdefault(item["row"], set()).add(code)
         actions[code, item["action"]] += 1
+    purges = inspected.split.purges if inspected.split and not problems else {}
     ordinals = tuple(
         RowDisposition(
             index,
             row,
             "invalid" if row in reasons else "accepted",
-            tuple(sorted(reasons.get(row, set()))),
+            (purges[row],) if row in purges else tuple(sorted(reasons.get(row, set()))),
         )
         for index, row in enumerate(inspected.row_numbers, start=1)
     )
@@ -524,14 +652,9 @@ def inspect_rows(payload: bytes, spec: WorkflowSpec) -> Inspection:
         split = inspected.split
         if split is None:
             raise ValueError("missing provisional split")
-        partitions = {
-            "train": len(split.train),
-            "validation": len(split.validation),
-            "audit": len(split.test),
-        }
-        partitions["purged"] = accepted - sum(partitions.values())
-        if partitions["purged"] < 0:
-            raise ValueError("partition counts exceed accepted records")
+        partitions = split.counts
+        if sum(partitions.values()) != accepted:
+            raise ValueError("partition counts do not match accepted records")
         profile = _training_summary(split, mapping, spec.output.min_cell)
         if profile.get("withheld") or profile["coverage"]["status"] == "withheld":
             limitations.append("TRAINING_COVERAGE_WITHHELD")
@@ -541,6 +664,7 @@ def inspect_rows(payload: bytes, spec: WorkflowSpec) -> Inspection:
                 "payload": hashlib.sha256(payload).hexdigest(),
                 "split": split.digest,
                 "gap_hours": spec.split.gap_hours,
+                "calibration": calibration.digest() if calibration else None,
                 "rows": accepted,
             }
         )
@@ -559,6 +683,7 @@ def inspect_rows(payload: bytes, spec: WorkflowSpec) -> Inspection:
         ],
         "exclusions": counts,
         "reconciliation": {
+            **({"purges": dict(Counter(purges.values()))} if purges else {}),
             "ordinal_coverage": covered,
             "expected_rows": mapping.expected_rows,
             "count_matches": total == mapping.expected_rows if covered else None,

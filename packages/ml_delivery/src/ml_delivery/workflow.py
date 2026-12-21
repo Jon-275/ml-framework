@@ -47,10 +47,16 @@ class AccessibleFigure:
 
     def _repr_html_(self) -> str:
         """Pair a noninteractive proportional strip with an equivalent table."""
-        colors = ("#115e59", "#245b91", "#945319", "#686868")
+        colors = {
+            "train": "#115e59",
+            "calibration": "#7b4789",
+            "validation": "#245b91",
+            "audit": "#945319",
+            "purged": "#686868",
+        }
         spans = "".join(
-            f'<span style="flex:{count};background:{color};height:1rem"></span>'
-            for (_, count), color in zip(self.counts, colors, strict=True)
+            f'<span style="flex:{count};background:{colors[name]};height:1rem"></span>'
+            for name, count in self.counts
         )
         table = AggregateTable(
             "Provisional partition counts", tuple((name, str(n)) for name, n in self.counts)
@@ -117,9 +123,11 @@ class Receipt:
         if not self.data_valid:
             raise ValueError("check the data before requesting split counts")
         counts = self.details["split_counts"]
-        return AccessibleFigure(
-            tuple((key, counts[key]) for key in ("train", "validation", "audit", "purged"))
-        )
+        stages = ["train"]
+        if "calibration" in counts:
+            stages.append("calibration")
+        stages.extend(("validation", "audit", "purged"))
+        return AccessibleFigure(tuple((key, counts[key]) for key in stages))
 
     def require_valid(self) -> Self:
         """Fail on a completed but invalid check, including an unavailable provider."""

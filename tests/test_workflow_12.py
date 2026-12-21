@@ -153,11 +153,21 @@ def test_overlap_and_maturity(tmp_path: Path) -> None:
     assert result.ordinals[0].row == 3
     rows = list(csv.reader(payload.decode().splitlines()))
     rows[6][5] = rows[8][1]
-    assert inspect_rows(_bytes(rows), spec).details["exclusions"] == {"train_label_too_late": 1}
+    delayed = inspect_rows(_bytes(rows), spec)
+    # A complete label observed after a provisional boundary belongs to a
+    # purge within accepted rows. A label after the source cutoff is invalid.
+    assert delayed.data_valid and delayed.details["accepted"] == 10
+    assert delayed.ordinals[5].status == "accepted"
+    assert delayed.ordinals[5].reasons == ("train_label_too_late",)
+    rejection = delayed.details["reconciliation"]
+    assert isinstance(rejection, dict) and rejection["purges"] == {"train_label_too_late": 1}
+    assert delayed.details["split_counts"] == {"train": 5, "validation": 2, "audit": 2, "purged": 1}
     edited = json.loads(spec.model_dump_json())
     edited["split"]["gap_hours"] = 1
     result = inspect_rows(payload, WorkflowSpec.model_validate_json(json.dumps(edited)))
-    assert result.details["exclusions"] == {
+    assert result.data_valid and result.details["exclusions"] == {}
+    check = result.details["reconciliation"]
+    assert isinstance(check, dict) and check["purges"] == {
         "train_label_too_late": 1,
         "validation_label_too_late": 1,
     }
@@ -293,11 +303,16 @@ def test_calibration_tail_excluded_from_training(tmp_path: Path) -> None:
     assert html.count("<span") == 5 and "calibration" in html and ">200<" in html
 
 
-@pytest.mark.parametrize("fault", ["too_large", "all_development", "tie", "insufficient", "no_fit"])
+@pytest.mark.parametrize("fault", ["actual_tail", "tie", "insufficient", "no_fit"])
 def test_invalid_calibration(tmp_path: Path, fault: str) -> None:
     payload, spec = _source(tmp_path, 1500)
     rows = list(csv.reader(io.StringIO(payload.decode())))
-    count = {"too_large": 1501, "all_development": 900}.get(fault, 200)
+    count = 890 if fault == "actual_tail" else 200
+    if fault == "actual_tail":
+        # Fewer distinct times in the holdout shrink actual development
+        # below the nominal 900, though the total file still has 1,500 rows.
+        for row in rows[-100:]:
+            row[1] = row[3] = rows[1400][1]
     if fault == "tie":
         rows[701][1] = rows[701][3] = rows[700][1]
     if fault == "insufficient":
@@ -323,3 +338,40 @@ def test_repeated_entity_without_history(tmp_path: Path) -> None:
     assert check.details["exclusions"] == {"repeated_entity": 3}
     assert check.details["rejected"] == 3
     assert [r.ordinal for r in check.ordinals if r.status == "invalid"] == [1, 901, 1201]
+
+
+def test_calibration_support_after_purges(tmp_path: Path) -> None:
+    """Use actual retained support, without substituting validation or audit outcomes."""
+    payload, spec = _source(tmp_path, 1500)
+    rows = list(csv.reader(io.StringIO(payload.decode())))
+    spec = _calibrated(spec)
+    for i, row in enumerate(rows[701:901]):
+        row[4] = str(int(i < 20))
+    valid = intake.inspect_rows(_bytes(rows), spec)
+    assert valid.data_valid
+    rows[700][5] = rows[702][1]
+    rows[899][5] = rows[902][1]
+    rows[1200][5] = rows[1202][1]
+    purged = intake.inspect_rows(_bytes(rows), spec)
+    assert purged.data_valid and purged.details["accepted"] == 1500
+    assert purged.details["split_counts"] == {
+        "train": 699,
+        "calibration": 199,
+        "validation": 299,
+        "audit": 300,
+        "purged": 3,
+    }
+    reconciliation = purged.details["reconciliation"]
+    assert isinstance(reconciliation, dict) and reconciliation["purges"] == {
+        "train_label_too_late": 1,
+        "calibration_label_too_late": 1,
+        "validation_label_too_late": 1,
+    }
+    for row in rows[901:]:
+        row[4] = str(1 - int(row[4]))
+    assert intake.inspect_rows(_bytes(rows), spec).details == purged.details
+    rows[701][5] = rows[902][1]
+    insufficient = intake.inspect_rows(_bytes(rows), spec)
+    assert not insufficient.data_valid and insufficient.details["exclusions"] == {
+        "invalid_calibration": 1
+    }
