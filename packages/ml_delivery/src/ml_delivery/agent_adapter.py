@@ -50,6 +50,7 @@ class Grant:
     expires: datetime
     restricted: bool
     source: str | None = None
+    source_digest: str | None = None
 
 
 @dataclass(frozen=True)
@@ -75,7 +76,11 @@ class Broker(Protocol):
     """A separately restricted service. Never accept a broker from a host request."""
 
     def current(self) -> Grant | None:
-        """Resolve an authenticated, unrevoked grant or deny the request."""
+        """Resolve an authenticated, unrevoked grant or deny the request.
+
+        For inspection independently confirm the approved SHA-256 of the
+        current source bytes on every check. Never infer it from a reply.
+        """
         ...
 
     def invoke(self, call: Call) -> Reply:
@@ -202,13 +207,17 @@ def _bind(broker: Broker, grant: Grant, data: Record) -> tuple[Call, RunSpec, Ru
     if spec.config_id != grant.config_id:
         raise PermissionError
     if op == "check-data":
-        if spec.spec().data.source != grant.source:
+        if (
+            spec.spec().data.source != grant.source
+            or not isinstance(grant.source_digest, str)
+            or not re.fullmatch("[a-f0-9]{64}", grant.source_digest)
+        ):
             raise PermissionError
         _live(broker, grant)
         info = (grant.project / spec.spec().data.source).lstat()
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise PermissionError
-    elif grant.source is not None:
+    elif grant.source is not None or grant.source_digest is not None:
         raise PermissionError
     return Call(grant, tuple(argv), stdin, _live(broker, grant)), spec, previous
 
@@ -387,7 +396,39 @@ def _settings(details: Record, spec: RunSpec, previous: RunSpec | None) -> Recor
     }
 
 
-def _project(result: Record, data: Record, spec: RunSpec, previous: RunSpec | None) -> Record:
+def _coverage_limits(details: Record, valid: bool) -> list[str]:
+    """Reconcile limitations with the already checked ordinal and training evidence."""
+    limits = []
+    check = details["reconciliation"]
+    if not check["ordinal_coverage"]:
+        limits.append("UNAVAILABLE_ROW_COVERAGE")
+    if not check["controls"]:
+        limits.append("ROW_COUNT_ONLY")
+    if limits:
+        _require(check["totals_match"] is None)
+    profile = details["training_profile"]
+    if not valid:
+        _require(profile is None)
+        return limits
+    _require(
+        type(profile) is dict
+        and profile["partition"] == "train"
+        and profile["rows"] == details["split_counts"]["train"]
+    )
+    if "withheld" in profile:
+        _require(profile["withheld"] == "low_training_support" and profile["coverage"] is None)
+        limits.append("TRAINING_COVERAGE_WITHHELD")
+    else:
+        status = profile["coverage"]["status"]
+        _require(status in ("shown", "withheld", "unavailable"))
+        if status == "withheld":
+            limits.append("TRAINING_COVERAGE_WITHHELD")
+    return limits
+
+
+def _project(
+    result: Record, data: Record, spec: RunSpec, previous: RunSpec | None, grant: Grant
+) -> Record:
     """Check the bound response and derive safe actions instead of returning free text."""
     keys = {f.name for f in fields(Receipt)} - {"_details"} | {"details"}
     _require(result.keys() == keys and result["schema"] == "workflow/response-1")
@@ -429,12 +470,11 @@ def _project(result: Record, data: Record, spec: RunSpec, previous: RunSpec | No
         public = {"locator": data["output"]}
         action = "Review the saved design."
     elif op == "check-data":
-        _require(
-            len(set(restrictions)) == len(restrictions)
-            and set(restrictions)
-            <= {"UNAVAILABLE_ROW_COVERAGE", "ROW_COUNT_ONLY", "TRAINING_COVERAGE_WITHHELD"}
+        _require(details.get("source_digest") == grant.source_digest)
+        public = _inspection(
+            {k: v for k, v in details.items() if k != "source_digest"}, valid, spec
         )
-        public = _inspection(details, valid, spec)
+        _require(restrictions == _coverage_limits(details, valid))
         evidence = "verified" if valid else "invalid"
         action = "Review provisional splits." if valid else "Correct the issues before fitting."
     else:
@@ -449,9 +489,14 @@ def _project(result: Record, data: Record, spec: RunSpec, previous: RunSpec | No
     return {**result, "details": public, "next_action": action}
 
 
-def _refuse(code: str) -> Record:
+def _refuse(code: str, draft_id: str | None = None) -> Record:
     """Use fixed reason codes with no host, process or exception text."""
-    return {"kind": "error", "code": code, "next_action": "Review the request locally."}
+    result = {"kind": "error", "code": code, "next_action": "Review the request locally."}
+    if draft_id is not None:
+        result.update(
+            request_id=draft_id, next_action="Check the local draft receipt before retrying."
+        )
+    return result
 
 
 def dispatch(raw_json: bytes, *, broker: Broker) -> Record:
@@ -461,6 +506,7 @@ def dispatch(raw_json: bytes, *, broker: Broker) -> Record:
     authenticated grant binds the original bytes, including destination and
     request identity. A failed or ambiguous write requires local reconciliation.
     """
+    draft_id = None
     phase = "ACCESS_DENIED"
     try:
         grant = broker.current()
@@ -475,18 +521,14 @@ def dispatch(raw_json: bytes, *, broker: Broker) -> Record:
         phase = "INVALID_REQUEST"
         data = _load(raw_json, MAX_BYTES)
         call, spec, previous = _bind(broker, grant, data)
+        if data["operation"] == "draft":
+            draft_id = data["request_id"]
         phase = "OPERATION_UNCONFIRMED"
         try:
             reply = broker.invoke(call)
         except (OSError, SubprocessError, RuntimeError):
             _live(broker, grant)
-            refused = _refuse("OPERATION_UNCONFIRMED")
-            if data["operation"] == "draft":
-                refused.update(
-                    request_id=data["request_id"],
-                    next_action="Check the local draft receipt before retrying.",
-                )
-            return refused
+            return _refuse(phase, draft_id)
         _live(broker, grant)
         phase = "INVALID_RESPONSE"
         _require(
@@ -497,9 +539,9 @@ def dispatch(raw_json: bytes, *, broker: Broker) -> Record:
             and len(reply.stdout) + len(reply.stderr) <= MAX_REPLY
         )
         if reply.code == 2 and not reply.stdout:
-            return _refuse("WORKFLOW_INVALID")
+            return _refuse("WORKFLOW_INVALID", draft_id)
         _require(reply.code == 0 and not reply.stderr)
-        result = _project(_load(reply.stdout, MAX_REPLY), data, spec, previous)
+        result = _project(_load(reply.stdout, MAX_REPLY), data, spec, previous, grant)
         if data["operation"] == "draft":
             saved = _read(broker, grant, data["output"])
             _require(
@@ -508,7 +550,7 @@ def dispatch(raw_json: bytes, *, broker: Broker) -> Record:
             )
         payload = _encode(result)
         if len(payload) > MAX_PROJECTION:
-            return _refuse("LOCAL_REVIEW_REQUIRED")
+            return _refuse("LOCAL_REVIEW_REQUIRED", draft_id)
         if broker.disclose(call, payload) is not True:
             raise PermissionError
         _live(broker, grant)
@@ -527,4 +569,4 @@ def dispatch(raw_json: bytes, *, broker: Broker) -> Record:
         SubprocessError,
         OverflowError,
     ):
-        return _refuse(phase)
+        return _refuse(phase, draft_id)

@@ -101,4 +101,6 @@ def execute_workflow(args: argparse.Namespace) -> None:
             print("Limitations", ", ".join(result.limitations))
         details = result.details
         details.pop("provenance", None)
+        if result.operation == "check-data":
+            details.pop("source_digest", None)
         print(json.dumps(details, indent=2))

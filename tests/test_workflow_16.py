@@ -47,9 +47,25 @@ class Recorder:
         self.revoked = False
         self.allow = True
 
+    def source_digest(self, name: str) -> str:
+        """Measure a named synthetic fixture outside the agent adapter."""
+        from ml_delivery.model_io import draft_ports
+
+        ports = draft_ports(self.grant.project, data=name, data_limit=1024 * 1024)
+        return sha256(ports.read(name, "data")).hexdigest()
+
+    def approve_source(self, name: str) -> None:
+        """Pin this exact file version as the operator, separately from the request."""
+        self.grant = replace(self.grant, source=name, source_digest=self.source_digest(name))
+
     def current(self) -> Any:
-        """Resolve the active independently supplied permission on every use."""
-        return None if self.revoked else self.grant
+        """Refresh the private source check on every authorization lookup."""
+        if self.revoked:
+            return None
+        if self.grant.source and self.grant.source_digest is not None:
+            if self.source_digest(self.grant.source) != self.grant.source_digest:
+                return None
+        return self.grant
 
     def invoke(self, call: Any) -> Any:
         """Run only the synthetic command, from an isolated cwd and minimal environment."""
@@ -76,6 +92,9 @@ class Recorder:
     def disclose(self, call: Any, payload: bytes) -> bool:
         """Allow synthetic summary values only, refusing any raw marker."""
         assert len(payload) <= 16384 and b"PRIVATE" not in payload
+        if self.grant.source_digest:
+            assert self.grant.source_digest.encode() not in payload
+            assert b"source_digest" not in payload
         return self.allow and call.grant == self.current()
 
 
@@ -139,6 +158,9 @@ def test_inspect(tmp_path: Path) -> None:
     assert dispatch(raw, broker=broker)["code"] == "ACCESS_DENIED"
     assert not broker.calls
     broker.grant = replace(broker.grant, source="example.csv")
+    assert dispatch(raw, broker=broker)["code"] == "ACCESS_DENIED"
+    assert not broker.calls
+    broker.approve_source("example.csv")
     summary = dispatch(raw, broker=broker)
     assert summary["data_valid"] is True
     assert summary["details"]["total"] == 1500
@@ -156,14 +178,19 @@ def test_inspect(tmp_path: Path) -> None:
     )
     (ten / path.name).write_text(json.dumps(draft))
     broker = Recorder(ten, raw)
-    broker.grant = replace(broker.grant, source="errors.csv", config_id=resolve(draft).config_id)
+    broker.grant = replace(broker.grant, config_id=resolve(draft).config_id)
+    broker.approve_source("errors.csv")
     result = dispatch(raw, broker=broker)
     assert result["state"] == "succeeded" and result["data_valid"] is False
     assert result["details"]["accepted"] == 7 and result["details"]["rejected"] == 3
     assert result["details"]["exclusions"] == {"duplicate_key": 2, "late_feature": 1}
     data = ten / "errors.csv"
     data.write_bytes(data.read_bytes().replace(b"\n", b"\nPRIVATE", 1))
-    assert "PRIVATE" not in json.dumps(dispatch(raw, broker=broker))
+    assert dispatch(raw, broker=broker)["code"] == "ACCESS_DENIED"
+    assert len(broker.calls) == 1
+    broker.approve_source("errors.csv")
+    changed = dispatch(raw, broker=broker)
+    assert changed["data_valid"] is False and "PRIVATE" not in json.dumps(changed)
     assert not (ten / "unused").exists()
 
 
@@ -358,3 +385,126 @@ def test_projection_budget(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     assert agent_adapter.dispatch(raw, broker=broker) == result
     monkeypatch.setattr(agent_adapter, "MAX_PROJECTION", size - 1)
     assert agent_adapter.dispatch(raw, broker=broker)["code"] == "LOCAL_REVIEW_REQUIRED"
+
+
+@pytest.mark.parametrize("fault", ["stale", "coverage", "missing_digest", "unexpected_limit"])
+def test_bound_inspection(tmp_path: Path, fault: str) -> None:
+    """A valid receipt is no evidence for a different byte stream at the same alias."""
+    from ml_delivery import Workflow
+    from ml_delivery.agent_adapter import dispatch
+    from ml_delivery.intake_example import init_decision
+
+    root = tmp_path / "case"
+    init_decision(root, rows=1500)
+    path = root / "model.json"
+    path.write_bytes(DRAFT.read_bytes())
+    raw = request("check-data", path=path.name)
+    workflow = Workflow.load(str(path), workspace="unused")
+    reply = json.loads(json.dumps(workflow.check_data().to_dict()))
+    assert reply["data_valid"] is True
+    if fault == "stale":
+        (root / "example.csv").write_bytes((root / "errors.csv").read_bytes())
+        assert workflow.check_data().data_valid is False
+    elif fault == "coverage":
+        reply["limitations"].append("UNAVAILABLE_ROW_COVERAGE")
+    elif fault == "unexpected_limit":
+        reply["limitations"].append("ROW_COUNT_ONLY")
+    else:
+        reply["details"].pop("source_digest", None)
+    broker = Recorder(root, raw)
+    broker.approve_source("example.csv")
+    broker.reply = json.dumps(reply).encode()
+    assert dispatch(raw, broker=broker)["code"] == "INVALID_RESPONSE"
+    assert len(broker.calls) == 1
+
+
+def test_truncated_commit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reconcile a genuine persisted draft even when only part of its reply arrives."""
+    from ml_delivery.agent_adapter import Reply, dispatch
+
+    raw = request("draft", template="renewal", output="new.yaml", request_id="saved1")
+    broker = Recorder(tmp_path, raw)
+    original = broker.invoke
+
+    def truncate(call: Any) -> Reply:
+        """Lose the second half of the original acknowledgment."""
+        reply = original(call)
+        assert reply.code == 0 and (tmp_path / "new.yaml").exists()
+        return Reply(0, reply.stdout[: len(reply.stdout) // 2], b"")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(broker, "invoke", truncate)
+        result = dispatch(raw, broker=broker)
+    assert result["code"] == "INVALID_RESPONSE" and result["request_id"] == "saved1"
+    assert "receipt" in result["next_action"] and len(broker.calls) == 1
+    before = {p: p.read_bytes() for p in tmp_path.iterdir()}
+    assert dispatch(raw, broker=broker)["request_id"] == "saved1"
+    assert before == {p: p.read_bytes() for p in tmp_path.iterdir()}
+
+
+def test_private_inspection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Hash exactly the service's buffer and never print it in the human view."""
+    from ml_delivery import Workflow
+    from ml_delivery.cli import main
+    from ml_delivery.intake_example import init_decision
+    from ml_delivery.model_io import DraftPorts
+
+    root = tmp_path / "case"
+    init_decision(root, rows=1500)
+    path = root / "model.json"
+    path.write_bytes(DRAFT.read_bytes())
+    expected = sha256((root / "example.csv").read_bytes()).hexdigest()
+    wf = Workflow.load(str(path), workspace="unused")
+    original = DraftPorts.read
+    reads = []
+
+    def swap(self: DraftPorts, alias: str, scope: Any) -> bytes:
+        """Simulate replacing the file after the service acquired its evidence."""
+        reads.append(alias)
+        data = original(self, alias, scope)
+        (root / "example.csv").write_bytes((root / "errors.csv").read_bytes())
+        return data
+
+    with monkeypatch.context() as patch:
+        patch.setattr(DraftPorts, "read", swap)
+        receipt = wf.check_data()
+    assert reads == ["example.csv"] and receipt.details["source_digest"] == expected
+    assert receipt.data_valid
+    current = wf.check_data()
+    revised = sha256((root / "example.csv").read_bytes()).hexdigest()
+    assert current.details["source_digest"] == revised and not current.data_valid
+    assert main(["--workspace", str(root / "unused"), "workflow", "check-data", str(path)]) == 0
+    output = capsys.readouterr()
+    assert "source_digest" not in output.out and revised not in output.out and not output.err
+
+
+def test_changed_approval(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A new grant issued after the call cannot authorize its predecessor's disclosure."""
+    from ml_delivery import Workflow
+    from ml_delivery.agent_adapter import dispatch
+    from ml_delivery.intake_example import init_decision
+
+    root = tmp_path / "case"
+    init_decision(root, rows=1500)
+    path = root / "model.json"
+    path.write_bytes(DRAFT.read_bytes())
+    raw = request("check-data", path=path.name)
+    broker = Recorder(root, raw)
+    broker.approve_source("example.csv")
+    broker.reply = json.dumps(
+        Workflow.load(str(path), workspace="unused").check_data().to_dict()
+    ).encode()
+    original = broker.invoke
+
+    def change(call: Any) -> Any:
+        """Reapprove a distinct source under the same name."""
+        response = original(call)
+        (root / "example.csv").write_bytes((root / "errors.csv").read_bytes())
+        broker.approve_source("example.csv")
+        return response
+
+    monkeypatch.setattr(broker, "invoke", change)
+    assert dispatch(raw, broker=broker)["code"] == "ACCESS_DENIED"
+    assert len(broker.calls) == 1

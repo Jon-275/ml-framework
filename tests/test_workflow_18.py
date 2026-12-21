@@ -61,7 +61,7 @@ def test_s01(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client: str) -> No
     before_check = snapshot(root)
     raw = request("check-data", path="model.yaml")
     broker = Recorder(root, raw)
-    broker.grant = replace(broker.grant, source="example.csv")
+    broker.approve_source("example.csv")
     check = dispatch(raw, broker=broker)
     assert check["data_valid"] and check["details"]["accepted"] == 1500
     assert check["details"]["rejected"] == 0 and len(broker.calls) == 1
@@ -95,7 +95,8 @@ def test_s02(client: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     (root / "errors.yaml").write_text(json.dumps(doc))
     raw = request("check-data", path="errors.yaml")
     broker = Recorder(root, raw)
-    broker.grant = replace(broker.grant, config_id=resolve(doc).config_id, source="errors.csv")
+    broker.grant = replace(broker.grant, config_id=resolve(doc).config_id)
+    broker.approve_source("errors.csv")
     before = snapshot(root)
     summary = dispatch(raw, broker=broker)
     assert not summary["data_valid"] and summary["state"] == "succeeded"
@@ -170,3 +171,64 @@ def test_calibration_partition() -> None:
         summary["split_counts"] = counts
         with pytest.raises(ValueError):
             _inspection(summary, True, spec)
+
+
+@pytest.mark.parametrize("case", ["calibrated", "mixed", "unavailable", "no_controls"])
+def test_bound_coverage(tmp_path: Path, case: str) -> None:
+    """Validate real private receipts with calibration, grouped issues and coverage limits."""
+    import csv
+
+    from ml_delivery import Workflow
+    from ml_delivery.agent_adapter import dispatch
+    from ml_delivery.intake_example import init_decision
+
+    root = tmp_path / "case"
+    init_decision(root, rows=1500)
+    source = root / "example.csv"
+    doc = json.loads(DRAFT.read_bytes())
+    if case == "calibrated":
+        doc["calibration"] = {
+            "mode": "isotonic-clip-v1",
+            "partition": "development_tail",
+            "rows": 200,
+            "minimum_per_class": 10,
+        }
+        doc["evaluation"].update(primary="brier", secondary=["roc_auc"], direction="minimize")
+        doc["split"]["gap_hours"] = 1
+    elif case == "mixed":
+        rows = list(csv.reader(source.read_text().splitlines()))
+        rows[1][1], rows[2][2] = "bad date", "bad integer"
+        with source.open("w", newline="") as stream:
+            csv.writer(stream).writerows(rows)
+    elif case == "unavailable":
+        source.write_bytes(b"")
+    else:
+        doc["data"]["totals"] = []
+    path = root / "design.json"
+    path.write_text(json.dumps(doc))
+    expected = Workflow.load(str(path), workspace="unused").check_data()
+    raw = request("check-data", path=path.name)
+    broker = Recorder(root, raw)
+    broker.grant = replace(broker.grant, config_id=expected.config_id)
+    broker.approve_source(source.name)
+    result = dispatch(raw, broker=broker)
+    assert result["data_valid"] is expected.data_valid
+    assert result["limitations"] == list(expected.limitations)
+    public = result["details"]
+    assert all(value == expected.details[key] for key, value in public.items())
+    assert "source_digest" not in public and "training_profile" not in public
+    if case == "calibrated":
+        assert public["split_counts"] == dict(
+            train=699, calibration=199, validation=299, audit=300, purged=3
+        )
+    elif case == "mixed":
+        assert public["exclusions"] == {"invalid_value": 2, "total_mismatch": 1}
+        assert len(expected.details["issues"]) == 3
+    elif case == "unavailable":
+        assert "UNAVAILABLE_ROW_COVERAGE" in result["limitations"]
+    else:
+        assert "ROW_COUNT_ONLY" in result["limitations"]
+    wrong = expected.to_dict()
+    wrong["limitations"] = [] if expected.limitations else ["TRAINING_COVERAGE_WITHHELD"]
+    broker.reply = json.dumps(wrong).encode()
+    assert dispatch(raw, broker=broker)["code"] == "INVALID_RESPONSE"

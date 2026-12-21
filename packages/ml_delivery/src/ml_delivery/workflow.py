@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict, dataclass, replace
+from hashlib import sha256
 from html import escape
 from importlib.resources import files
 from pathlib import Path
@@ -312,14 +313,15 @@ class Workflow:
             )
         if self._design.readiness != "ready":
             raise ProviderUnavailable("Install the declared provider version.")
-        result = inspect_rows(self._inputs.read(spec.data.source, "data"), spec)
+        source = self._inputs.read(spec.data.source, "data")
+        result = inspect_rows(source, spec)
         return Receipt(
             "check-data",
             self._design.config_id,
             "Review provisional splits."
             if result.data_valid
             else "Correct rejected inputs and repeat the check.",
-            _payload(**result.details),
+            _payload(**result.details, source_digest=sha256(source).hexdigest()),
             data_valid=result.data_valid,
             limitations=result.limitations,
             evidence_status="verified" if result.data_valid else "invalid",
