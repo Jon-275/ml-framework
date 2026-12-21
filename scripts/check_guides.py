@@ -145,10 +145,10 @@ def workflow(cwd: Path, binary: Path) -> None:
 
 # Run only fixed probes and repository-reviewed packaged notebooks. No Markdown execution.
 _PROOF = """
-import hashlib, json
+import json
 print(json.dumps(dict(
     receipt=confirmed.to_dict(),
-    markdown=hashlib.sha256(confirmed.report().markdown.encode()).hexdigest()
+    markdown=confirmed.report().markdown
 )))
 """
 _PYTHON = (
@@ -217,6 +217,52 @@ print(json.dumps(dict(membership=digest(("key","unit","partition")),
 """
 
 
+def _guide_reports(reports: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """Compare approved text after replacing only per-execution handles and wall times."""
+    tokens = {}
+    for name, item in reports.items():
+        record = item["receipt"]
+        for key in ("run_id", "analysis_id", "report_id"):
+            tokens[record[key]] = f"<{name}.{key}>"
+        # Only these two configs include freshly generated parent run IDs.
+        if name in ("score01", "observe01"):
+            tokens[record["config_id"]] = f"<{name}.config>"
+    normalized = {}
+    for name, item in reports.items():
+        record = item["receipt"]
+        text = item["markdown"]
+        for key in ("run_id", "analysis_id", "report_id", "config_id"):
+            require(record[key] in text, "report identity")
+        for metric in record["details"]["metrics"]:
+            interval = metric["uncertainty"]
+            values = (
+                metric["unit"],
+                metric["direction"],
+                metric["candidate"],
+                metric["baseline"],
+                metric["gain"],
+                metric["minimum_gain"],
+                interval["lower"],
+                interval["upper"],
+            )
+            line = "| " + " | ".join("—" if x is None else str(x) for x in values) + " |"
+            require(line in text.splitlines(), "reported metric and interval")
+        for token, alias in tokens.items():
+            text = text.replace(token, alias)
+        text = re.sub(
+            r"(?m)^(- Runtime [0-9a-f]{64}\. Elapsed(?: through scoring)?) [0-9.eE+-]+ seconds\.$",
+            r"\1 <duration> seconds.",
+            text,
+        )
+        normalized[name] = dict(
+            markdown=text,
+            metrics=record["details"]["metrics"],
+            decision=record["decision"],
+            counts=record["details"]["split_counts"],
+        )
+    return normalized
+
+
 def workflow_guides(cwd: Path, binary: Path) -> dict[str, Any]:
     """Reopen one run across installed clients and recover it from a new kernel."""
     workflow(cwd, binary)
@@ -267,6 +313,9 @@ def workflow_guides(cwd: Path, binary: Path) -> dict[str, Any]:
     done = command("wait", "--job-id", job, "--timeout", "60")
     require(done["state"] == "succeeded" and done["config_id"] == edit["config_id"], "worker")
     require(done["run_id"] != original["run_id"], "distinct edited run")
+    revised = probe(_PYTHON, work, "job02", "")
+    require(revised["receipt"] == command("verify", "--run-id", done["run_id"]), "worker readback")
+    reports = {"renewal01": receipt, "job02": revised}
     watch = notebook("monitor")
     for key in ("reference01", "score01", "observe01"):
         verified = probe(_PYTHON, "work/monitor", key, "")
@@ -280,6 +329,7 @@ def workflow_guides(cwd: Path, binary: Path) -> dict[str, Any]:
             verified["receipt"]["run_id"],
         )
         require(observed == verified["receipt"], "monitor ancestry")
+        reports[key] = verified
         if key == "observe01":
             require(verified == watch, "monitor readback")
     panel = probe(_PANEL)
@@ -294,12 +344,21 @@ def workflow_guides(cwd: Path, binary: Path) -> dict[str, Any]:
         shifts=watch["receipt"]["details"]["shifts"],
         monitor=watch["receipt"]["decision"],
         config=original["config_id"],
+        reports=_guide_reports(reports),
     )
 
 
 def compare_guides(direct: dict[str, Any], rebuilt: dict[str, Any]) -> None:
     """Across independent builds compare stable evidence, excluding new run identities."""
-    require(direct == rebuilt, "membership, prediction, decision and monitoring parity")
+    for evidence in (direct, rebuilt):
+        reports = evidence.get("reports", {})
+        require(
+            set(reports) == {"renewal01", "job02", "reference01", "score01", "observe01"}
+            and all(item.get("markdown") and "metrics" in item for item in reports.values())
+            and bool(reports["renewal01"]["metrics"]),
+            "complete report evidence",
+        )
+    require(direct == rebuilt, "membership, prediction, decision and reporting parity")
 
 
 def forecast(cwd: Path, binary: Path) -> None:

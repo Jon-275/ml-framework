@@ -273,14 +273,106 @@ class AnalysisRecord(ContractBase):
         distinct(self.reproduction.inventory, "inventory")
         if len({(m.id, m.scope) for m in self.metrics}) != len(self.metrics):
             raise SafeValueError("duplicate metric scope")
-        if self.decision.verdict in ("eligible_for_review", "retain_baseline") and (
+        allowed = {
+            "classification": {"roc_auc", "average_precision", "brier", "log_loss"},
+            "regression": {"mae", "rmse", "bias"},
+            "clustering": {"silhouette", "stability", "adjusted_rand"},
+            "forecasting": {"mase", "mae", "bias"},
+        }[self.task]
+        if self.mode == "monitor":
+            allowed = {"total_variation"}
+        if self.mode == "score" and self.metrics:
+            raise SafeValueError("a score batch cannot establish outcome performance")
+        available = self.data.score if self.mode == "monitor" else self.data.validation
+        for metric in self.metrics:
+            support = metric.support
+            if metric.id not in allowed:
+                raise SafeValueError("metric does not match task")
+            if any(
+                n is not None and n > available
+                for n in (
+                    support.rows,
+                    support.units,
+                    support.events,
+                    support.series,
+                    support.groups,
+                )
+            ):
+                raise SafeValueError("metric support exceeds the evaluation panel")
+            if metric.status == "available" and not support.rows:
+                raise SafeValueError("missing observed support")
+        if self.decision.verdict in ("eligible_for_review", "retain_baseline"):
+            self._recommendation()
+        return self
+
+    def _recommendation(self) -> None:
+        """Reconcile the verdict with the primary comparison on unrounded values."""
+        if (
             self.mode in ("score", "monitor")
             or not self.metrics
-            or self.metrics[0].status != "available"
-            or self.metrics[0].gain is None
+            or self.modules.C06.status != "available"
+            or self.modules.C07.status != "available"
         ):
-            raise SafeValueError("decision lacks a measured comparison")
-        return self
+            raise SafeValueError("decision lacks an evaluated comparison")
+        primary = self.metrics[0]
+        support = primary.support
+        if (
+            primary.reason != "Paired result"
+            or primary.gain is None
+            or primary.minimum_gain is None
+            or support.rows != self.data.validation
+            or support.units is None
+            or support.units < 2
+            or primary.id
+            not in {
+                "classification": ("roc_auc", "brier"),
+                "regression": ("mae",),
+                "forecasting": ("mase",),
+                "clustering": ("silhouette",),
+            }[self.task]
+        ):
+            raise SafeValueError("decision lacks a supported primary comparison")
+        if self.task == "classification" and (
+            not support.events
+            or support.events > support.units
+            or support.events * 2 > self.data.validation
+        ):
+            raise SafeValueError("missing or inconsistent minority class support")
+        if self.task == "forecasting" and support.series != support.units:
+            raise SafeValueError("forecast comparison requires independent series support")
+        if self.task == "clustering":
+            self._stability()
+            evidence = primary.gain
+        else:
+            interval = primary.uncertainty
+            if (
+                interval.lower is None
+                or interval.upper is not None
+                or interval.omitted != 0
+                or interval.usable != interval.attempted
+                or (self.mode == "fit_and_evaluate" and interval.lower > primary.gain)
+            ):
+                raise SafeValueError("decision requires a complete one-sided bound")
+            # Supplied comparisons may use an uncapped order statistic.
+            evidence = min(primary.gain, interval.lower)
+        passes = evidence > 0 and evidence >= primary.minimum_gain
+        if passes != (self.decision.verdict == "eligible_for_review"):
+            raise SafeValueError("decision contradicts the measured gain rule")
+
+    def _stability(self) -> None:
+        """A descriptive cluster recommendation requires the anchor stability gate."""
+        checks = [m for m in self.metrics if m.id == "stability"]
+        if len(checks) != 1:
+            raise SafeValueError("missing cluster stability")
+        check = checks[0]
+        if (
+            check.candidate is None
+            or check.minimum_gain is None
+            or check.candidate < check.minimum_gain
+            or check.support != self.metrics[0].support
+            or self.metrics[0].uncertainty.lower is not None
+        ):
+            raise SafeValueError("cluster stability does not support a recommendation")
 
     def canonical(self) -> bytes:
         """Recheck the frozen evidence and seal it with one deterministic encoding."""

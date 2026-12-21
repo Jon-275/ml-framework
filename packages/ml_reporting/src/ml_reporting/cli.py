@@ -142,7 +142,7 @@ def _report(args: Namespace) -> dict[str, Any]:
         report_id=result.report_id,
         decision=approved["decision"],
         data_valid=None,
-        limitations=[],
+        limitations=[approved["decision"]["limitations"], approved["reproduction"]["usage"]],
         next_action=approved["decision"]["action"],
         details=dict(
             manifest_digest=result.manifest_digest,
@@ -174,7 +174,11 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(result, allow_nan=False))
     else:
         print("Verified", result["report_id"], result["decision"]["verdict"])
-        print(result["decision"]["summary"])
+        decision = result["decision"]
+        print(decision["summary"])
+        print(decision["criteria"])
+        for reason in (*decision["blockers"], *result["limitations"]):
+            print(reason)
         print(result["next_action"])
         print(*result["details"]["locators"], sep="\n")
     return 0
