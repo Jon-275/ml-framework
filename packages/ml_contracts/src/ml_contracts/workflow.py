@@ -637,6 +637,8 @@ class WorkflowSpec(ContractBase):
     def _evidence(self, e: Evaluation) -> None:
         """Keep gains, units and uncertainty consistent with the estimand."""
         task = self.model.task
+        if task != "classification" and e.min_events:
+            raise SafeValueError("event thresholds require a binary outcome")
         profile: tuple[str, str, str, str, str, tuple[str, ...]]
         if self.mode == "compare" and task != "regression":
             self._supplied_rules(e)

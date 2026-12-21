@@ -831,7 +831,7 @@ def evaluate(panel: bytes, rule: Evaluation, *, model_digest: str, config_id: st
     )
     seed = rule.seed
     if seed == "evidence_digest":
-        seed = workflow_seed(digest, model_digest, reference)
+        seed = workflow_seed(digest, rule.digest())
     if seed is None:
         raise ValueError("missing comparison seed")
     metrics = tuple(

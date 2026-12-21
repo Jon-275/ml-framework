@@ -553,11 +553,9 @@ def assess_candidate(
     )
 
 
-def workflow_seed(panel: str, candidate: str, reference: str) -> int:
-    """Pin the draw sequence to the panel and both prediction methods."""
-    digest = canonical_digest(
-        {"bootstrap": {"panel": panel, "candidate": candidate, "reference": reference}}
-    )
+def workflow_seed(panel: str, rule: str) -> int:
+    """Bind resampling to paired validation evidence and policy, excluding storage bytes."""
+    digest = canonical_digest({"paired-validation/1": {"panel": panel, "rule": rule}})
     return int(digest[:16], 16)
 
 
@@ -568,7 +566,7 @@ def _review_blockers(result: Measures, rule: Evaluation, min_cell: int) -> list[
     bounds = metric.uncertainty
     blockers = []
     seed = (
-        workflow_seed(result.panel_digest, result.candidate_digest, result.reference_digest)
+        workflow_seed(result.panel_digest, rule.digest())
         if rule.seed == "evidence_digest"
         else rule.seed
     )

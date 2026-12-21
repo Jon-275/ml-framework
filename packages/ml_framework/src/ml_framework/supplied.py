@@ -1,6 +1,6 @@
 """Compare supplied partitions and forecast grids without reconstructing estimators."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime
 from statistics import fmean
 
@@ -90,7 +90,7 @@ def _metric(
 
 
 def partitions(
-    rows: tuple[AssignmentPair, ...], rule: Evaluation, digest: str
+    rows: tuple[AssignmentPair, ...], rule: Evaluation, digest: str, *, min_cell: int = 1
 ) -> tuple[MetricRecord, ...]:
     """ARI matches equivalent partitions without relying on arbitrary cluster names."""
     from sklearn.metrics import adjusted_rand_score, silhouette_score
@@ -99,7 +99,15 @@ def partitions(
     second = [r.reference for r in rows]
     support = Support(rows=len(rows), units=len(rows), events=None, series=None, groups=1)
     values = None
-    if rows[0].coordinates and all(1 < len(set(labels)) < len(rows) for labels in (first, second)):
+    enough = all(
+        min(Counter(vals).values()) >= max(rule.min_group_units, min_cell)
+        for vals in (first, second)
+    )
+    if (
+        enough
+        and rows[0].coordinates
+        and all(1 < len(set(labels)) < len(rows) for labels in (first, second))
+    ):
         x = [r.coordinates for r in rows]
         values = (float(silhouette_score(x, first)), float(silhouette_score(x, second)))
     return (
@@ -114,7 +122,7 @@ def partitions(
         ),
         _metric(
             "adjusted_rand",
-            (float(adjusted_rand_score(first, second)), None),
+            (float(adjusted_rand_score(first, second)), None) if enough else None,
             scope="Agreement between supplied partitions after matching keys",
             support=support,
             source=digest,

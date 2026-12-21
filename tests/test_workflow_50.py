@@ -200,7 +200,10 @@ def test_monitor_fixture(tmp_path: Path) -> None:
     batch = WorkflowSpec.model_validate_json(json.dumps(draft))
     source = (
         "Account,Date,Sessions,Known\n"
-        + "\n".join(f"b{i:03d},{at},{v},{at}" for i, v in enumerate((1, 3, 5, 10, 12, 17, 23, 26)))
+        + "\n".join(
+            f"synthetic-private-{i:03d},{at},{v},{at}"
+            for i, v in enumerate((1, 3, 5, 10, 12, 17, 23, 26))
+        )
     ).encode()
     scored = score(batch, source, fit_spec=fit, bundle=bundle, model_digest=digest)
     policy = _plan(0).model_dump(mode="json")
@@ -244,4 +247,7 @@ def test_monitor_fixture(tmp_path: Path) -> None:
         elapsed_seconds=0.1,
     )
     assert record.modules.C12.status == "available" and record.decision.verdict == "unavailable"
-    assert "0.665" in record.canonical().decode() and "b007" not in record.canonical().decode()
+    assert (
+        "0.665" in record.canonical().decode()
+        and "synthetic-private-007" not in record.canonical().decode()
+    )

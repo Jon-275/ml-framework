@@ -173,6 +173,7 @@ def inspect_supplied(
     entities = set()
     origins = set()
     scales: dict[tuple[str, datetime], float | None] = {}
+    actuals: dict[tuple[str, datetime], float] = {}
     grid_keys = set()
     for raw in table.records():
         row = {role: raw[f.source] for role, f in fields.items()}
@@ -216,6 +217,10 @@ def inspect_supplied(
                 or (entity, origin, lead) in grid_keys
             ):
                 raise ValueError("duplicate or immature forecast")
+            target = (entity, origin + timedelta(hours=lead))
+            actual = float(row["target"])
+            if actuals.setdefault(target, actual) != actual:
+                raise ValueError("conflicting actual for one forecast target")
             grid_keys.add((entity, origin, lead))
             scale = None
             if "scale" in features:
@@ -353,11 +358,13 @@ def _descriptive(
         raise ValueError("saved comparison differs from frozen panel")
     digest = sha256(panel).hexdigest()
     if spec.model.task == "clustering":
-        metrics = partitions(cast(tuple[AssignmentPair, ...], rows), rule, digest)
+        metrics = partitions(
+            cast(tuple[AssignmentPair, ...], rows), rule, digest, min_cell=spec.output.min_cell
+        )
         design = (
             "Partitions matched by observation key. Adjusted Rand agreement ignores label names."
         )
-        note = "Silhouette needs shared features and more rows than distinct clusters."
+        note = "Check group support and common features before comparing separation."
     else:
         metrics = grid(cast(tuple[ForecastPair, ...], rows), rule, digest)
         design = f"Matched hourly leads 1 to {spec.purpose.horizon_hours}, equal weight per series."

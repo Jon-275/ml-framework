@@ -260,9 +260,9 @@ def _regression(
     absolute = np.abs(residuals)
     mae = absolute.mean(axis=1)
     gain = float(mae[1] - mae[0])
-    panel_id = sha256(panel).hexdigest()
+    panel_id = canonical_digest(rows)
     prior = canonical_digest({"median": rows[0]["baseline"]})
-    seed = workflow_seed(panel_id, model_id, prior)
+    seed = workflow_seed(panel_id, rule.digest())
     support = Support(rows=len(rows), units=len(units), events=None, series=None, groups=1)
     interval = _descriptive()
     if len(units) > 1:

@@ -225,9 +225,7 @@ def _paired_bound(gains: NDArray[np.float64], count: int, alpha: float, seed: in
     return _lower_bound(len(gains), lambda draws: gains[draws].mean(axis=1), count, alpha, seed)
 
 
-def _metrics(
-    result: BacktestResult, spec: WorkflowSpec, candidate: str, reference: str
-) -> tuple[MetricRecord, ...]:
+def _metrics(result: BacktestResult, spec: WorkflowSpec) -> tuple[MetricRecord, ...]:
     """Compare nested windows on the identical paired roster with equal series weights."""
     rule = spec.evaluation
     split = spec.split
@@ -250,7 +248,12 @@ def _metrics(
                     prior = series_errors(rows, column)
                     value, base = float(scores.mean()), float(prior.mean())
                     if primary and units >= 2:
-                        seed = workflow_seed(result.panel_digest, candidate, reference)
+                        seed = workflow_seed(
+                            canonical_digest(
+                                [result.panel_digest, scores.tolist(), prior.tolist()]
+                            ),
+                            rule.digest(),
+                        )
                         gains = (prior - scores).to_numpy()
                         estimate = min(
                             base - value,
@@ -353,7 +356,7 @@ def execute(
     bundle = len(fitted).to_bytes(8, "big") + fitted + prior
     model_digest = sha256(bundle).hexdigest()
     panel = _panel(result, design.frame)
-    metrics = _metrics(result, spec, sha256(fitted).hexdigest(), sha256(prior).hexdigest())
+    metrics = _metrics(result, spec)
     decision = _decision(spec, metrics[0])
     origin = result.candidate_artifact.cutoffs
     history = design.plan.training_window

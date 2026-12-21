@@ -264,8 +264,17 @@ def compare_rankings(
         [indexed[r.key].candidate for r in a.rows if r.partition == "validation"], dtype=np.float64
     )
     matched = replace(aligned, baseline=values)
-    digest = canonical_digest([config_id, a.digest(), b.digest()])
-    seed = workflow_seed(digest, candidate, reference)
+    digest = canonical_digest(
+        [
+            config_id,
+            [
+                [r.key, r.unit, r.label, r.candidate, indexed[r.key].candidate]
+                for r in a.rows
+                if r.partition == "validation"
+            ],
+        ]
+    )
+    seed = workflow_seed(digest, rule.digest())
     metrics = tuple(
         _measurement(m, matched, rule, seed, digest) for m in (rule.primary, *rule.secondary)
     )
