@@ -100,8 +100,8 @@ def test_link_cannot_escape_through_symlink(tmp_path: Path) -> None:
 def test_current_documentation() -> None:
     """Check user and contributor pages independently, including unlinked files."""
     pages = set(ROOT.glob("*.md"))
-    for folder in ("docs", "engineering", "packages", "examples", "models", "scripts", "tests"):
-        pages.update((ROOT / folder).rglob("*.md"))
+    for directory in ("docs", "engineering", "packages", "examples", "models", "scripts", "tests"):
+        pages.update((ROOT / directory).rglob("*.md"))
     links = {page: check_page(page, ROOT) for page in pages}
     for index, folder in [(ROOT / "README.md", GUIDE), (ENGINEERING / "README.md", ENGINEERING)]:
         section = {index, *folder.rglob("*.md")}

@@ -137,9 +137,11 @@ def test_install_matrix(record: str) -> None:
                 assert 0 < float(row[metric]) < math.inf
     with (MEASUREMENTS / f"{record}-installs-expected.csv").open() as stream:
         expected_times = list(csv.reader(stream))
-    for metric, row in zip(("comparison_s", "history_s", "profile_s"), expected_times, strict=True):
+    for metric, expected_row in zip(
+        ("comparison_s", "history_s", "profile_s"), expected_times, strict=True
+    ):
         times = [float(r[metric]) for r in records if r[metric]]
-        assert row == [
+        assert expected_row == [
             metric.removesuffix("_s").title(),
             str(len(times)),
             f"{min(times):.3f}",
