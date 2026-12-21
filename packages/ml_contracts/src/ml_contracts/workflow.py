@@ -330,7 +330,7 @@ class Monitor(ContractBase):
     observe_end: Instant
     as_of: Instant
     input_edges: tuple[float, ...]
-    score_edges: tuple[Fraction, ...]
+    score_edges: tuple[float, ...]
     statistic: Literal["total_variation"]
     alert_above: Fraction
     recover_below: Fraction
@@ -464,6 +464,12 @@ class WorkflowSpec(ContractBase):
             raise SafeValueError("choose an independent reviewer")
         if isinstance(self.monitoring, Monitor) != (self.mode == "monitor"):
             raise SafeValueError("use monitoring settings only for monitoring")
+        if (
+            isinstance(self.monitoring, Monitor)
+            and self.model.task == "classification"
+            and any(not 0 < value < 1 for value in self.monitoring.score_edges)
+        ):
+            raise SafeValueError("use probability boundaries strictly between zero and one")
         if isinstance(self.model, FitModel):
             if self.mode != "fit_and_evaluate" or isinstance(self.split, Panel):
                 raise SafeValueError("declare training partitions for fitting")

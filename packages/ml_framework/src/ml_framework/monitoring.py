@@ -332,6 +332,8 @@ def compare_windows(
     the frozen reference model. An incomplete label roster never produces a loss.
     """
     plan = Monitor.model_validate(plan)
+    if task == "classification" and any(not 0 < value < 1 for value in plan.score_edges):
+        raise ValueError("require probability boundaries")
     if not plan.input_edges or not plan.score_edges:
         raise ValueError("require frozen bins")
     for rows, start, end in (
@@ -342,7 +344,12 @@ def compare_windows(
             raise ValueError("empty or duplicate window keys")
         for r in rows:
             WindowPoint.model_validate(r)
-            if not start <= r.at < end or r.mature <= r.at or (r.available and r.available <= r.at):
+            if (
+                not start <= r.at < end
+                or r.mature < r.at
+                or (r.mature == r.at and task != "clustering")
+                or (r.available and r.available <= r.at)
+            ):
                 raise ValueError("invalid window timing")
             if task == "classification" and (
                 not 0 <= r.prediction <= 1 or r.actual not in (None, 0, 1)

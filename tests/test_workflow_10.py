@@ -183,6 +183,11 @@ def test_saved_classification_units(mode: str) -> None:
     load_contract("workflow", json.dumps(data))
     if mode == "monitor":
         window = data["monitoring"]
+        for invalid in ([-2.5], [0.0], [1.0], [1.1]):
+            window["score_edges"] = invalid
+            with pytest.raises(ValidationError):
+                load_contract("workflow", json.dumps(data))
+        window["score_edges"] = [0.5]
         for field in ("reference_start", "reference_end", "observe_start", "observe_end", "as_of"):
             original = window[field]
             window[field] = original.replace("Z", ".0000009Z")

@@ -891,7 +891,7 @@
         },
         "score_edges": {
           "items": {
-            "$ref": "#/$defs/Fraction"
+            "type": "number"
           },
           "title": "Score Edges",
           "type": "array"
