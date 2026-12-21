@@ -1,7 +1,18 @@
 ---
 name: ml-run
-description: "Reserved for ml-run. This operation is unavailable."
+description: "Preview or run a fixed renewal classifier, submit one durable job, check progress, or handle an explicit cancellation or retry. Skip unrelated requests, scheduling and deployment."
 ---
 
-Stop without calling a tool. This resource has no enabled operation.
-The [shared contract](contract.md) defines the requirements for future use.
+# Run or track renewal work
+
+Read the [shared contract](contract.md). Stop without the restricted operator broker. Use one typed adapter request per authorized action. Never run a shell, start a worker or schedule a job from chat.
+
+1. Identify the authorized project, design, source revision and execution budget. For an ambiguous execution request ask “Do you want preview, a local fit or one durable submission?” Wait for the answer. A status check needs only the approved workspace and identifier.
+2. Review **preview** for the approved path before a new fit. Show the configuration ID, cost limits and requested effect. Require an exact source grant and a request ID before **run** (foreground) or **submit** (one queued job). An example follows.
+
+```json
+{"skill":"ml-run","operation":"submit","path":"model.yaml","request_id":"b1"}
+```
+
+3. Match the returned IDs. A queued job has no result. Record the job ID and explain that an independent worker must run. Use **status** with exactly one request_id, job_id or run_id, or **wait** with job_id and a bounded timeout in seconds. A wait timeout leaves the job alone. If submission is uncertain, check the original request before any retry. On conflict keep the first job and stop.
+4. Only on explicit authorization use **cancel** with job_id or **retry** with run_id and a new request_id for the control action. Cancellation can be pending. Retry only recoverable stopped work with unchanged inputs and remaining budget. Never substitute a new submission or refit for an incomplete report. A verified result permits review only.

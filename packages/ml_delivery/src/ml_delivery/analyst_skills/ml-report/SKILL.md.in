@@ -1,7 +1,17 @@
 ---
 name: ml-report
-description: "Reserved for ml-report. This operation is unavailable."
+description: "Open a saved ML renewal report or regenerate the standard presentation from committed analysis. Skip unrelated reports, new fits and evidence repairs."
 ---
 
-Stop without calling a tool. This resource has no enabled operation.
-The [shared contract](contract.md) defines the requirements for future use.
+# Open or regenerate a report
+
+Read the [shared contract](contract.md). Stop without the restricted operator broker. Use only the typed adapter. Confirm the run ID, approved audience and intended use. If the request is unclear ask “Open the saved report or create a presentation from its evidence?”
+
+- For a saved report send **inspect** with run_id. Return only verified, permitted relative locations and the approved review status. Never read the files through chat tools.
+- For explicit regeneration use **report** with the run_id and a stable presentation request_id. This may write a presentation receipt. It cannot train, change the analysis, consume audit outcomes or activate a model.
+
+```json
+{"skill":"ml-report","operation":"report","run_id":"R1","request_id":"p1"}
+```
+
+Match the run and request IDs, verified evidence status, analysis ID and report ID. Preserve limitations and blockers. If the receipt or evidence is damaged, report that completion is unknown, preserve previous outputs and stop. After a lost response request **status** for the same request_id. Do not repair, infer success or resubmit automatically.

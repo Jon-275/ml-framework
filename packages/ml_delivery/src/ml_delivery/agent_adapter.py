@@ -17,6 +17,9 @@ from pathlib import Path
 from subprocess import SubprocessError
 from typing import Any, Protocol
 
+from ml_contracts.analysis import Decision
+from ml_contracts.errors import ErrorEnvelope
+
 from .model_io import draft_ports
 from .workflow import Receipt, _changes
 from .workflow_spec import MAX_BYTES, RunSpec, resolve
@@ -24,7 +27,16 @@ from .workflow_spec import MAX_BYTES, RunSpec, resolve
 type Record = dict[str, Any]
 MAX_REPLY = 1024 * 1024
 MAX_PROJECTION = 16 * 1024
-OPERATIONS = {"ml-design": {"validate", "preview", "draft"}, "ml-check-data": {"check-data"}}
+OPERATIONS = {
+    "ml-design": {"validate", "preview", "draft"},
+    "ml-check-data": {"check-data"},
+    "ml-run": {"preview", "run", "submit", "status", "wait", "retry", "cancel"},
+    "ml-report": {"inspect", "report", "status"},
+    "ml-verify": {"verify"},
+}
+_WRITES = {"run", "submit", "cancel", "retry", "report"}
+_CONTROL = {"status", "wait", "retry", "cancel", "inspect", "report", "verify"}
+_DIGEST = "[0-9a-f]{64}"
 ISSUES = frozenset(
     """
 repeated_entity invalid_calibration
@@ -78,7 +90,7 @@ class Broker(Protocol):
     def current(self) -> Grant | None:
         """Resolve an authenticated, unrevoked grant or deny the request.
 
-        For inspection independently confirm the approved SHA-256 of the
+        For inspection and execution independently confirm the approved SHA-256 of the
         current source bytes on every check. Never infer it from a reply.
         """
         ...
@@ -157,7 +169,39 @@ def _read(broker: Broker, grant: Grant, name: str) -> RunSpec:
     return resolve(raw, kind="json" if name.endswith(".json") else "yaml")
 
 
-def _bind(broker: Broker, grant: Grant, data: Record) -> tuple[Call, RunSpec, RunSpec | None]:
+def _id(value: object) -> str:
+    """Permit a single opaque identifier and no option strings."""
+    if isinstance(value, str) and re.fullmatch("[A-Za-z0-9][A-Za-z0-9_-]{0,95}", value):
+        return value
+    raise ValueError("Invalid identifier")
+
+
+def _selector(data: Record) -> list[str]:
+    """Bind exactly one stored target. No call can start or schedule a worker."""
+    op = data["operation"]
+    keys = set(data) - {"operation", "skill"}
+    if op == "status":
+        _require(len(keys) == 1 and keys <= {"run_id", "job_id", "request_id"})
+        selector = next(iter(keys))
+    else:
+        selector = "job_id" if op in ("wait", "cancel") else "run_id"
+    args = ["--" + selector.replace("_", "-"), _id(data[selector])]
+    keys.remove(selector)
+    if op in _WRITES:
+        keys.remove("request_id")
+        args.extend(("--request-id", _id(data["request_id"])))
+    if op == "wait":
+        keys.remove("timeout")
+        limit = data["timeout"]
+        _require(type(limit) is int and 0 <= limit < 60)
+        args.extend(("--timeout", str(limit)))
+    _require(not keys)
+    return args
+
+
+def _bind(
+    broker: Broker, grant: Grant, data: Record
+) -> tuple[Call, RunSpec | None, RunSpec | None]:
     """Map one closed request to the existing CLI, never executing host-provided text."""
     op = data["operation"]
     if op not in OPERATIONS.get(data["skill"], set()):
@@ -170,15 +214,17 @@ def _bind(broker: Broker, grant: Grant, data: Record) -> tuple[Call, RunSpec, Ru
     ):
         raise PermissionError
     argv = [str(grant.executable), "--workspace", str(grant.workspace), "workflow", "--json", op]
+    if op in _CONTROL:
+        if grant.source is not None or grant.source_digest is not None:
+            raise PermissionError
+        _require(bool(re.fullmatch(_DIGEST, grant.config_id)))
+        argv.extend(_selector(data))
+        return Call(grant, tuple(argv), b"", _live(broker, grant)), None, None
     keys = {"operation", "skill"}
     previous = None
     stdin = b""
     if op == "draft":
-        request_id = data["request_id"]
-        _require(
-            isinstance(request_id, str)
-            and bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,95}", request_id))
-        )
+        request_id = _id(data["request_id"])
         output = _alias(data["output"])
         keys.update(("request_id", "output"))
         if data.keys() == keys | {"template"} and data["template"] == "renewal":
@@ -195,18 +241,32 @@ def _bind(broker: Broker, grant: Grant, data: Record) -> tuple[Call, RunSpec, Ru
         argv.extend(("--output", output, "--request-id", request_id))
     else:
         keys.add("path")
+        if op in ("run", "submit"):
+            keys.add("request_id")
         compare = op == "preview" and "against" in data
         _require(data.keys() == (keys | {"against"} if compare else keys))
         name = _alias(data["path"])
         spec = _read(broker, grant, name)
         argv.append(name)
+        if op in ("run", "submit"):
+            from .workflow_execution import _check
+
+            design = _check(spec)
+            if (
+                design.mode != "fit_and_evaluate"
+                or design.model.task != "classification"
+                or design.tuning.mode != "fixed"
+                or design.calibration.mode != "none"
+            ):
+                raise NotImplementedError
+            argv.extend(("--request-id", _id(data["request_id"])))
         if compare:
             prior = _alias(data["against"])
             previous = _read(broker, grant, prior)
             argv.extend(("--against", prior))
     if spec.config_id != grant.config_id:
         raise PermissionError
-    if op == "check-data":
+    if op in ("check-data", "run", "submit"):
         if (
             spec.spec().data.source != grant.source
             or not isinstance(grant.source_digest, str)
@@ -489,12 +549,138 @@ def _project(
     return {**result, "details": public, "next_action": action}
 
 
-def _refuse(code: str, draft_id: str | None = None) -> Record:
+def _published(result: Record, op: str) -> Record:
+    """Validate a complete publication, discarding all unapproved free text."""
+    from ml_reporting.report import _private_blocker
+
+    details = result["details"]
+    _require(result["evidence_status"] == "verified" and result["timed_out"] is False)
+    _require(
+        details.keys()
+        == {
+            "checks",
+            "manifest_digest",
+            "snapshot",
+            "checkpoint",
+            "progress",
+            "created_at",
+            "locators",
+            "split_counts",
+        }
+    )
+    _require(details["checkpoint"] == "published" and details["progress"] == 100)
+    report = result["report_id"]
+    _require(bool(re.fullmatch("report-" + _DIGEST, report)))
+    for digest in (
+        result["artifact_id"],
+        result["analysis_id"],
+        details["manifest_digest"],
+        details["snapshot"],
+    ):
+        _require(bool(re.fullmatch(_DIGEST, digest)))
+    checks = ["analysis", "presentation"]
+    if op == "verify":
+        checks.extend(("private inputs", "model", "predictions"))
+    _require(details["checks"] == checks)
+    locators = [f"workflow-data/{report}/report.{ext}" for ext in ("json", "md")]
+    _require(details["locators"] == locators)
+    counts = details["split_counts"]
+    _require(counts.keys() == {"train", "validation", "audit", "purged"})
+    _counts(list(counts.values()))
+    decision = Decision.model_validate_json(_encode(result["decision"]))
+    blockers = [_private_blocker(i, x) for i, x in enumerate(decision.blockers)]
+    _require(len(blockers) <= 20)
+    withheld = sum(a != b for a, b in zip(blockers, decision.blockers, strict=True))
+    return {
+        **result,
+        "decision": {"verdict": decision.verdict, "blockers": blockers},
+        "details": dict(
+            checks=checks, locators=locators, split_counts=counts, withheld_blockers=withheld
+        ),
+        "next_action": "Review the verified report and all limitations locally.",
+    }
+
+
+def _execution(result: Record, data: Record, grant: Grant) -> Record:
+    """Project only an identity-matched receipt under a separate broker disclosure check."""
+    keys = {f.name for f in fields(Receipt)} - {"_details"} | {"details"}
+    op = data["operation"]
+    state = result["state"]
+    _require(
+        result.keys() == keys
+        and result["schema"] == "workflow/response-1"
+        and result["operation"] == op
+        and result["config_id"] == grant.config_id
+        and result["data_valid"] is None
+        and result["schedule_id"] is None
+        and result["limitations"] == []
+        and type(result["timed_out"]) is bool
+        and type(result["next_action"]) is str
+    )
+    for key in ("request_id", "job_id", "run_id", "attempt_id"):
+        if key in data:
+            _require(result[key] == data[key])
+        if key in ("request_id", "job_id") or result[key] is not None:
+            _id(result[key])
+    if state not in ("queued", "cancelled"):
+        _require(result["attempt_id"] is not None and result["run_id"] is not None)
+    _require(op != "submit" or state == "queued")
+    if state == "succeeded":
+        return _published(result, op)
+    _require(op in ("submit", "status", "wait", "cancel", "retry"))
+    _require(
+        all(result[k] is None for k in ("analysis_id", "artifact_id", "report_id", "decision"))
+    )
+    _require(
+        state
+        in (
+            "queued",
+            "running",
+            "cancelling",
+            "cancelled",
+            "failed",
+            "interrupted",
+            "output_failed",
+        )
+    )
+    details = result["details"]
+    _require(details.keys() == {"accepted", "created_at", "checkpoint", "progress", "error"})
+    _require(details["accepted"] is True and type(details["progress"]) is int)
+    if state == "queued":
+        _require(result["attempt_id"] is None)
+    if result["timed_out"]:
+        _require(op == "wait" and state in ("queued", "running", "cancelling"))
+    failed = state == "output_failed"
+    _require(details["checkpoint"] == ("analysis_committed" if failed else state))
+    _require(details["progress"] == (90 if failed else 0))
+    _require(
+        details["error"] == {"failed": "EXECUTION_FAILED", "interrupted": "INTERRUPTED"}.get(state)
+    )
+    evidence = (
+        "pending" if state in ("queued", "running") else "incomplete" if failed else "unavailable"
+    )
+    _require(result["evidence_status"] == evidence)
+    return {
+        **result,
+        "details": {k: details[k] for k in ("accepted", "progress", "checkpoint", "error")},
+        "next_action": "Check the saved analysis before requesting a report."
+        if failed
+        else "Check job status before taking further action.",
+    }
+
+
+def _refuse(code: str, write_id: str | None = None, *, control: bool = False) -> Record:
     """Use fixed reason codes with no host, process or exception text."""
     result = {"kind": "error", "code": code, "next_action": "Review the request locally."}
-    if draft_id is not None:
+    if control:
+        result["next_action"] = "Status unknown. Check the original request before retrying."
+        if code == "CONFLICT":
+            result["next_action"] = "Keep the original request and review the changed inputs."
+        if write_id is not None:
+            result["request_id"] = write_id
+    elif write_id is not None:
         result.update(
-            request_id=draft_id, next_action="Check the local draft receipt before retrying."
+            request_id=write_id, next_action="Check the local draft receipt before retrying."
         )
     return result
 
@@ -506,7 +692,8 @@ def dispatch(raw_json: bytes, *, broker: Broker) -> Record:
     authenticated grant binds the original bytes, including destination and
     request identity. A failed or ambiguous write requires local reconciliation.
     """
-    draft_id = None
+    write_id = None
+    control = False
     phase = "ACCESS_DENIED"
     try:
         grant = broker.current()
@@ -521,14 +708,16 @@ def dispatch(raw_json: bytes, *, broker: Broker) -> Record:
         phase = "INVALID_REQUEST"
         data = _load(raw_json, MAX_BYTES)
         call, spec, previous = _bind(broker, grant, data)
-        if data["operation"] == "draft":
-            draft_id = data["request_id"]
+        op = data["operation"]
+        control = op in _CONTROL | _WRITES
+        if op == "draft" or op in _WRITES:
+            write_id = data["request_id"]
         phase = "OPERATION_UNCONFIRMED"
         try:
             reply = broker.invoke(call)
         except (OSError, SubprocessError, RuntimeError):
             _live(broker, grant)
-            return _refuse(phase, draft_id)
+            return _refuse(phase, write_id, control=control)
         _live(broker, grant)
         phase = "INVALID_RESPONSE"
         _require(
@@ -539,10 +728,26 @@ def dispatch(raw_json: bytes, *, broker: Broker) -> Record:
             and len(reply.stdout) + len(reply.stderr) <= MAX_REPLY
         )
         if reply.code == 2 and not reply.stdout:
-            return _refuse("WORKFLOW_INVALID", draft_id)
+            if control:
+                error = ErrorEnvelope.model_validate_json(_encode(_load(reply.stderr, MAX_REPLY)))
+                conflict = (
+                    error.code == "CONFLICT"
+                    and write_id is not None
+                    and error.request_id == write_id
+                )
+                return _refuse(
+                    "CONFLICT" if conflict else "EVIDENCE_UNAVAILABLE", write_id, control=True
+                )
+            return _refuse("WORKFLOW_INVALID", write_id)
         _require(reply.code == 0 and not reply.stderr)
-        result = _project(_load(reply.stdout, MAX_REPLY), data, spec, previous, grant)
-        if data["operation"] == "draft":
+        raw = _load(reply.stdout, MAX_REPLY)
+        if control:
+            result = _execution(raw, data, grant)
+        elif spec is not None:
+            result = _project(raw, data, spec, previous, grant)
+        else:
+            raise ValueError("Missing design")
+        if data["operation"] == "draft" and spec is not None:
             saved = _read(broker, grant, data["output"])
             _require(
                 saved.config_id == spec.config_id
@@ -550,7 +755,7 @@ def dispatch(raw_json: bytes, *, broker: Broker) -> Record:
             )
         payload = _encode(result)
         if len(payload) > MAX_PROJECTION:
-            return _refuse("LOCAL_REVIEW_REQUIRED", draft_id)
+            return _refuse("LOCAL_REVIEW_REQUIRED", write_id, control=control)
         if broker.disclose(call, payload) is not True:
             raise PermissionError
         _live(broker, grant)
@@ -569,4 +774,4 @@ def dispatch(raw_json: bytes, *, broker: Broker) -> Record:
         SubprocessError,
         OverflowError,
     ):
-        return _refuse(phase, draft_id)
+        return _refuse(phase, write_id, control=control)

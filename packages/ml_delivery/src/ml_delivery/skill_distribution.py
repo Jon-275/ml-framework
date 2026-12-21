@@ -18,8 +18,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
-VERSION = "0.2.0"
-PIN = "46ec54fd06fa852a51b1e3ff07dc9237ed9c2d5bae5b3871875d1023c099bc89"
+VERSION = "0.3.0"
+PIN = "09f57117b885edf706f013b96973961cd3d73f7946eef1def97a24557818e9b2"
+PREVIEW_PIN = "46ec54fd06fa852a51b1e3ff07dc9237ed9c2d5bae5b3871875d1023c099bc89"
 PRIOR_PIN = "9435c840d8f88dea9071215c8c32a02993964074fa461236dcb2822aa2a76e08"
 AGENTS = ".agents/skills"
 CLAUDE = ".claude/skills"
@@ -45,11 +46,16 @@ def _catalog() -> dict[str, Files]:
     raw = {p.relative_to(base).as_posix(): p.read_bytes() for p in base.rglob("*") if p.is_file()}
     current = _bundle(raw, PIN)
     prior = raw.copy()
+    for name in ("ml-run", "ml-report", "ml-verify"):
+        prior[name + "/SKILL.md.in"] = (
+            base.parent / "prior_skills" / "0.2.0" / (name + ".in")
+        ).read_bytes()
+    preview = _bundle(prior, PREVIEW_PIN)
     for name in ("ml-design", "ml-check-data"):
         prior[name + "/SKILL.md.in"] = (
             base.parent / "prior_skills" / "0.1.0" / (name + ".in")
         ).read_bytes()
-    return {VERSION: current, "0.1.0": _bundle(prior, PRIOR_PIN)}
+    return {"0.3.0": current, "0.2.0": preview, "0.1.0": _bundle(prior, PRIOR_PIN)}
 
 
 def _bundle(raw: Files, pin: str) -> Files:

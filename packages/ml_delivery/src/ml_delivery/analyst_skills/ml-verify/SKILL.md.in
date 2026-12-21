@@ -1,7 +1,16 @@
 ---
 name: ml-verify
-description: "Reserved for ml-verify. This operation is unavailable."
+description: "Verify the completeness of a saved renewal run and its report without changing either. Skip proofreading, refitting, publication and automatic repair."
 ---
 
-Stop without calling a tool. This resource has no enabled operation.
-The [shared contract](contract.md) defines the requirements for future use.
+# Verify a renewal run
+
+Read the [shared contract](contract.md). Stop without the restricted operator broker. Resolve the approved workspace and purpose. If unclear ask “Which saved run and output set should be checked?” Send one read-only typed adapter request.
+
+```json
+{"skill":"ml-verify","operation":"verify","run_id":"R1"}
+```
+
+Match the run ID and configuration ID. Require verified evidence, report identity, and successful checks of analysis, presentation, private inputs, model and predictions. State only the checks the service confirmed. Integrity alone establishes neither accuracy nor approval to deploy.
+
+On a missing manifest, access denial or unreadable receipt, say that completion is unverified. Leave affected evidence intact and refer the owner to the original request and local inventory. Never trigger a report, training, retry, audit claim, activation or repair.
