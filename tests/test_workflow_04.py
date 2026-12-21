@@ -1,0 +1,189 @@
+"""Read historical and future profile evidence without using the live dependency solution."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import pytest
+from scripts import check_enhancement as check
+from scripts.verify_install import ROOT
+
+if TYPE_CHECKING:
+    from scripts.check_generation import ProfileBuild
+
+FIVE = ("ml_contracts", "ml_framework", "ml_delivery", "ml_http", "ml_adapters")
+SIX = (*FIVE, "ml_reporting")
+DEV = "1.5.0.dev1"
+CHANGE = {"pyyaml": (None, "6.0.3")}
+
+
+def _build(
+    folder: Path, *, workflow: bool, version: str | None = None, fault: str = ""
+) -> ProfileBuild:
+    """Create independent inert artifacts, installed metadata and a separate review pin."""
+    from scripts.check_generation import ProfileBuild
+
+    version = version or (DEV if workflow else "1.4.0")
+    names = SIX if workflow else FIVE
+    artifacts: dict[str, str] = {}
+    for kind in ("direct", "rebuilt"):
+        (folder / kind).mkdir(parents=True)
+        for name in names:
+            for suffix in (
+                ("-py3-none-any.whl", ".tar.gz") if kind == "direct" else ("-py3-none-any.whl",)
+            ):
+                path = folder / kind / f"{name}-{version}{suffix}"
+                path.write_text(path.name)
+                artifacts[f"{kind}/{path.name}"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    external = {"pydantic": "2", "numpy": "2", "statsforecast": "1", "requests": "2"}
+    if workflow:
+        external["pyyaml"] = "6.0.3"
+    constraints = folder / "constraints.txt"
+    constraints.write_text("".join(f"{k}=={v}\n" for k, v in external.items()))
+    members = {
+        "contracts": ("ml_contracts",),
+        "engine": ("ml_contracts", "ml_framework"),
+        "tabular": names,
+        "forecast": names,
+    }
+    if workflow:
+        members.update(
+            {
+                "reporting": ("ml_contracts", "ml_reporting"),
+                "notebook": names,
+                "notebook-forecast": names,
+                "tabular-requests": names,
+            }
+        )
+    profiles: dict[str, dict[str, str]] = {}
+    for profile, packages in members.items():
+        inventory = {pkg.replace("_", "-"): version for pkg in packages}
+        inventory["pydantic"] = "2"
+        if "ml_framework" in packages or (profile == "reporting" and fault == "training"):
+            inventory["numpy"] = "2"
+        if "forecast" in profile:
+            inventory["statsforecast"] = "1"
+        if "requests" in profile:
+            inventory["requests"] = "2"
+        if workflow and "ml_delivery" in packages:
+            inventory["pyyaml"] = "6.0.2" if fault == "incompatible" else "6.0.3"
+        if profile == "tabular" and fault == "swap":
+            inventory["ml-other"] = inventory.pop("ml-http")
+        profiles[profile] = inventory
+        for kind in ("direct", "rebuilt"):
+            site = folder / f"{kind}-{profile}" / "lib/python3.12/site-packages"
+            for name, pin in inventory.items():
+                path = site / f"{name}-{pin}.dist-info" / "METADATA"
+                path.parent.mkdir(parents=True)
+                path.write_text(f"Name: {name}\nVersion: {pin}\n")
+    manifest = folder.with_suffix(".json")
+    record = dict(
+        version=version,
+        revision=("a" if workflow else "b") * 40,
+        lock=("c" if workflow else "d") * 64,
+        constraints=check.digest(constraints),
+        artifacts=artifacts,
+        profiles=profiles,
+    )
+    manifest.write_text(json.dumps(record))
+    return ProfileBuild(folder, version, manifest, check.digest(manifest))
+
+
+def test_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Separate independent reviewed identities and fail closed on dependency drift."""
+    from scripts.check_generation import fingerprint, qualify_profiles
+
+    def unavailable(*args: str) -> str:
+        raise AssertionError("A retained build must never consult the current checkout")
+
+    monkeypatch.setattr(check, "export", unavailable)
+    old = _build(tmp_path / "old", workflow=False)
+    new = _build(tmp_path / "new", workflow=True)
+    before = fingerprint(tmp_path)
+    for _ in range(2):
+        qualify_profiles(old, new, reviewed_changes=CHANGE)
+    with pytest.raises(ValueError, match="dependency changes"):
+        qualify_profiles(old, new, reviewed_changes={})
+    with pytest.raises(ValueError):
+        qualify_profiles(old, new._replace(sha256=old.sha256), reviewed_changes=CHANGE)
+    for fault in ("incompatible", "training", "swap"):
+        broken = _build(tmp_path / fault, workflow=True, fault=fault)
+        with pytest.raises(ValueError):
+            qualify_profiles(old, broken, reviewed_changes=CHANGE)
+    assert all(check.digest(tmp_path / name) == pin for name, pin in before.items())
+
+
+def test_receipts() -> None:
+    """Keep the published release records byte-for-byte and check five historical wheel pairs."""
+    stable = ROOT / "scripts/fixtures/stable-sha256.txt"
+    manifest = ROOT / "engineering/distribution.json"
+    assert (
+        check.digest(stable) == "9b9f1fb15d10bded68f033126c9e09fd6f2d1870fece5459d12614a92312ec9d"
+    )
+    assert (
+        check.digest(manifest) == "e0acf9b9d56798e81a0fc3362bbd1d3292be3193f6a2d54ff134962bde466fdb"
+    )
+    hashes = json.loads(manifest.read_bytes())["artifacts"]
+    assert len(hashes) == 15
+    for name in FIVE:
+        filename = f"{name}-1.4.0-py3-none-any.whl"
+        assert hashes[f"direct/{filename}"] == hashes[f"rebuilt/{filename}"]
+
+
+@pytest.mark.parametrize("kind", ["direct", "rebuilt"])
+def test_changed_files(tmp_path: Path, kind: str) -> None:
+    """Neither an extra wheel nor a replacement at equal count may pass verification."""
+    from scripts.check_generation import qualify_profiles
+
+    old = _build(tmp_path / "old", workflow=False)
+    new = _build(tmp_path / "new", workflow=True)
+    extra = old.folder / kind / "ml_reporting-1.4.0-py3-none-any.whl"
+    extra.touch()
+    with pytest.raises(ValueError, match="package set"):
+        qualify_profiles(old, new, reviewed_changes=CHANGE)
+    extra.unlink()
+    for filename in ["ml_reporting-1.5.0.dev1-py3-none-any.whl", "ml_http-1.5.0.dev1.tar.gz"]:
+        path = new.folder / ("direct" if filename.endswith("gz") else kind) / filename
+        path.unlink()
+        with pytest.raises(ValueError):
+            qualify_profiles(old, new, reviewed_changes=CHANGE)
+        path.write_text(filename)
+    wheel = f"ml_reporting-{DEV}-py3-none-any.whl"
+    (new.folder / kind / wheel).write_bytes(b"altered")
+    with pytest.raises(ValueError, match="Rebuilt wheel differs"):
+        qualify_profiles(old, new, reviewed_changes=CHANGE)
+    for directory in ("direct", "rebuilt"):
+        (new.folder / directory / wheel).write_bytes(b"altered")
+    with pytest.raises(ValueError):
+        qualify_profiles(old, new, reviewed_changes=CHANGE)
+
+
+def test_installed_drift(tmp_path: Path) -> None:
+    """Refuse a duplicate distribution and a workspace member absent from the rebuild."""
+    from scripts.check_generation import qualify_profiles
+
+    old = _build(tmp_path / "old", workflow=False)
+    new = _build(tmp_path / "new", workflow=True)
+    meta = next((new.folder / "rebuilt-reporting").rglob("ml-reporting-*/METADATA"))
+    extra = meta.parent.parent / "duplicate-1.dist-info" / "METADATA"
+    extra.parent.mkdir()
+    extra.write_bytes(meta.read_bytes())
+    with pytest.raises(ValueError, match="Ambiguous"):
+        qualify_profiles(old, new, reviewed_changes=CHANGE)
+    extra.unlink()
+    meta.unlink()
+    with pytest.raises(ValueError):
+        qualify_profiles(old, new, reviewed_changes=CHANGE)
+
+
+def test_no_republished_version(tmp_path: Path) -> None:
+    """Never accept workflow under an existing stable identity."""
+    from scripts.check_generation import qualify_profiles
+
+    old = _build(tmp_path / "old", workflow=False)
+    new = _build(tmp_path / "new", workflow=True, version="1.4.0")
+    with pytest.raises(ValueError):
+        qualify_profiles(old, new, reviewed_changes=CHANGE)
