@@ -581,7 +581,7 @@ def _review_blockers(result: Measures, rule: Evaluation, min_cell: int) -> list[
         or any(m.source != result.panel_digest or m.support != support for m in result.metrics)
         or support.rows != result.validation
         or (
-            rule.primary == "roc_auc"
+            rule.primary in ("roc_auc", "brier")
             and support.events is not None
             and (support.events > (support.units or 0) or support.events * 2 > result.validation)
         )
@@ -597,6 +597,8 @@ def _review_blockers(result: Measures, rule: Evaluation, min_cell: int) -> list[
         blockers.append(f"The full group requires {rule.min_group_units} independent units.")
     if rule.min_events and (support.events is None or support.events < rule.min_events):
         blockers.append(f"At least {rule.min_events} distinct units per class are required.")
+    if rule.primary == "brier" and not support.events:
+        blockers.append("Probability review requires both classes.")
     if rule.primary == "roc_auc" and not support.events:
         blockers.append("Ranking requires both classes.")
     if any(
@@ -633,7 +635,7 @@ def decide(
     """Apply workflow review gates to saved evidence. Never change operational state."""
     rule = Evaluation.model_validate(rule)
     if (
-        rule.primary not in ("roc_auc", "mae")
+        rule.primary not in ("roc_auc", "mae", "brier")
         or rule.direction != direction_for(rule.primary)
         or rule.uncertainty == "descriptive"
         or min_cell < 1
@@ -652,6 +654,14 @@ def decide(
         if ranking
         else "Repeated months from one business do not add independent units."
     )
+    if rule.primary == "brier":
+        name = "Brier score"
+        comparator = "the constant training rate"
+        criteria = (
+            f"The one-sided lower bound for reduced Brier loss against {comparator} "
+            f"must be positive and at least {floor}. All support checks must pass."
+        )
+        limitations = "A lower Brier score alone cannot establish calibrated probabilities."
     verdict: Verdict = "unavailable"
     summary = "No paired evidence is available."
     action = "Provide verified paired evidence."

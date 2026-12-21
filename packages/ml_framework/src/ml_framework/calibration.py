@@ -9,12 +9,14 @@ from typing import Literal
 
 import numpy as np
 import pandas as pd
-from ml_contracts import ModelContract
+from ml_contracts import ModelContract, canonical_digest
 from ml_contracts.base import Contract, Digest, NonEmpty
+from ml_contracts.workflow import Calibration
 from numpy.typing import NDArray
 from pydantic import ConfigDict, Field, TypeAdapter
 
 from .algorithms import probabilities
+from .calibration_map import CalibrationMap
 from .data import _partition, keys, normalize, scoring_spec
 from .history import Time
 from .monitoring import Observation, Outcome, WindowMember, WindowSummary, _align, _check, summarize
@@ -209,3 +211,34 @@ def evaluate_calibration(
             raw=summarize(raw, final_outcomes, as_of=as_of),
             calibrated=summarize(calibrated, final_outcomes, as_of=as_of),
         )
+
+
+def fit_map(
+    scores: dict[str, float], outcomes: dict[str, int], *, training: set[str], plan: Calibration
+) -> CalibrationMap:
+    """Learn a monotone map from mature, disjoint tail predictions of the fixed base."""
+    from sklearn.isotonic import IsotonicRegression
+
+    if (
+        not training
+        or not scores
+        or scores.keys() != outcomes.keys()
+        or training.intersection(scores)
+        or any(type(v) is not int or v not in (0, 1) for v in outcomes.values())
+        or any(not 0 <= p <= 1 for p in scores.values())
+        or min(sum(outcomes.values()), len(scores) - sum(outcomes.values()))
+        < plan.minimum_per_class
+    ):
+        raise ValueError("CALIBRATION_INVALID")
+    order = sorted(scores)
+    curve = IsotonicRegression(increasing=True, out_of_bounds="clip").fit(
+        [scores[k] for k in order], [outcomes[k] for k in order]
+    )
+    return CalibrationMap(
+        plan=plan,
+        keys_digest=canonical_digest(list(order)),
+        support=len(scores),
+        positives=sum(outcomes.values()),
+        x=tuple(float(p) for p in curve.X_thresholds_),
+        y=tuple(float(p) for p in curve.y_thresholds_),
+    )

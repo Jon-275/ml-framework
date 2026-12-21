@@ -12,6 +12,7 @@ from ml_contracts import DatasetSpec
 from ml_contracts.development import Selection
 
 from .algorithm_catalog import Descriptor
+from .calibration_map import CalibrationMap
 from .data import keys
 from .preprocessing import FittedTransform, fit_fold
 from .threads import single_threaded
@@ -27,6 +28,7 @@ class FittedBundle:
     candidate: Any
     baseline: Any
     selection: Selection | None = None
+    calibration: CalibrationMap | None = None
 
 
 @dataclass(frozen=True)
@@ -36,6 +38,7 @@ class Prediction:
     key: str
     candidate: float
     baseline: float
+    raw: float | None = None
 
 
 def positive_probabilities(
@@ -112,6 +115,12 @@ def _predict_binary(
         candidate, baseline = (
             positive_probabilities(model.classes_, model.predict_proba(matrix), len(batch))
             for model in (fitted.candidate, fitted.baseline)
+        )
+    if fitted.calibration:
+        adjusted = fitted.calibration.apply(candidate)
+        return tuple(
+            Prediction(k, a, b, r)
+            for k, a, b, r in zip(batch, adjusted, baseline, candidate, strict=True)
         )
     return tuple(Prediction(k, c, b) for k, c, b in zip(batch, candidate, baseline, strict=True))
 

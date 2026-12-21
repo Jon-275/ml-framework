@@ -53,10 +53,11 @@ from ml_contracts.promotion import (
     workflow_seed,
 )
 from ml_contracts.timestamps import EvidenceTime
-from ml_contracts.workflow import Evaluation, FitModel, Partition, Search, WorkflowSpec
+from ml_contracts.workflow import Calibration, Evaluation, FitModel, Partition, Search, WorkflowSpec
 from numpy.typing import NDArray
 from pydantic import Field, JsonValue, model_validator
 
+from .calibration_map import CalibrationMap
 from .data import row_key
 
 FloatArray = NDArray[np.float64]
@@ -542,7 +543,8 @@ class _Pair(ContractBase):
 
     key: NonEmpty
     unit: NonEmpty
-    partition: Literal["train", "validation", "audit"]
+    partition: Literal["train", "calibration", "validation", "audit"]
+    raw: float | None = None
     label: float | None
     candidate: float
     baseline: float
@@ -552,6 +554,7 @@ class _Counts(ContractBase):
     """All source dispositions for a fully accepted input."""
 
     train: Count
+    calibration: Count = 0
     validation: Count
     audit: Count
     purged: Count
@@ -563,16 +566,30 @@ class _Panel(ContractBase):
     counts: _Counts
     rows: tuple[_Pair, ...]
     selection: Selection | None = None
+    calibration: CalibrationMap | None = None
 
     @model_validator(mode="after")
     def check_roster(self) -> Self:
         """Refuse incomplete panels or disclosure of sealed outcomes."""
+        if self.calibration:
+            tail = sorted(r.key for r in self.rows if r.partition == "calibration")
+            raw = tuple(r.raw for r in self.rows if r.raw is not None)
+            if (
+                self.selection
+                or self.calibration.support != len(tail)
+                or self.calibration.keys_digest != canonical_digest(list(tail))
+                or self.calibration.apply(raw) != tuple(r.candidate for r in self.rows)
+            ):
+                raise ValueError("CALIBRATION_INVALID")
+        elif self.counts.calibration or any(r.raw is not None for r in self.rows):
+            raise ValueError("missing calibration map")
         if self.selection is not None:
             self.selection.verify()
         distinct(tuple(row.key for row in self.rows), "prediction keys")
         counts = self.counts
         for part, size in (
             ("train", counts.train),
+            ("calibration", counts.calibration),
             ("validation", counts.validation),
             ("audit", counts.audit),
         ):
@@ -586,6 +603,12 @@ class _Panel(ContractBase):
         ):
             raise ValueError("invalid evaluation scope")
         return self
+
+
+def check_calibrated_panel(payload: bytes) -> None:
+    """Verify that every mapped value follows its saved raw probability and knots."""
+    if _Panel.model_validate_json(payload).calibration is None:
+        raise ValueError("missing map")
 
 
 def _unique_fields(items: list[tuple[str, JsonValue]]) -> dict[str, JsonValue]:
@@ -622,7 +645,7 @@ def _aligned(panel: _Panel, rule: Evaluation) -> _Validation:
         if (rule.weight, rule.uncertainty, rule.baseline) != ("entity", "paired_order", "supplied"):
             raise ValueError("unsupported loss design")
         units = tuple(sorted(units))
-    elif rule.primary == "roc_auc":
+    elif rule.primary in ("roc_auc", "brier"):
         if (rule.weight, rule.uncertainty, rule.baseline) != (
             "row",
             "paired_linear_capped",
@@ -668,11 +691,14 @@ def _paired_bound(
         if losses is None:
             weights = np.bincount(draw, minlength=units)[data.groups]
             gains[i] = candidate(weights) - baseline(weights)
+        elif rule.primary == "brier":
+            weights = np.bincount(draw, minlength=units)[data.groups]
+            gains[i] = np.average(losses, weights=weights)
         else:
             gains[i] = losses[draw].mean()
     usable = int(np.isfinite(gains).sum())
     lower = None
-    if losses is None:
+    if losses is None or rule.primary == "brier":
         method = "Paired percentile, linear, capped at gain"
         if usable == requested:
             lower = min(float(np.quantile(gains, rule.alpha, method="linear")), point)
@@ -704,7 +730,7 @@ def _measurement(
 ) -> MetricRecord:
     """Use the point estimate for both the saved gain and the inference cap."""
     primary = metric == rule.primary
-    ranking = metric != "mae"
+    ranking = metric in ("roc_auc", "average_precision")
     undefined = ranking and data.support.events == 0
     uncertainty = Uncertainty(
         method="Unavailable" if undefined else "Descriptive only",
@@ -724,6 +750,12 @@ def _measurement(
             candidate = score(metric, data.y, data.candidate)
             baseline = score(metric, data.y, data.baseline)
             gain = candidate - baseline
+        elif metric == "brier":
+            new = row_losses(metric, data.y, data.candidate)
+            prior = row_losses(metric, data.y, data.baseline)
+            losses = prior - new
+            candidate, baseline = float(new.mean()), float(prior.mean())
+            gain = baseline - candidate
         else:
             new = data.losses(data.candidate)
             prior = data.losses(data.baseline)
@@ -731,7 +763,7 @@ def _measurement(
             candidate = float(new.mean())
             baseline = float(prior.mean())
             gain = baseline - candidate
-        if primary and len(data.units) > 1:
+        if primary and len(data.units) > 1 and (metric != "brier" or data.support.events):
             uncertainty = _paired_bound(data, rule, seed, gain, losses)
     return MetricRecord(
         id=metric,
@@ -739,7 +771,7 @@ def _measurement(
         source=source,
         status="undefined" if undefined else "available",
         reason="Only one class" if undefined else "Paired result",
-        unit="unitless" if ranking else "USD",
+        unit="unitless" if ranking else "squared probability" if metric == "brier" else "USD",
         direction=direction_for(metric),
         candidate=candidate,
         baseline=baseline,
@@ -760,10 +792,13 @@ def evaluate(panel: bytes, rule: Evaluation, *, model_digest: str, config_id: st
     if rule.direction != direction_for(rule.primary) or rule.secondary not in (
         (),
         ("average_precision",) if rule.primary == "roc_auc" else (),
+        ("roc_auc",) if rule.primary == "brier" else (),
     ):
         raise ValueError("unsupported metric settings")
     decoded = json.loads(panel, object_pairs_hook=_unique_fields)
     saved = _Panel.model_validate_json(json.dumps(decoded, allow_nan=False))
+    if (rule.primary == "brier") != bool(saved.calibration):
+        raise ValueError("calibration scope mismatch")
     data = _aligned(saved, rule)
     digest = canonical_digest(
         {
@@ -797,7 +832,7 @@ def evaluate(panel: bytes, rule: Evaluation, *, model_digest: str, config_id: st
         reference_digest=reference,
         config_id=config_id,
         metrics=metrics,
-        train=saved.counts.train,
+        train=saved.counts.train + saved.counts.calibration,
         validation=saved.counts.validation,
         audit=saved.counts.audit,
         purged=saved.counts.purged,
@@ -805,7 +840,7 @@ def evaluate(panel: bytes, rule: Evaluation, *, model_digest: str, config_id: st
 
 
 def _renewal_modules(
-    evidence: Measures, decision: Decision, run_id: str, tuning: Module
+    evidence: Measures, decision: Decision, run_id: str, tuning: Module, calibration: Module
 ) -> Modules:
     """Name every stage and distinguish an evidence failure from a skipped procedure."""
     primary = evidence.metrics[0]
@@ -825,7 +860,7 @@ def _renewal_modules(
         ),
         C08=Module(status="available", detail=run_id),
         C09=tuning,
-        C10=Module(status="inapplicable", detail="No probability calibration requested."),
+        C10=calibration,
         C11=Module(status="inapplicable", detail="No explanation requested."),
         C12=Module(status="inapplicable", detail="No monitoring requested."),
     )
@@ -857,7 +892,6 @@ def assemble_analysis(
         or model.task != "classification"
         or not isinstance(rule, Evaluation)
         or not isinstance(split, Partition)
-        or spec.calibration.mode != "none"
         or spec.explanation.method != "none"
         or spec.monitoring.mode != "none"
         or spec.digest() != config_id
@@ -884,11 +918,32 @@ def assemble_analysis(
             detail=(
                 f"{len(ledger.attempts)} forward fits. Equal-fold mean ROC AUC selected "
                 f"C={ledger.winner} with first-declared tie order. {issues} warnings. "
+                f"One final refit. Grid v1, seed {ledger.plan.seed}, "
+                f"{ledger.elapsed_ns / 1e9} of {ledger.plan.timeout_seconds} seconds. "
                 f"Private trial ledger {ledger.digest()}."
             ),
         )
     elif selected is not None:
         raise ValueError("unexpected selection")
+    calibration = Module(status="inapplicable", detail="No probability calibration requested.")
+    extra = ""
+    diagnostics: tuple[str, ...] = ()
+    if isinstance(spec.calibration, Calibration):
+        calibrated = _Panel.model_validate_json(panel)
+        if not calibrated.calibration or calibrated.calibration.plan != spec.calibration:
+            raise ValueError("CALIBRATION_INVALID")
+        if min(calibrated.counts.train, calibrated.counts.calibration) < spec.output.min_cell:
+            extra = " Development stage counts withheld due to limited support."
+        else:
+            extra = (
+                f" Development (train) includes {calibrated.counts.train} base-fit rows and "
+                f"{calibrated.counts.calibration} separate calibration rows. "
+                "The prior and base estimator use the base-fit rows only."
+            )
+        diagnostics = _calibration_details(calibrated, evidence.metrics[0], spec.output.min_cell)
+        calibration = Module(
+            status="available", detail=f"Disjoint isotonic map {calibrated.calibration.digest()}."
+        )
     purpose = spec.purpose
     decision = decide(
         evidence,
@@ -913,7 +968,7 @@ def assemble_analysis(
         f"{split.strategy} split with {split.gap_hours} extra hours between windows. "
         f"{method} {model.algorithm} using {model.library} {model.implementation}, "
         f"{model.parameters.model_dump_json()}. Training-only {model.transform}. "
-        "The comparator is the positive rate in training. Reserved outcomes remain unused."
+        "The comparator is the positive rate in training. Reserved outcomes remain unused." + extra
     )
     return AnalysisRecord(
         schema_version="analysis.v1",
@@ -941,8 +996,9 @@ def assemble_analysis(
             "Event support counts distinct units in the less represented class.",
             f"Resampling assumes independent {rule.independent_unit} histories.",
             f"Reference identity {evidence.reference_digest}.",
+            *diagnostics,
         ),
-        modules=_renewal_modules(evidence, decision, run_id, tuning),
+        modules=_renewal_modules(evidence, decision, run_id, tuning, calibration),
         reproduction=Reproduction(
             config=config_id,
             input=source_digest,
@@ -960,3 +1016,41 @@ def assemble_analysis(
             + ", ".join(purpose.excluded_uses),
         ),
     )
+
+
+def _calibration_details(panel: _Panel, primary: MetricRecord, floor: int) -> tuple[str, ...]:
+    """Compare probabilities on the same validation rows in predeclared tenth-width bands."""
+    curve = panel.calibration
+    assert curve is not None
+    rows = [r for r in panel.rows if r.partition == "validation"]
+    y = np.asarray([r.label for r in rows], dtype=float)
+    raw = tuple(r.raw for r in rows if r.raw is not None)
+    raw_loss = score("brier", y, np.asarray(raw))
+    assert primary.candidate is not None
+    clipped = curve.clipped(raw)
+    count = str(clipped) if not (0 < min(clipped, len(rows) - clipped) < floor) else "withheld"
+    details = [
+        f"Validation Brier reduction from raw to mapped {raw_loss - primary.candidate}.",
+        f"Validation endpoint clips {count}. A loss reduction alone cannot establish reliability.",
+    ]
+    for name, values, brier in (
+        ("Raw", raw, raw_loss),
+        ("Mapped", tuple(r.candidate for r in rows), primary.candidate),
+        ("Prior", tuple(r.baseline for r in rows), primary.baseline),
+    ):
+        p = np.asarray(values, dtype=float)
+        details.append(
+            f"{name} validation Brier {brier}, log loss {score('log_loss', y, p)} nats per row."
+        )
+        bands = np.minimum((10 * p).astype(int), 9)
+        table = []
+        for i in sorted(set(bands)):
+            mask = bands == i
+            n = int(mask.sum())
+            events = int(y[mask].sum())
+            if n < floor or any(0 < v < floor for v in (events, n - events)):
+                table = ["All bands withheld for small cells."]
+                break
+            table.append(f"Band {i + 1}, n={n}, mean {p[mask].mean()}, observed {events / n}.")
+        details.append(f"{name} reliability by tenths from 0 to 1. " + " ".join(table))
+    return tuple(details)

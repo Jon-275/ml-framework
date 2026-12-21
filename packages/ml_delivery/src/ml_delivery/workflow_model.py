@@ -10,7 +10,7 @@ import pandas as pd
 from ml_contracts import DatasetSpec
 from ml_contracts.csv_format import parse_cell, parse_csv
 from ml_contracts.features import FeatureSpec
-from ml_contracts.workflow import FitModel, Partition, Search, WorkflowSpec
+from ml_contracts.workflow import Calibration, FitModel, Partition, Search, WorkflowSpec
 from ml_framework import Model
 from ml_framework.algorithm_catalog import resolve_plan
 from ml_framework.data import Membership
@@ -35,24 +35,30 @@ class _Inputs:
 
     def predict(self, fitted: FittedBundle) -> tuple[Prediction, ...]:
         """Produce both methods on the retained roster in canonical time and key order."""
-        rows = self.membership.select(self.frame, self.dataset, "train", "validation", "audit")
+        rows = self.membership.select(
+            self.frame, self.dataset, "train", "calibration", "validation", "audit"
+        )
         return self.model.predict(fitted, rows, self.dataset)
 
 
-def _inputs(spec: WorkflowSpec, source: bytes, stage: Literal["train", "validation"]) -> _Inputs:
+def _inputs(
+    spec: WorkflowSpec, source: bytes, stage: Literal["train", "validation", "calibration"]
+) -> _Inputs:
     """Reconstruct the inspected split and decode only one permitted outcome partition."""
     if not (
         isinstance(spec.model, FitModel)
         and spec.model.task == "classification"
         and isinstance(spec.split, Partition)
-        and spec.calibration.mode == "none"
         and spec.data.positive == 1
         and spec.data.target
     ):
         raise ValueError("unsupported classifier design")
     model = Model(resolve_plan(spec.model))
     mapping = expand(spec).mapping
-    checked = _inspect_payload(source, mapping, workflow=spec.split, features_only=True)
+    calibration = spec.calibration if isinstance(spec.calibration, Calibration) else None
+    checked = _inspect_payload(
+        source, mapping, workflow=spec.split, calibration=calibration, features_only=True
+    )
     roster = checked.split
     if checked.report["issues"] or roster is None:
         raise ValueError("DATA_INVALID")
@@ -81,7 +87,12 @@ def _inputs(spec: WorkflowSpec, source: bytes, stage: Literal["train", "validati
 
 def _scores(predictions: tuple[Prediction, ...]) -> bytes:
     """Commit to exact ordered keys and both scores before persistence."""
-    payload = [(p.key, p.candidate, p.baseline) for p in predictions]
+    payload = [
+        (p.key, p.candidate, p.baseline, p.raw)
+        if p.raw is not None
+        else (p.key, p.candidate, p.baseline)
+        for p in predictions
+    ]
     return sha256(json.dumps(payload, allow_nan=False, separators=(",", ":")).encode()).digest()
 
 
@@ -107,6 +118,16 @@ def fit_bundle(spec: WorkflowSpec, source: bytes) -> bytes:
     )
     if ledger:
         fitted = replace(fitted, selection=ledger)
+    if isinstance(spec.calibration, Calibration):
+        from ml_framework.calibration import fit_map
+
+        tail = _inputs(spec, source, "calibration")
+        if tail.binding != data.binding:
+            raise ValueError("CALIBRATION_INVALID")
+        frame = tail.membership.select(tail.frame, tail.dataset, "calibration")
+        raw = {p.key: p.candidate for p in data.model.predict(fitted, frame, data.dataset)}
+        curve = fit_map(raw, tail.labels, training=set(data.labels), plan=spec.calibration)
+        fitted = replace(fitted, calibration=curve)
     scores = _scores(data.predict(fitted))
     stream = io.BytesIO()
     joblib.dump(fitted, stream, compress=3)
@@ -146,7 +167,14 @@ def predict_panel(spec: WorkflowSpec, source: bytes, bundle: bytes) -> bytes:
                 baseline=p.baseline,
             )
         )
+        if p.raw is not None:
+            rows[-1]["raw"] = p.raw
     panel: dict[str, object] = {"counts": data.membership.counts, "rows": rows}
+    if isinstance(spec.calibration, Calibration):
+        curve = fitted.calibration
+        if curve is None or curve.plan != spec.calibration:
+            raise ValueError("CALIBRATION_INVALID")
+        panel["calibration"] = curve.model_dump(mode="json")
     if isinstance(spec.tuning, Search):
         ledger = fitted.selection
         if not ledger or ledger.plan != spec.tuning or fitted.candidate.C != ledger.winner:

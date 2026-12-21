@@ -421,7 +421,7 @@ def _inspect_payload(
             roster = partition(
                 frame, spec, maturities, workflow.gap_hours, calibration.rows if calibration else 0
             )
-            if calibration:
+            if calibration and not features_only:
                 _check_calibration(roster, table, m, calibration)
         except InvalidCalibration:
             issue(

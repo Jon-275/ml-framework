@@ -239,6 +239,13 @@ def _check_panel(data: bytes, expected_counts: dict[str, int]) -> None:
     """Ensure every retained key carries both scores and only validation carries outcomes."""
     try:
         panel = json.loads(data, object_pairs_hook=_unique)
+        if "calibration" in panel:
+            from ml_framework.promotion_evidence import check_calibrated_panel
+
+            check_calibrated_panel(data)
+            panel.pop("calibration")
+            for row in panel["rows"]:
+                row.pop("raw")
         if "selection" in panel:
             Selection.model_validate_json(json.dumps(panel.pop("selection"))).verify()
         counts = panel["counts"]
@@ -246,13 +253,17 @@ def _check_panel(data: bytes, expected_counts: dict[str, int]) -> None:
         if (
             set(panel) != {"rows", "counts"}
             or counts != expected_counts
-            or set(counts) != {"train", "validation", "audit", "purged"}
+            or set(counts)
+            != {"train", "validation", "audit", "purged"}
+            | ({"calibration"} if "calibration" in expected_counts else set())
             or any(type(n) is not int or n < 0 for n in counts.values())
             or not isinstance(rows, list)
         ):
             raise ValueError
         seen: set[str] = set()
         actual = {"train": 0, "validation": 0, "audit": 0}
+        if "calibration" in expected_counts:
+            actual["calibration"] = 0
         for row in rows:
             if (
                 not isinstance(row, dict)
