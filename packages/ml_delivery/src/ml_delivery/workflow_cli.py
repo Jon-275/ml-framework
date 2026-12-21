@@ -61,7 +61,7 @@ def _call(args: argparse.Namespace) -> Receipt:
 def execute_workflow(args: argparse.Namespace) -> None:
     """Render the operation or return a private, actionable failure envelope."""
     request_id = getattr(args, "request_id", None)
-    if request_id and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,95}", request_id):
+    if request_id is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,95}", request_id):
         raise CLIError("REQUEST_INVALID", "Choose a short request ID.", field="request_id")
     try:
         result = _call(args)

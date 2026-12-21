@@ -13,6 +13,7 @@ from scripts.check_enhancement import artifacts
 from scripts.verify_install import ROOT
 
 GUIDES = {
+    ROOT / "docs/workflow.md": "0fdf7ffdc2b5f608c03248d3638611031d157b37379f0a3c94a58d07059c552c",
     ROOT / "docs/lab.md": "fd8135f42a913e057bb5e6403a0dc9dfd21ecfdbfbe5244ae60b8c00f22c31c4",
     ROOT / "docs/forecast.md": "2a6982475989154e2496d827f12a904e42385e0461c5cf3d5211084ab365b99f",
     ROOT / "docs/audit.md": "281b15c82955b569ac5025c8bbc77f6513937ab7f6818304388e595dfec52a08",
@@ -105,6 +106,41 @@ def cli(cwd: Path, binary: Path, workspace: str, *args: str, code: int = 0) -> A
     if not code and result.stderr:
         print(f"{args[0]} emitted {len(result.stderr.splitlines())} diagnostic lines", flush=True)
     return json.loads(result.stderr if code else result.stdout)
+
+
+def workflow(cwd: Path, binary: Path) -> None:
+    """Check the source guide in the local or a clean installed tabular environment."""
+    w = "work/design"
+    folder = Path(w) / "decisions/renewal-review"
+    name = str(folder / "model.yaml")
+    cli(cwd, binary, w, "init", "--example", "renewal-review", "--rows", "1500")
+    prefix = ("workflow", "--json")
+    saved = cli(
+        cwd,
+        binary,
+        w,
+        *prefix,
+        "draft",
+        "--template",
+        "renewal",
+        "--output",
+        name,
+        "--request-id",
+        "example1",
+    )
+    for operation in ("validate", "preview", "check-data"):
+        result = cli(cwd, binary, w, *prefix, operation, name)
+        require(saved["config_id"] == result["config_id"], "workflow identity")
+        if operation == "check-data":
+            counts = result["details"]["split_counts"]
+            require(
+                result["data_valid"] is True
+                and counts == dict(train=900, validation=300, audit=300, purged=0),
+                "design partitions",
+            )
+        else:
+            require(result["data_valid"] is None, "no data during preview")
+    require((cwd / folder / "model.yaml").is_file(), "workflow saved")
 
 
 def forecast(cwd: Path, binary: Path) -> None:
@@ -298,6 +334,8 @@ def exercise(build: Path, mode: str) -> None:
         )
     with TemporaryDirectory() as temp:
         recovery(Path(temp), binary)
+    with TemporaryDirectory() as temp:
+        workflow(Path(temp), binary)
     print(mode, "expense hold, first model and recovery passed", flush=True)
     with TemporaryDirectory() as temp:
         forecast(Path(temp), build / f"{mode}-forecast/bin")

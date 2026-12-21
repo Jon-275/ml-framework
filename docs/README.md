@@ -7,6 +7,7 @@ when the inputs must be available and which outcome will count as success.
 
 | Decision | What you need | What the example tells you |
 | --- | --- | --- |
+| Can I review a design before fitting? | A synthetic renewal file and a local checkout | [Validate settings and check a split in Jupyter](workflow.md) |
 | Which accounts are likely to renew? | Account features at a cutoff and later renewal labels | [How well the scores rank renewals](models.md) |
 | Can I use today’s file? | A field mapping, keys, timestamps and expected totals | [Which records need correction](data.md) |
 | Does a forecast improve the budget? | Two estimates and the same actual expense per business unit | [How much typical error falls and whether the sample is large enough](compare.md) |

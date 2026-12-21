@@ -5,7 +5,8 @@ Convention (the same as ``gtm`` and ``gtm-models``; see
 
 - **Flag order:** ``ml-delivery [global options] COMMAND [options]``. The global
   options (``--workspace``, ``--verbose``) come before the command.
-- **Output:** workflow prints a human summary unless given --json. Other commands return JSON.
+- **Output:** workflow prints a summary unless given --json. The report command
+  prints Markdown. Most other results are JSON.
 - **Errors:** one JSON ``ErrorEnvelope`` line on stderr, usage errors included.
 - **Exit codes:** 0 ok; 2 blocked (usage, invalid input or contracts, a missing
   file, a busy workspace). 1, 3, 4 and 5 are not used by ``ml-delivery``.
