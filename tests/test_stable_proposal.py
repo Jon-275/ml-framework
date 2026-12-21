@@ -13,6 +13,7 @@ ROOT = Path(__file__).parents[1]
 DEPS = {
     "ml-contracts": [],
     "ml-http": [],
+    "ml-reporting": ["ml-contracts"],
     "ml-framework": ["ml-contracts"],
     "ml-adapters": ["ml-contracts", "ml-framework", 'ml-http; extra == "requests"'],
     "ml-delivery": [
@@ -20,6 +21,7 @@ DEPS = {
         "ml-framework[tabular]",
         "ml-adapters[tabular]",
         "ml-http",
+        "ml-reporting",
         'ml-framework[forecast]; extra == "forecast"',
     ],
 }
@@ -27,18 +29,22 @@ DEPS = {
 
 def test_release_graph() -> None:
     """An optional extra must not select a different internal generation."""
-    assert tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"] == "1.4.0"
+    assert (
+        tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"] == "1.5.0.dev1"
+    )
     lock = tomllib.loads((ROOT / "uv.lock").read_text())["package"]
     assert {p["name"]: p["version"] for p in lock if p["name"] in DEPS} == dict.fromkeys(
-        DEPS, "1.4.0"
+        DEPS, "1.5.0.dev1"
     )
     for package, expected in DEPS.items():
-        assert md.version(package) == "1.4.0"
+        assert md.version(package) == "1.5.0.dev1"
         deps = [Requirement(line) for line in md.requires(package) or ()]
         internal = [d for d in deps if d.name.startswith("ml-")]
         assert len(internal) == len(expected)
         assert set(internal) == {
-            Requirement(line.replace(";", "==1.4.0;") if ";" in line else line + "==1.4.0")
+            Requirement(
+                line.replace(";", "==1.5.0.dev1;") if ";" in line else line + "==1.5.0.dev1"
+            )
             for line in expected
         }
         for dep in internal:
@@ -53,6 +59,7 @@ def test_release_graph() -> None:
                 "1.2.0",
                 "1.3.0",
                 "1.4.0rc1",
+                "1.4.0",
                 "1.1.2",
             ):
                 assert not dep.specifier.contains(other, prereleases=True)

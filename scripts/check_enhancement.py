@@ -1,4 +1,4 @@
-"""Compare a clean checkout, both builds and eight installations to a trusted manifest."""
+"""Compare a clean checkout, both builds and profile installations to a trusted manifest."""
 
 import argparse
 import hashlib
@@ -157,28 +157,38 @@ def inspect_build(folder: Path) -> dict[str, object]:
     if subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT):
         raise ValueError("Expected clean source")
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    return measure(folder, VERSION, revision, digest(ROOT / "uv.lock"))
+    return measure(folder, VERSION, revision, digest(ROOT / "uv.lock"), workflow=True)
 
 
-def expected_profiles(version: str) -> dict[str, dict[str, str]]:
+def expected_profiles(version: str, *, workflow: bool = False) -> dict[str, dict[str, str]]:
     """Keep transitive dependencies fixed and change only the workspace distributions."""
     profiles = {}
-    for profile, package in PROFILES.items():
-        extra = ["--extra", "forecast"] if profile == "forecast" else []
+    matrix = WORKFLOW_PROFILES if workflow else HISTORICAL_PROFILES
+    for profile in matrix:
+        package = PROFILES.get(profile, "ml-reporting" if profile == "reporting" else "ml-delivery")
+        extra = [
+            arg for key in ("forecast", "notebook") if key in profile for arg in ("--extra", key)
+        ]
         expected = pins(export("--package", package, *extra))
-        for name in HISTORICAL_PROFILES[profile]:
+        if profile == "tabular-requests":
+            expected.update(pins(export("--package", "ml-adapters", "--extra", "requests")))
+        for name in matrix[profile]:
             expected[canonicalize_name(name)] = version
         profiles[profile] = expected
     return profiles
 
 
-def measure(folder: Path, version: str, revision: str, lock: str) -> dict[str, object]:
+def measure(
+    folder: Path, version: str, revision: str, lock: str, *, workflow: bool = False
+) -> dict[str, object]:
     """Measure local artifacts and profiles for a separately identified source."""
-    hashes = artifacts(folder, version)
+    hashes = artifacts(
+        folder, version, packages=WORKFLOW_PACKAGES if workflow else HISTORICAL_PACKAGES
+    )
     constraints = folder / "constraints.txt"
     if digest(constraints) != hashlib.sha256(export().encode()).hexdigest():
         raise ValueError("Constraints differ from locked export")
-    profiles = expected_profiles(version)
+    profiles = expected_profiles(version, workflow=workflow)
     verify_inventories(folder, profiles)
     return dict(
         version=version,
@@ -308,7 +318,7 @@ def main() -> None:
         print("Provisional manifest", digest(args.manifest))
     else:
         match(args.manifest, args.sha256, observed)
-        print("Matched artifact set and all eight profile installations")
+        print("Matched artifact set and all profile installations")
 
 
 if __name__ == "__main__":

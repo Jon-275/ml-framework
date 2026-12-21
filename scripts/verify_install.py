@@ -31,8 +31,7 @@ WORKFLOW_PROFILES = {
     "tabular-requests": WORKFLOW_PACKAGES,
 }
 
-# Switch the checkout only when its six distributions and installed probes ship together.
-CHECKOUT_PROFILES = HISTORICAL_PROFILES
+CHECKOUT_PROFILES = WORKFLOW_PROFILES
 PROBE = """
 import importlib, importlib.metadata as md, importlib.util, json, pathlib, resource, sys, time
 start = time.perf_counter()
@@ -41,6 +40,10 @@ for package, version in expected.items():
     module = importlib.import_module(package)
     assert pathlib.Path(module.__file__).resolve().is_relative_to(sys.prefix), package
     assert md.version(package) == module.__version__ == version
+if set(expected) == {"ml_contracts", "ml_reporting"}:
+    from ml_reporting import ModelIO
+    for name in ("ml_delivery", "ml_adapters", "ml_framework", "ml_http", "sklearn", "numpy", "pandas", "duckdb"):
+        assert importlib.util.find_spec(name) is None, name
 if len(expected) == 1:
     assert importlib.util.find_spec("sklearn") is None
     assert importlib.util.find_spec("numpy") is None
@@ -96,6 +99,15 @@ def run(*args: str | Path, cwd: Path = ROOT, expected: int = 0) -> str:
     return result.stdout
 
 
+def wheel_extra(package: str, profile: str) -> str:
+    """Select every requested extra on the wheel providing that extra."""
+    if package == "ml_adapters" and profile == "tabular-requests":
+        return "[requests]"
+    if package == "ml_delivery" and profile in {"forecast", "notebook", "notebook-forecast"}:
+        return "[" + profile.replace("-", ",") + "]"
+    return ""
+
+
 def verify(folder: Path) -> None:
     """Exercise direct and rebuilt wheels without resolving ML packages from an index."""
     direct, rebuilt = folder / "direct", folder / "rebuilt"
@@ -127,14 +139,16 @@ def verify(folder: Path) -> None:
             for p in build.glob("*")
             if p.is_file() and not p.name.startswith(".")
         }
+        for filename in expected:
+            if (direct / filename).read_bytes() != (build / filename).read_bytes():
+                raise ValueError("Rebuilt wheel differs")
         for profile, members in CHECKOUT_PROFILES.items():
             venv = folder / f"{build.name}-{profile}"
             run("uv", "venv", "--python", sys.executable, venv, cwd=folder)
             binary = venv / "bin"
             packages = {name: versions[name] for name in members}
             wheels = [
-                str(build / f"{name}-{version}-py3-none-any.whl")
-                + ("[forecast]" if name == "ml_delivery" and profile == "forecast" else "")
+                str(build / f"{name}-{version}-py3-none-any.whl") + wheel_extra(name, profile)
                 for name, version in packages.items()
             ]
             run(
@@ -152,6 +166,18 @@ def verify(folder: Path) -> None:
             record = json.loads(
                 run(binary / "python", "-I", "-c", PROBE, json.dumps(packages), cwd=folder)
             )
+            installed = {name.lower().replace("_", "-") for name in record["inventory"]}
+            if (
+                "notebook" in profile
+                and not {"notebook", "ipykernel", "nbformat", "nbclient"} <= installed
+            ):
+                raise ValueError("Missing notebook dependencies")
+            if "forecast" in profile and not {"statsforecast", "mlforecast"} <= installed:
+                raise ValueError("Missing forecast dependencies")
+            if profile.startswith("tabular") and ("requests" in installed) != (
+                "requests" in profile
+            ):
+                raise ValueError("Unexpected requests dependencies")
             record["local_wheel_bytes"] = sum(
                 p.stat().st_size for p in build.glob("*.whl") if p.name.split("-")[0] in packages
             )

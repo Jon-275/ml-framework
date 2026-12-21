@@ -1,0 +1,17 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ml-reporting"
+version = "1.5.0.dev1"
+description = "Verified local analysis and presentation readers"
+requires-python = ">=3.12,<3.13"
+license = "Apache-2.0"
+dependencies = ["ml-contracts==1.5.0.dev1"]
+
+[tool.uv.sources]
+ml-contracts = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/ml_reporting"]

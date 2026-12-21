@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import fcntl
+import json
 import os
 import re
 import secrets
 import stat
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
@@ -17,6 +18,7 @@ from typing import Annotated, Literal
 
 from ml_contracts.base import ContractBase
 from ml_contracts.workflow import DraftReceipt
+from ml_reporting import ModelIO
 from pydantic import Field
 
 from .workflow_spec import MAX_BYTES, resolve
@@ -222,3 +224,61 @@ def draft_ports(
     except OSError:
         pass
     raise DraftAccess("choose an existing approved directory without symbolic links")
+
+
+def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """Reject ambiguous prediction rows before checking both methods."""
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate field")
+    return result
+
+
+def _check_panel(data: bytes, expected_counts: dict[str, int]) -> None:
+    """Ensure every retained key carries both scores and only validation carries outcomes."""
+    try:
+        panel = json.loads(data, object_pairs_hook=_unique)
+        counts = panel["counts"]
+        rows = panel["rows"]
+        if (
+            set(panel) != {"rows", "counts"}
+            or counts != expected_counts
+            or set(counts) != {"train", "validation", "audit", "purged"}
+            or any(type(n) is not int or n < 0 for n in counts.values())
+            or not isinstance(rows, list)
+        ):
+            raise ValueError
+        seen: set[str] = set()
+        actual = {"train": 0, "validation": 0, "audit": 0}
+        for row in rows:
+            if (
+                not isinstance(row, dict)
+                or set(row) != {"key", "unit", "partition", "label", "candidate", "baseline"}
+                or any(type(row[k]) is not str or not row[k].strip() for k in ("key", "unit"))
+                or row["key"] in seen
+                or any(
+                    type(row[k]) not in (int, float) or not 0 <= row[k] <= 1
+                    for k in ("baseline", "candidate")
+                )
+            ):
+                raise ValueError
+            label = row["label"]
+            if row["partition"] == "validation":
+                if type(label) is not int or label not in (0, 1):
+                    raise ValueError
+            elif label is not None:
+                raise ValueError
+            actual[row["partition"]] += 1
+            seen.add(row["key"])
+        if all(actual[k] == counts[k] for k in actual):
+            return
+    except (RecursionError, KeyError, ValueError, TypeError):
+        raise ValueError("INTEGRITY_ERROR: invalid prediction panel") from None
+    raise ValueError("INTEGRITY_ERROR: unmatched prediction panel")
+
+
+def bind_ports(
+    root: Path, *, authorize: Callable[[], bool], trusted_bundle: str | None = None
+) -> ModelIO:
+    """Bind a private workflow root and any service-verified reload pin to this execution."""
+    return ModelIO(root, authorize, _check_panel, trusted_bundle)

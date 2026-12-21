@@ -1,6 +1,6 @@
 [project]
 name = "ml-framework-workspace"
-version = "1.4.0"
+version = "1.5.0.dev1"
 requires-python = ">=3.12,<3.13"
 license = "Apache-2.0"
 dependencies = ["ml-delivery[forecast,notebook]", "ml-adapters[requests]"]
@@ -84,14 +84,14 @@ select = ["E", "F", "I", "UP", "B", "BLE001", "S110", "S112", "D101", "D102", "D
 "packages/ml_framework/src/ml_framework/training.py" = ["D101", "D103"]
 
 [tool.importlinter]
-root_packages = ["ml_contracts", "ml_http", "ml_framework", "ml_adapters", "ml_delivery"]
+root_packages = ["ml_contracts", "ml_http", "ml_framework", "ml_adapters", "ml_reporting", "ml_delivery"]
 
 [[tool.importlinter.contracts]]
 name = "ML package layers"
 type = "layers"
 layers = [
     "ml_delivery",
-    "ml_adapters",
+    "ml_adapters | ml_reporting",
     "ml_framework",
     "ml_contracts | ml_http",
 ]
@@ -102,13 +102,19 @@ type = "forbidden"
 source_modules = ["ml_framework"]
 forbidden_modules = ["ml_http", "ml_contracts.sqlite", "ml_contracts.cli"]
 
+[[tool.importlinter.contracts]]
+name = "Reporting uses only contracts and the standard library"
+type = "forbidden"
+source_modules = ["ml_reporting"]
+forbidden_modules = ["ml_framework", "ml_http", "ml_contracts.sqlite", "ml_contracts.cli"]
+
 [tool.mypy]
 python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
-files = ["packages/ml_contracts/src", "packages/ml_http/src", "packages/ml_framework/src", "packages/ml_adapters/src", "packages/ml_delivery/src", "conftest.py", "tests", "packages/ml_contracts/tests", "packages/ml_http/tests"]
+files = ["packages/ml_contracts/src", "packages/ml_http/src", "packages/ml_framework/src", "packages/ml_adapters/src", "packages/ml_reporting/src", "packages/ml_delivery/src", "conftest.py", "tests", "packages/ml_contracts/tests", "packages/ml_http/tests"]
 explicit_package_bases = true
-mypy_path = ["packages/ml_contracts/src", "packages/ml_http/src", "packages/ml_framework/src", "packages/ml_adapters/src", "packages/ml_delivery/src"]
+mypy_path = ["packages/ml_contracts/src", "packages/ml_http/src", "packages/ml_framework/src", "packages/ml_adapters/src", "packages/ml_reporting/src", "packages/ml_delivery/src"]
 
 [[tool.mypy.overrides]]
 module = ["scipy.*", "sklearn.*", "joblib", "pyarrow.*", "threadpoolctl", "statsforecast.*", "mlforecast.*", "utilsforecast.*", "shap.*", "xgboost.*", "lightgbm.*", "catboost.*", "pandas.*", "numpy.*", "imblearn.*", "fastapi.*", "statsmodels.*", "defusedxml", "defusedxml.*"]

@@ -4,20 +4,21 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ml-delivery"
-version = "1.4.0"
+version = "1.5.0.dev1"
 requires-python = ">=3.12,<3.13"
 license = "Apache-2.0"
-dependencies = ["ml-contracts==1.4.0", "ml-framework[tabular]==1.4.0", "ml-adapters[tabular]==1.4.0", "ml-http==1.4.0", "defusedxml>=0.7.1,<0.8", "pyyaml==6.0.3"]
+dependencies = ["ml-reporting==1.5.0.dev1", "ml-contracts==1.5.0.dev1", "ml-framework[tabular]==1.5.0.dev1", "ml-adapters[tabular]==1.5.0.dev1", "ml-http==1.5.0.dev1", "defusedxml>=0.7.1,<0.8", "pyyaml==6.0.3"]
 
 [project.scripts]
 ml-delivery = "ml_delivery.cli:main"
 ml-skills = "ml_delivery.skill_distribution:main"
 
 [project.optional-dependencies]
-forecast = ["ml-framework[forecast]==1.4.0"]
+forecast = ["ml-framework[forecast]==1.5.0.dev1"]
 notebook = ["notebook>=7,<8", "ipykernel>=6,<8", "nbformat>=5,<6", "nbclient>=0.10,<1"]
 
 [tool.uv.sources]
+ml-reporting = { workspace = true }
 ml-contracts = { workspace = true }
 ml-framework = { workspace = true }
 ml-adapters = { workspace = true }

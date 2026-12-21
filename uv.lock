@@ -15,6 +15,7 @@ members = [
     "ml-framework",
     "ml-framework-workspace",
     "ml-http",
+    "ml-reporting",
 ]
 
 [[package]]
@@ -1281,7 +1282,7 @@ wheels = [
 
 [[package]]
 name = "ml-adapters"
-version = "1.4.0"
+version = "1.5.0.dev1"
 source = { editable = "packages/ml_adapters" }
 dependencies = [
     { name = "duckdb" },
@@ -1317,7 +1318,7 @@ provides-extras = ["requests", "tabular"]
 
 [[package]]
 name = "ml-contracts"
-version = "1.4.0"
+version = "1.5.0.dev1"
 source = { editable = "packages/ml_contracts" }
 dependencies = [
     { name = "pydantic" },
@@ -1328,7 +1329,7 @@ requires-dist = [{ name = "pydantic", specifier = ">=2.12,<3" }]
 
 [[package]]
 name = "ml-delivery"
-version = "1.4.0"
+version = "1.5.0.dev1"
 source = { editable = "packages/ml_delivery" }
 dependencies = [
     { name = "defusedxml" },
@@ -1336,6 +1337,7 @@ dependencies = [
     { name = "ml-contracts" },
     { name = "ml-framework", extra = ["tabular"] },
     { name = "ml-http" },
+    { name = "ml-reporting" },
     { name = "pyyaml" },
 ]
 
@@ -1359,6 +1361,7 @@ requires-dist = [
     { name = "ml-framework", extras = ["forecast"], marker = "extra == 'forecast'", editable = "packages/ml_framework" },
     { name = "ml-framework", extras = ["tabular"], editable = "packages/ml_framework" },
     { name = "ml-http", editable = "packages/ml_http" },
+    { name = "ml-reporting", editable = "packages/ml_reporting" },
     { name = "nbclient", marker = "extra == 'notebook'", specifier = ">=0.10,<1" },
     { name = "nbformat", marker = "extra == 'notebook'", specifier = ">=5,<6" },
     { name = "notebook", marker = "extra == 'notebook'", specifier = ">=7,<8" },
@@ -1368,7 +1371,7 @@ provides-extras = ["forecast", "notebook"]
 
 [[package]]
 name = "ml-framework"
-version = "1.4.0"
+version = "1.5.0.dev1"
 source = { editable = "packages/ml_framework" }
 dependencies = [
     { name = "ml-contracts" },
@@ -1418,7 +1421,7 @@ provides-extras = ["tabular", "forecast"]
 
 [[package]]
 name = "ml-framework-workspace"
-version = "1.4.0"
+version = "1.5.0.dev1"
 source = { virtual = "." }
 dependencies = [
     { name = "ml-adapters", extra = ["requests"] },
@@ -1465,8 +1468,19 @@ dev = [
 
 [[package]]
 name = "ml-http"
-version = "1.4.0"
+version = "1.5.0.dev1"
 source = { editable = "packages/ml_http" }
+
+[[package]]
+name = "ml-reporting"
+version = "1.5.0.dev1"
+source = { editable = "packages/ml_reporting" }
+dependencies = [
+    { name = "ml-contracts" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "ml-contracts", editable = "packages/ml_contracts" }]
 
 [[package]]
 name = "mlforecast"
