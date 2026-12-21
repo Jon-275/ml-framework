@@ -103,3 +103,146 @@ def test_request_binding() -> None:
     for key in ("config", "source", "snapshot", "runtime", "provider", "output_scope", "execution"):
         changed = RequestBinding.model_validate_json(json.dumps({**payload, key: "f" * 64}))
         assert binding.digest() != changed.digest()
+
+
+@pytest.mark.parametrize(
+    "instant",
+    [
+        "760752000",
+        "1994-02-09T00:00Z",
+        "1994-02-09 00:00:00Z",
+        "1994-02-09T00:00:00.0000009Z",
+        "1994-02-09T00:00:00.0000000+00:00",
+        "1994-02-09T00:00:00-00:00",
+    ],
+)
+def test_exact_cutoff(instant: str) -> None:
+    """Reject timestamps that could collapse onto an existing reservation."""
+    from ml_contracts.workflow import RequestBinding
+
+    data = json.loads(DRAFT.read_bytes())
+    data["data"]["cutoff"] = instant
+    with pytest.raises(ValidationError):
+        load_contract("workflow", json.dumps(data))
+    binding = json.loads((DRAFT.parent / "binding.json").read_bytes())
+    binding["cutoff"] = instant
+    with pytest.raises(ValidationError):
+        RequestBinding.model_validate_json(json.dumps(binding))
+    assert not Draft202012Validator(json.loads(schema_document("workflow"))).is_valid(data)
+
+
+def test_typed_cutoff() -> None:
+    """Preserve UTC datetime callers and every accepted microsecond in the binding."""
+    from datetime import UTC, datetime
+
+    from ml_contracts.workflow import RequestBinding
+
+    payload = json.loads((DRAFT.parent / "binding.json").read_bytes())
+    original = RequestBinding.model_validate_json(json.dumps(payload))
+    typed = datetime(1994, 2, 9, tzinfo=UTC)
+    assert RequestBinding(**{**payload, "cutoff": typed}).digest() == original.digest()
+    for value in ("1994-02-09T00:00:00.000001Z", "1994-02-09T00:00:00.000001+00:00"):
+        payload["cutoff"] = value
+        changed = RequestBinding.model_validate_json(json.dumps(payload))
+        assert changed.cutoff == typed.replace(microsecond=1)
+        assert changed.digest() != original.digest()
+    with pytest.raises(ValidationError):
+        RequestBinding(**{**payload, "cutoff": typed.replace(tzinfo=None)})
+
+
+@pytest.mark.parametrize("mode", ["score", "monitor"])
+def test_saved_classification_units(mode: str) -> None:
+    """A saved classifier emits scores, even when there are no outcome metrics."""
+    data = json.loads(DRAFT.read_bytes())
+    data.update(
+        mode=mode,
+        split={"strategy": "batch"},
+        model={"task": "classification", "artifact_run": "fit"},
+        evaluation={"primary": None, "baseline": None},
+    )
+    data["data"].update(target=None, positive=None, mature_at=None)
+    data["data"]["fields"].pop()
+    if mode == "monitor":
+        data["monitoring"] = dict(
+            mode="compare_windows",
+            reference_run="fit",
+            score_run="batch",
+            reference_start="1994-02-06T00:00:00Z",
+            reference_end="1994-02-07T00:00:00Z",
+            observe_start="1994-02-08T00:00:00Z",
+            observe_end="1994-02-09T00:00:00Z",
+            as_of="1994-02-09T00:00:00Z",
+            input_edges=[25, 50],
+            score_edges=[0.5],
+            statistic="total_variation",
+            alert_above=0.2,
+            recover_below=0.1,
+            min_units=8,
+            alert="once_per_episode",
+        )
+    load_contract("workflow", json.dumps(data))
+    if mode == "monitor":
+        window = data["monitoring"]
+        for field in ("reference_start", "reference_end", "observe_start", "observe_end", "as_of"):
+            original = window[field]
+            window[field] = original.replace("Z", ".0000009Z")
+            with pytest.raises(ValidationError):
+                load_contract("workflow", json.dumps(data))
+            window[field] = original
+    for unit in ("cluster", "kW", "USD"):
+        data["output"]["unit"] = unit
+        with pytest.raises(ValidationError):
+            load_contract("workflow", json.dumps(data))
+
+
+def test_pair_training_cutoff() -> None:
+    """Reject training beyond the declared snapshot before comparing supplied scores."""
+    draft = json.loads(DRAFT.read_bytes())
+    draft.update(
+        mode="compare",
+        split={"strategy": "supplied"},
+        model=dict(
+            task="regression",
+            candidate="a",
+            reference="b",
+            train_entities=["older"],
+            training_end=draft["data"]["cutoff"],
+        ),
+    )
+    data = draft["data"]
+    data["positive"] = None
+    fields = data["fields"]
+    fields[-1].update(dtype="float", unit="USD")
+    for name in ("candidate", "reference"):
+        fields.append(
+            {**fields[-1], "role": name, "source": name, "column": name, "available_at": "Known"}
+        )
+    draft["output"]["unit"] = "USD"
+    draft["evaluation"].update(
+        primary="mae",
+        secondary=[],
+        direction="minimize",
+        baseline="supplied",
+        weight="entity",
+        uncertainty="paired_order",
+        seed=7,
+    )
+    load_contract("workflow", json.dumps(draft))
+    for end in ("1994-02-09T00:00:00.000001Z", "1994-02-09T00:00:00.0000009Z", "760752000"):
+        draft["model"]["training_end"] = end
+        with pytest.raises(ValidationError):
+            load_contract("workflow", json.dumps(draft))
+
+
+def test_calibration_requires_fit_rows() -> None:
+    """A declared 900-row development block cannot all be held for calibration."""
+    draft = json.loads(DRAFT.read_bytes())
+    draft["calibration"] = dict(
+        mode="isotonic-clip-v1", partition="development_tail", rows=200, minimum_per_class=20
+    )
+    draft["evaluation"].update(primary="brier", direction="minimize", secondary=["roc_auc"])
+    load_contract("workflow", json.dumps(draft))
+    for rows in (900, 1500, 1501):
+        draft["calibration"]["rows"] = rows
+        with pytest.raises(ValidationError):
+            load_contract("workflow", json.dumps(draft))

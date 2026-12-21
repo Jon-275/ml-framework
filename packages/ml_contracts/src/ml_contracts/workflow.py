@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Annotated, ClassVar, Literal, Protocol, Self
 
 from pydantic import (
-    AfterValidator,
     AwareDatetime,
     BeforeValidator,
     ConfigDict,
     Field,
+    ValidationInfo,
     model_validator,
 )
 
@@ -36,14 +38,29 @@ def _boolean(value: object) -> bool:
     return value
 
 
-def _utc(value: datetime) -> datetime:
-    """Require an explicit zero UTC offset before canonicalization."""
-    if value.utcoffset() != timedelta(0):
-        raise SafeValueError("use a UTC timestamp")
-    return value
+_UTC_PATTERN = (
+    r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
+    r"(?:\.[0-9]{1,6})?(?:Z|\+00:00)$"
+)
 
 
-type Instant = Annotated[AwareDatetime, AfterValidator(_utc)]
+def _instant(value: object, info: ValidationInfo) -> datetime:
+    """Check precision before parsing can truncate a cutoff or interpret an epoch."""
+    if info.mode == "json" and isinstance(value, str) and re.fullmatch(_UTC_PATTERN, value):
+        try:
+            return datetime.fromisoformat(value)
+        except ValueError:
+            raise SafeValueError("use a valid UTC timestamp") from None
+    if type(value) is datetime and value.utcoffset() == timedelta(0):
+        return value
+    raise SafeValueError("use a UTC timestamp with seconds and at most six fractional digits")
+
+
+type Instant = Annotated[
+    AwareDatetime,
+    BeforeValidator(_instant),
+    Field(json_schema_extra={"pattern": _UTC_PATTERN}),
+]
 
 
 class Purpose(ContractBase):
@@ -459,6 +476,8 @@ class WorkflowSpec(ContractBase):
             ):
                 raise SafeValueError("disable fitting options for fixed evidence")
             if isinstance(self.model, Pair):
+                if self.model.training_end > self.data.cutoff:
+                    raise SafeValueError("end training no later than the data cutoff")
                 roles = [f.role for f in self.data.fields]
                 if (
                     self.mode != "compare"
@@ -470,6 +489,8 @@ class WorkflowSpec(ContractBase):
                     raise SafeValueError("provide one candidate and reference for comparison")
             elif self.mode not in ("score", "monitor") or self.split.strategy != "batch":
                 raise SafeValueError("use a batch for a saved model")
+            elif self.output.unit != "score":
+                raise SafeValueError("use score units for a saved classifier")
         labelled = self.mode in ("fit_and_evaluate", "compare") and self.model.task != "clustering"
         if bool(self.data.target) != labelled or (self.data.positive is not None) != (
             labelled and self.model.task == "classification"
@@ -543,11 +564,19 @@ class WorkflowSpec(ContractBase):
                 or isinstance(self.calibration, Calibration)
             ):
                 raise SafeValueError("use one complete forward logistic search")
-        if isinstance(self.calibration, Calibration) and (
-            task != "classification"
-            or self.calibration.rows < 2 * self.calibration.minimum_per_class
-        ):
-            raise SafeValueError("reserve enough classification examples for calibration")
+        if isinstance(self.calibration, Calibration):
+            if (
+                task != "classification"
+                or not isinstance(split, Partition)
+                or self.calibration.rows < 2 * self.calibration.minimum_per_class
+            ):
+                raise SafeValueError("reserve enough classification examples for calibration")
+            # Check the declared fractions without a floating-point rounding surplus.
+            development = (
+                1 - Decimal(str(split.validation_fraction)) - Decimal(str(split.audit_fraction))
+            )
+            if self.calibration.rows >= self.data.expected_rows * development:
+                raise SafeValueError("leave training rows after reserving calibration data")
         if isinstance(self.explanation, Explanation) and not isinstance(params, Ridge):
             raise SafeValueError("request terms for ridge only")
 
