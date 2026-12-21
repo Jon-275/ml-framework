@@ -197,14 +197,14 @@ def start(workflow: Workflow, request_id: str, operation: Literal["run", "submit
         if io.write(name, content) != wanted or io.read(name, wanted) != content:
             raise ValueError("incomplete input snapshot")
     if operation == "submit":
-        queued = control.bind_request(path, binding, authorize=lambda b: b == binding)
+        queued = control.bind_request(path, binding, authorize=lambda b: b.workspace == key)
         return progress(queued, "submit", path)
     with control.model_job_lock(path):
         owner = "o-" + uuid4().hex
         current = control.bind_request(
             path,
             binding,
-            authorize=lambda b: b == binding,
+            authorize=lambda b: b.workspace == key,
             owner=owner,
             lease_until=datetime.now(UTC) + timedelta(seconds=spec.execution.max_seconds),
         )
@@ -394,7 +394,19 @@ def lookup(
     publish: str | None = None,
 ) -> Receipt:
     """Keep presentation failure distinct from a damaged or missing analysis."""
-    row = current(path, request_id=request_id, job_id=job_id, run_id=run_id)
+    pointer = None
+    if op == "status" and request_id is not None and job_id is None and run_id is None:
+        pointer = _ports(path, _key(path)).report_lookup(request_id)
+    try:
+        row = current(path, request_id=request_id, job_id=job_id, run_id=run_id)
+    except LookupError:
+        if not pointer:
+            raise
+        row = current(path, run_id=pointer[0])
+    else:
+        if pointer is not None:
+            raise ValueError("ambiguous request ID, choose a run or job")
+
     if row.state != "analysis_committed":
         if op not in ("status", "run", "wait", "worker"):
             raise ValueError("analysis not committed")
@@ -412,6 +424,8 @@ def lookup(
         if publish is not None:
             io.publish(out.analysis, run_id=out.run_id, request_id=publish)
         presentation = io.verify(out.analysis, run_id=out.run_id)
+        if pointer and pointer[1] != presentation.report_id:
+            raise ValueError("presentation linkage changed")
         if presentation.analysis_id != record.analysis_id or presentation.run_id != out.run_id:
             raise ValueError("wrong presentation identity")
     except (ValueError, OSError, LookupError):
@@ -436,7 +450,7 @@ def lookup(
             + (["private inputs", "model", "predictions"] if op == "verify" else []),
         ),
         state="succeeded",
-        request_id=publish if op == "report" else row.binding.request_id,
+        request_id=publish if op == "report" else request_id or row.binding.request_id,
         job_id=row.job_id,
         run_id=row.run_id,
         attempt_id=row.attempt_id,

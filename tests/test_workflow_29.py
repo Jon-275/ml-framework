@@ -38,6 +38,11 @@ def test_baserun(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         assert session.status(request_id="one").require_success().attempt_id == done.attempt_id
     (project / "example.csv").unlink()
     assert session.verify(run_id=run).require_success().analysis_id == done.analysis_id
+    assert session.report(run_id=run, request_id="view").analysis_id == done.analysis_id
+    assert session.status(request_id="view").report_id == done.report_id
+    session.report(run_id=run, request_id="one")
+    with pytest.raises(ValueError, match="ambiguous"):
+        session.status(request_id="one")
     output = subprocess.check_output(
         [
             str(Path(sys.executable).with_name("ml-delivery")),
