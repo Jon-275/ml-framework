@@ -158,3 +158,15 @@ def test_calibration_partition() -> None:
     check["purges"] = {"train_label_too_late": 2, "validation_label_too_late": 1}
     with pytest.raises(ValueError):
         _inspection(summary, True, spec)
+    check["purges"] = {"calibration_label_too_late": 200}
+    summary["split_counts"] = dict(train=700, calibration=0, validation=300, audit=300, purged=200)
+    with pytest.raises(ValueError):
+        _inspection(summary, True, spec)
+    check.pop("purges")
+    for name in ("train", "validation", "audit"):
+        counts = dict(train=700, calibration=200, validation=300, audit=300, purged=0)
+        counts["train" if name != "train" else "audit"] += counts[name]
+        counts[name] = 0
+        summary["split_counts"] = counts
+        with pytest.raises(ValueError):
+            _inspection(summary, True, spec)

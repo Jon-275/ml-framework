@@ -290,6 +290,7 @@ def _inspection(details: Record, valid: bool, spec: RunSpec) -> Record:
             expected_parts.add("calibration")
         _require(split.keys() == expected_parts)
         _counts(list(split.values()))
+        _require(split["train"] >= 2 and split["validation"] > 0 and split["audit"] > 0)
         purges = check.get("purges", {})
         _require(
             type(purges) is dict
@@ -299,7 +300,8 @@ def _inspection(details: Record, valid: bool, spec: RunSpec) -> Record:
         _counts(list(purges.values()))
         if calibration["mode"] != "none":
             _require(
-                split["calibration"] + purges.get("calibration_label_too_late", 0)
+                split["calibration"] >= 2 * calibration["minimum_per_class"]
+                and split["calibration"] + purges.get("calibration_label_too_late", 0)
                 == calibration["rows"]
             )
         else:
