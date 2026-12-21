@@ -1024,7 +1024,9 @@ def assemble_analysis(
         data=Dispositions(
             design=design,
             source=spec.data.expected_rows,
-            train=evidence.train,
+            train=evidence.train
+            - (spec.calibration.rows if isinstance(spec.calibration, Calibration) else 0),
+            calibration=spec.calibration.rows if isinstance(spec.calibration, Calibration) else 0,
             validation=evidence.validation,
             audit=evidence.audit,
             purged=evidence.purged,
@@ -1253,6 +1255,8 @@ def _monitor_report(
                 "analysis.json",
                 "inventory.json",
             ),
-            usage=spec.purpose.intended_use,
+            usage=spec.purpose.intended_use
+            + ". Excluded uses include "
+            + ", ".join(spec.purpose.excluded_uses),
         ),
     )

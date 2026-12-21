@@ -227,7 +227,9 @@ def _binding(
         source=snapshot.source,
         snapshot=sha256(snapshot.model_dump_json().encode()).hexdigest(),
         cutoff=spec.data.cutoff,
-        runtime=_runtime(forecast=spec.model.task == "forecasting"),
+        runtime=_runtime(
+            forecast=spec.model.task == "forecasting" and not isinstance(spec.model, Pair)
+        ),
         provider=spec.model.digest(),
         execution=spec.execution.digest(),
         output_scope=spec.output.digest(),
@@ -683,6 +685,8 @@ def lookup(
         return failed
     projection = io.projection(out.analysis, run_id=out.run_id)
     counts = {k: projection["data"][k] for k in ("train", "validation", "audit", "purged")}
+    if "calibration" in projection["data"]:
+        counts["calibration"] = projection["data"]["calibration"]
     if record.mode in ("score", "monitor"):
         counts["score"] = projection["data"]["score"]
     return ExecutionReceipt(
@@ -776,7 +780,7 @@ def compare_saved(path: Path, run_id: str, against: str, request_id: str) -> Rec
             isinstance(spec.model, FitModel)
             and spec.model.task == "classification"
             and spec.tuning.mode == "fixed"
-            and spec.calibration.mode in ("none", "isotonic-clip-v1")
+            and spec.calibration.mode == "none"
             and spec.digest() == b.config
             and snapshot.source == b.source
         ):

@@ -166,6 +166,8 @@ class Receipt:
         """Summarize only the training partition of a valid check."""
         if not self.data_valid:
             raise ValueError("check the data before requesting a training summary")
+        if "training_profile" not in self.details:
+            raise ValueError("no training profile for this inspection")
         profile = self.details["training_profile"]
         rows = [("Training rows", str(profile["rows"]))]
         if profile.get("withheld"):
@@ -189,7 +191,11 @@ class Receipt:
 
     def require_valid(self) -> Self:
         """Fail on a completed but invalid check, including an unavailable provider."""
-        if self.data_valid is False or self.evidence_status == "invalid":
+        if (
+            self.data_valid is False
+            or self.evidence_status in ("invalid", "incomplete")
+            or self.state in ("failed", "interrupted", "output_failed", "cancelled")
+        ):
             raise ValueError("resolve workflow issues before proceeding")
         return self
 
@@ -434,11 +440,11 @@ class Workflow:
         if spec.readiness in ("missing", "version_mismatch"):
             raise ProviderUnavailable("Install the declared provider version.")
         limitations: list[str] = [] if spec.readiness == "ready" else [spec.readiness]
-        if doc["mode"] != "fit_and_evaluate" or doc["model"]["task"] != "classification":
+        if doc["mode"] in ("score", "monitor"):
             limitations.append("INSPECTION_UNAVAILABLE")
         action = (
             "Review settings only. Data inspection is unavailable for this design."
-            if limitations
+            if "INSPECTION_UNAVAILABLE" in limitations
             else "Review settings before authorizing a data check."
         )
         return Receipt(
@@ -466,13 +472,29 @@ class Workflow:
         from .intake import inspect_rows
 
         spec = self._design.spec()
-        if not isinstance(spec.model, FitModel) or spec.model.task != "classification":
-            raise InspectionUnavailable(
-                "Data inspection currently requires renewal classification."
-            )
-        if self._design.readiness != "ready":
+        if spec.mode in ("score", "monitor"):
+            raise InspectionUnavailable("Batch inspection requires pinned model evidence.")
+        if self._design.readiness in ("missing", "version_mismatch"):
             raise ProviderUnavailable("Install the declared provider version.")
         source = self._inputs.read(spec.data.source, "data")
+        if not isinstance(spec.model, FitModel) or spec.model.task != "classification":
+            from .workflow_execution import _inspect
+
+            try:
+                counts = _inspect(self._design, source).counts
+            except (ValueError, ArithmeticError):
+                counts = {}
+            return Receipt(
+                "check-data",
+                self._design.config_id,
+                "Review provisional counts."
+                if counts
+                else "Check the source against the declared schema and population.",
+                _payload(split_counts=counts, source_digest=sha256(source).hexdigest()),
+                data_valid=bool(counts),
+                limitations=("COUNTS_ONLY",),
+                evidence_status="verified" if counts else "invalid",
+            )
         result = inspect_rows(source, spec)
         return Receipt(
             "check-data",

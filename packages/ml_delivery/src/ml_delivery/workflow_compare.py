@@ -461,7 +461,9 @@ def _record(
                 "analysis.json",
                 "inventory.json",
             ),
-            usage=spec.purpose.intended_use,
+            usage=spec.purpose.intended_use
+            + ". Excluded uses include "
+            + ", ".join(spec.purpose.excluded_uses),
         ),
     )
 
@@ -552,6 +554,8 @@ def rankings(run: str, spec: WorkflowSpec, source: bytes, runtime: str) -> Analy
             model=saved.candidate,
             runtime=runtime,
             inventory=("config.json", "predictions.json", "analysis.json", "inventory.json"),
-            usage=spec.purpose.intended_use,
+            usage=spec.purpose.intended_use
+            + ". Excluded uses include "
+            + ", ".join(spec.purpose.excluded_uses),
         ),
     )

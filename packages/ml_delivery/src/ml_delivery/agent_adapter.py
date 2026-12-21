@@ -561,15 +561,32 @@ def _project(
         action = "Review the saved design."
     elif op == "check-data":
         _require(details.get("source_digest") == grant.source_digest)
-        public = _inspection(
-            {k: v for k, v in details.items() if k != "source_digest"}, valid, spec
-        )
-        _require(restrictions == _coverage_limits(details, valid))
+        if spec.spec().mode == "compare" or spec.spec().model.task != "classification":
+            counts = details["split_counts"]
+            _require(
+                restrictions == ["COUNTS_ONLY"]
+                and details.keys() == {"source_digest", "split_counts"}
+            )
+            _require(type(counts) is dict and bool(counts) == valid)
+            if valid:
+                _require(counts.keys() == {"train", "validation", "audit", "purged"})
+                _counts(list(counts.values()))
+                _require(sum(counts.values()) == spec.spec().data.expected_rows)
+            public = {
+                "split_counts": {}
+                if any(0 < n < spec.spec().output.min_cell for n in counts.values())
+                else counts
+            }
+        else:
+            public = _inspection(
+                {k: v for k, v in details.items() if k != "source_digest"}, valid, spec
+            )
+            _require(restrictions == _coverage_limits(details, valid))
         evidence = "verified" if valid else "invalid"
         action = "Review provisional splits." if valid else "Correct the issues before fitting."
     else:
         expected_limits: list[str] = [] if spec.readiness == "ready" else [spec.readiness]
-        if spec.spec().mode != "fit_and_evaluate" or spec.spec().model.task != "classification":
+        if spec.spec().mode in ("score", "monitor"):
             expected_limits.append("INSPECTION_UNAVAILABLE")
         _require(restrictions == expected_limits)
         public = _settings(details, spec, previous)
@@ -641,6 +658,8 @@ def _published(result: Record, op: str) -> Record:
     expected = {"train", "validation", "audit", "purged"}
     if mode in ("score", "monitor"):
         expected.add("score")
+    if mode == "fit_and_evaluate" and "calibration" in counts:
+        expected.add("calibration")
     _require(counts.keys() == expected)
     _counts(list(counts.values()))
     from ml_contracts.analysis import MetricRecord
@@ -681,9 +700,26 @@ def _published(result: Record, op: str) -> Record:
     blockers = [_private_blocker(i, x) for i, x in enumerate(decision.blockers)]
     _require(len(blockers) <= 20)
     withheld = sum(a != b for a, b in zip(blockers, decision.blockers, strict=True))
+    allowed = {
+        "Ranking alone cannot establish calibrated probabilities or the effect of outreach.",
+        "A lower Brier score alone cannot establish calibrated probabilities.",
+        "Repeated months from one business do not add independent units.",
+        "Repeated dates from the same site do not add independent units.",
+        "Internal geometry only. No business impact or statistical confidence claim.",
+        "Additional hours do not supply additional independent series.",
+        "This batch contains no observed outcomes.",
+        "Distribution shifts cannot establish outcome performance.",
+        "Each series and origin requires a positive frozen training scale.",
+        "Check group support and common features before comparing separation.",
+    }
+    caveat = (
+        decision.limitations
+        if decision.limitations in allowed
+        else "Review the withheld limitations in the verified local report."
+    )
     return {
         **result,
-        "decision": {"verdict": decision.verdict, "blockers": blockers},
+        "decision": {"verdict": decision.verdict, "blockers": blockers, "limitations": caveat},
         "details": dict(
             checks=checks,
             locators=locators,

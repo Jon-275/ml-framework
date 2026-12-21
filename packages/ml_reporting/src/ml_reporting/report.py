@@ -48,6 +48,7 @@ def _protect(record: AnalysisRecord, floor: int) -> AnalysisRecord:
             d.rejected,
             d.excluded,
             d.train,
+            d.calibration,
             d.validation,
             d.audit,
             d.purged,

@@ -86,6 +86,10 @@
         "audit": {
           "$ref": "#/$defs/Count"
         },
+        "calibration": {
+          "$ref": "#/$defs/Count",
+          "default": 0
+        },
         "delivered": {
           "$ref": "#/$defs/Count"
         },

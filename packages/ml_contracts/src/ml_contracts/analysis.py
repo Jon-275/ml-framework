@@ -44,6 +44,7 @@ class Dispositions(ContractBase):
     rejected: Count
     excluded: Count
     train: Count
+    calibration: Count = Field(default=0, exclude_if=lambda x: x == 0)
     validation: Count
     audit: Count
     purged: Count
@@ -57,6 +58,7 @@ class Dispositions(ContractBase):
             self.rejected
             + self.excluded
             + self.train
+            + self.calibration
             + self.validation
             + self.audit
             + self.purged

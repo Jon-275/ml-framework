@@ -651,7 +651,9 @@ def execute(
                     "analysis.json",
                     "inventory.json",
                 ),
-                usage=spec.purpose.intended_use + ". No activation or customer decisions.",
+                usage=spec.purpose.intended_use
+                + ". No activation. Excluded uses include "
+                + ", ".join(spec.purpose.excluded_uses),
             ),
         ),
     )

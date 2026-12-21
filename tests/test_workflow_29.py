@@ -65,6 +65,8 @@ def test_baserun(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(ValueError):
         done.report()
     assert session.status(run_id=run).state == "output_failed"
+    with pytest.raises(ValueError):
+        session.status(run_id=run).require_valid()
     assert markdown.read_bytes() == b"older plausible result"
 
 
