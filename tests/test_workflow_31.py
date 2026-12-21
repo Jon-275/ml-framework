@@ -91,3 +91,22 @@ def test_c10(tmp_path: Path) -> None:
     for invalid, train in ((truth, {"b"}), (dict.fromkeys(truth, 1), {"z"})):
         with pytest.raises(ValueError, match="CALIBRATION_INVALID"):
             fit_map(scores, invalid, training=train, plan=plan)
+
+
+def test_calibrated_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Report Brier loss on the untouched validation population after durable reload."""
+    from ml_delivery import Workflow
+
+    folder = tmp_path / "project"
+    intake.init_decision(folder, rows=1500)
+    monkeypatch.chdir(folder)
+    draft = json.loads(DRAFT.read_bytes())
+    draft["calibration"] = dict(
+        mode="isotonic-clip-v1", partition="development_tail", rows=200, minimum_per_class=20
+    )
+    draft["evaluation"].update(
+        primary="brier", direction="minimize", policy="probability", secondary=["roc_auc"]
+    )
+    done = Workflow.from_draft(draft, workspace="work").run(request_id="cal").require_success()
+    assert done.decision and "Brier" in done.decision["criteria"]
+    assert "700" in done.report().markdown and "200" in done.report().markdown

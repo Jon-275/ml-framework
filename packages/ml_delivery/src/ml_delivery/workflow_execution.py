@@ -129,7 +129,7 @@ def _check(design: RunSpec) -> WorkflowSpec:
         and isinstance(spec.model, FitModel)
         and spec.model.task == "classification"
         and spec.tuning.mode in ("fixed", "grid")
-        and spec.calibration.mode == "none"
+        and spec.calibration.mode in ("none", "isotonic-clip-v1")
         and spec.explanation.method == "none"
         and spec.execution.schedule is None
         and spec.monitoring.mode == "none"
@@ -572,7 +572,7 @@ def compare_saved(path: Path, run_id: str, against: str, request_id: str) -> Rec
             isinstance(spec.model, FitModel)
             and spec.model.task == "classification"
             and spec.tuning.mode == "fixed"
-            and spec.calibration.mode == "none"
+            and spec.calibration.mode in ("none", "isotonic-clip-v1")
             and spec.digest() == b.config
             and snapshot.source == b.source
         ):
