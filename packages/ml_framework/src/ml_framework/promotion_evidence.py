@@ -28,10 +28,16 @@ from ml_contracts import (
     canonical_digest,
 )
 from ml_contracts.analysis import (
+    AnalysisRecord,
     Count,
+    Decision,
+    Dispositions,
     Measure,
     Measures,
     MetricRecord,
+    Module,
+    Modules,
+    Reproduction,
     Support,
     Uncertainty,
     direction_for,
@@ -42,9 +48,11 @@ from ml_contracts.promotion import (
     DEFAULT_BOOTSTRAP_RESAMPLES,
     ForecastDependence,
     Metric,
+    decide,
+    workflow_seed,
 )
 from ml_contracts.timestamps import EvidenceTime
-from ml_contracts.workflow import Evaluation
+from ml_contracts.workflow import Evaluation, FitModel, Partition, WorkflowSpec
 from numpy.typing import NDArray
 from pydantic import Field, JsonValue, model_validator
 
@@ -772,7 +780,7 @@ def evaluate(panel: bytes, rule: Evaluation, *, model_digest: str, config_id: st
     )
     seed = rule.seed
     if seed == "evidence_digest":
-        seed = _seed({"panel": digest, "candidate": model_digest, "reference": reference})
+        seed = workflow_seed(digest, model_digest, reference)
     if seed is None:
         raise ValueError("missing comparison seed")
     metrics = tuple(
@@ -789,4 +797,142 @@ def evaluate(panel: bytes, rule: Evaluation, *, model_digest: str, config_id: st
         validation=saved.counts.validation,
         audit=saved.counts.audit,
         purged=saved.counts.purged,
+    )
+
+
+def _renewal_modules(evidence: Measures, decision: Decision, run_id: str) -> Modules:
+    """Name every stage and distinguish an evidence failure from a skipped procedure."""
+    primary = evidence.metrics[0]
+    return Modules(
+        C01=Module(status="available", detail=evidence.config_id),
+        C02=Module(status="available", detail="reproduction.input"),
+        C03=Module(status="available", detail="data"),
+        C04=Module(status="available", detail="data.design"),
+        C05=Module(status="available", detail=evidence.candidate_digest),
+        C06=Module(
+            status="available" if primary.status == "available" else "blocked",
+            detail="metrics" if primary.status == "available" else primary.reason,
+        ),
+        C07=Module(
+            status="blocked" if decision.verdict == "blocked" else "available",
+            detail=f"decision, policy {evidence.rule_digest}",
+        ),
+        C08=Module(status="available", detail=run_id),
+        C09=Module(status="inapplicable", detail="Fixed parameters. No tuning requested."),
+        C10=Module(status="inapplicable", detail="No probability calibration requested."),
+        C11=Module(status="inapplicable", detail="No explanation requested."),
+        C12=Module(status="inapplicable", detail="No monitoring requested."),
+    )
+
+
+def assemble_analysis(
+    *,
+    run_id: str,
+    spec: WorkflowSpec,
+    config_id: str,
+    source_digest: str,
+    runtime_digest: str,
+    model_digest: str,
+    panel: bytes,
+    elapsed_seconds: float,
+) -> AnalysisRecord:
+    """Build the analysis to stage from the actual verified renewal inputs.
+
+    Delivery publishes this record only under a valid attempt fence. A record alone
+    cannot establish the completion of either the run or the presentation.
+    """
+    spec = WorkflowSpec.model_validate_json(spec.model_dump_json())
+    rule = spec.evaluation
+    model = spec.model
+    split = spec.split
+    if (
+        spec.mode != "fit_and_evaluate"
+        or not isinstance(model, FitModel)
+        or model.task != "classification"
+        or not isinstance(rule, Evaluation)
+        or not isinstance(split, Partition)
+        or spec.tuning.mode != "fixed"
+        or spec.calibration.mode != "none"
+        or spec.explanation.method != "none"
+        or spec.monitoring.mode != "none"
+        or spec.digest() != config_id
+    ):
+        raise ValueError("expected the frozen fixed classifier design")
+    if not math.isfinite(elapsed_seconds) or elapsed_seconds < 0:
+        raise ValueError("invalid elapsed duration")
+    if len(runtime_digest) != 64 or any(c not in "0123456789abcdef" for c in runtime_digest):
+        raise ValueError("invalid runtime identity")
+    evidence = evaluate(panel, rule, model_digest=model_digest, config_id=config_id)
+    if not evidence.train or not evidence.audit:
+        raise ValueError("incomplete split")
+    purpose = spec.purpose
+    decision = decide(
+        evidence,
+        rule,
+        question=purpose.question,
+        owner=purpose.reviewer,
+        min_cell=spec.output.min_cell,
+    )
+    identity = canonical_digest(
+        {
+            "run": run_id,
+            "source": source_digest,
+            "runtime": runtime_digest,
+            "elapsed": elapsed_seconds,
+            "evidence": evidence.digest(),
+            "decision": decision.digest(),
+        }
+    )
+    design = (
+        f"{purpose.population}. {purpose.outcome}. Horizon {purpose.horizon_hours} hours. "
+        f"UTC cutoff {spec.data.cutoff.isoformat()}. Positive class {spec.data.positive}. "
+        f"{split.strategy} split with {split.gap_hours} extra hours between windows. "
+        f"Fixed {model.algorithm} using {model.library} {model.implementation}, "
+        f"{model.parameters.model_dump_json()}. Training-only {model.transform}. "
+        "The comparator is the positive rate in training. Reserved outcomes remain unused."
+    )
+    return AnalysisRecord(
+        schema_version="analysis.v1",
+        analysis_id=identity,
+        run_id=run_id,
+        task=model.task,
+        mode=spec.mode,
+        run_status="committed",
+        decision=decision,
+        data=Dispositions(
+            design=design,
+            source=spec.data.expected_rows,
+            train=evidence.train,
+            validation=evidence.validation,
+            audit=evidence.audit,
+            purged=evidence.purged,
+            excluded=0,
+            rejected=0,
+            score=0,
+            delivered=evidence.train + evidence.validation + evidence.audit,
+        ),
+        metrics=evidence.metrics,
+        diagnostics=(
+            "ROC AUC compares the ordering of positive and negative validation cases. "
+            "Event support counts distinct units in the less represented class.",
+            f"Resampling assumes independent {rule.independent_unit} histories.",
+            f"Reference identity {evidence.reference_digest}.",
+        ),
+        modules=_renewal_modules(evidence, decision, run_id),
+        reproduction=Reproduction(
+            config=config_id,
+            input=source_digest,
+            model=model_digest,
+            runtime=f"{runtime_digest}. Elapsed through scoring {elapsed_seconds} seconds.",
+            inventory=(
+                "config.json",
+                "source.csv",
+                "bundle.bin",
+                "predictions.json",
+                "analysis.json",
+                "inventory.json",
+            ),
+            usage=f"{purpose.intended_use} No activation. Excluded uses include "
+            + ", ".join(purpose.excluded_uses),
+        ),
     )

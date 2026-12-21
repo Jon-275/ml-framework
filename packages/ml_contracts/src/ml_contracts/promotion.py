@@ -36,6 +36,7 @@ from pydantic import (
     model_validator,
 )
 
+from .analysis import Decision, Measures, Verdict, direction_for
 from .base import (
     Contract,
     ContractBase,
@@ -45,9 +46,11 @@ from .base import (
     PositiveInt,
     SafeValueError,
     Task,
+    canonical_digest,
     distinct,
 )
 from .forecast_evidence import ForecastEvaluationRecord
+from .workflow import Evaluation
 
 #: Every metric an evaluation can carry.
 Metric = Literal["average_precision", "roc_auc", "log_loss", "brier", "mae", "mase"]
@@ -547,4 +550,138 @@ def assess_candidate(
         policy_digest=policy_digest,
         decided_at=decided_at,
         gain=gain if current else None,
+    )
+
+
+def workflow_seed(panel: str, candidate: str, reference: str) -> int:
+    """Pin the draw sequence to the panel and both prediction methods."""
+    digest = canonical_digest(
+        {"bootstrap": {"panel": panel, "candidate": candidate, "reference": reference}}
+    )
+    return int(digest[:16], 16)
+
+
+def _review_blockers(result: Measures, rule: Evaluation, min_cell: int) -> list[str]:
+    """Collect all evidence failures before testing an improvement."""
+    metric = result.metrics[0]
+    support = metric.support
+    bounds = metric.uncertainty
+    blockers = []
+    seed = (
+        workflow_seed(result.panel_digest, result.candidate_digest, result.reference_digest)
+        if rule.seed == "evidence_digest"
+        else rule.seed
+    )
+    if (
+        result.rule_digest != rule.digest()
+        or tuple(m.id for m in result.metrics) != (rule.primary, *rule.secondary)
+        or metric.direction != rule.direction
+        or metric.minimum_gain != rule.minimum_improvement
+        or result.candidate_digest == result.reference_digest
+        or any(m.source != result.panel_digest or m.support != support for m in result.metrics)
+        or support.rows != result.validation
+        or (
+            rule.primary == "roc_auc"
+            and support.events is not None
+            and (support.events > (support.units or 0) or support.events * 2 > result.validation)
+        )
+    ):
+        blockers.append("Evidence and the frozen comparison rule do not match.")
+    if metric.status != "available" or metric.gain is None:
+        blockers.append(f"{metric.id} unavailable. {metric.reason}.")
+    if support.rows is None or support.rows < rule.min_rows:
+        blockers.append(f"At least {rule.min_rows} matched rows are required.")
+    if support.units is None or support.units < rule.min_units:
+        blockers.append(f"At least {rule.min_units} independent units are required.")
+    if support.units is None or support.units < rule.min_group_units or support.groups != 1:
+        blockers.append(f"The full group requires {rule.min_group_units} independent units.")
+    if rule.min_events and (support.events is None or support.events < rule.min_events):
+        blockers.append(f"At least {rule.min_events} distinct units per class are required.")
+    if rule.primary == "roc_auc" and not support.events:
+        blockers.append("Ranking requires both classes.")
+    if any(
+        v is not None and 0 < v < min_cell for v in (support.units, support.rows, support.events)
+    ):
+        blockers.append("Support falls below the disclosure minimum.")
+    if (
+        rule.alpha is None
+        or bounds.level != 1 - rule.alpha
+        or bounds.attempted != rule.bootstrap_resamples
+        or bounds.usable != rule.bootstrap_resamples
+        or bounds.lower is None
+        or bounds.omitted != 0
+        or bounds.upper is not None
+        or (
+            rule.uncertainty == "paired_linear_capped"
+            and metric.gain is not None
+            and bounds.lower > metric.gain
+        )
+        or str(seed) != bounds.seed
+    ):
+        blockers.append("A complete one-sided paired bound is required.")
+    return blockers
+
+
+def decide(
+    measures: Measures | None,
+    rule: Evaluation,
+    *,
+    question: str = "Does the candidate improve on the baseline?",
+    owner: str = "Reviewer",
+    min_cell: int = 1,
+) -> Decision:
+    """Apply workflow review gates to saved evidence. Never change operational state."""
+    rule = Evaluation.model_validate(rule)
+    if (
+        rule.primary not in ("roc_auc", "mae")
+        or rule.direction != direction_for(rule.primary)
+        or rule.uncertainty == "descriptive"
+        or min_cell < 1
+    ):
+        raise SafeValueError("unsupported comparison rule")
+    ranking = rule.primary == "roc_auc"
+    name = "ROC AUC" if ranking else "mean absolute error in USD"
+    comparator = "the constant training rate" if ranking else "the supplied operating estimate"
+    floor = rule.minimum_improvement
+    criteria = (
+        f"The one-sided lower bound for gain in {name} against {comparator} must be "
+        f"positive and at least {floor}. All support checks must pass."
+    )
+    limitations = (
+        "Ranking alone cannot establish calibrated probabilities or the effect of outreach."
+        if ranking
+        else "Repeated months from one business do not add independent units."
+    )
+    verdict: Verdict = "unavailable"
+    summary = "No paired evidence is available."
+    action = "Provide verified paired evidence."
+    blockers: list[str] = []
+    if measures is not None:
+        result = Measures.model_validate(measures)
+        blockers = _review_blockers(result, rule, min_cell)
+        metric = result.metrics[0]
+        bound = metric.uncertainty.lower
+        if blockers or bound is None or metric.gain is None:
+            verdict = "blocked"
+            summary = "Hold the decision. Required evidence is incomplete."
+            action = "Review all blockers and collect the missing evidence."
+        elif bound <= 0 or bound < floor or metric.gain <= 0 or metric.gain < floor:
+            verdict = "retain_baseline"
+            failed = min(metric.gain, bound)
+            relation = f"{failed} < {floor}" if failed < floor else f"{failed} <= 0"
+            summary = f"Keep {comparator}. The gain rule failed ({relation})."
+            action = "Keep the current method."
+        else:
+            verdict = "eligible_for_review"
+            summary = f"Eligible for review against {comparator} on {name}."
+            action = "Check the sampling assumptions and review the proposed decision rule."
+    return Decision(
+        question=question,
+        owner=owner,
+        verdict=verdict,
+        summary=summary,
+        action=action,
+        blockers=tuple(blockers),
+        limitations=limitations,
+        criteria=criteria,
     )
