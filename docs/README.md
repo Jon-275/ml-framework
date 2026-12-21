@@ -38,3 +38,8 @@ can help segment accounts, but you still need an independent outcome to
 show that the grouping improves a decision.
 
 [Back to the first model](../README.md)
+
+## Recover a private workspace
+
+Before making a backup, stop all writers and [record an independent checkpoint](workflow-recovery.md).
+An unapproved copy cannot open the original request history.

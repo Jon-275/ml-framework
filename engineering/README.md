@@ -74,6 +74,14 @@ Require matched resource measurements, both installation paths, working
 examples, independent restore, downstream checks and observed host evidence
 before recommending distribution. Keep an incomplete candidate private.
 
+Use [the gate inventory](../scripts/check_workflow_release.py) to reconcile
+reviewer approvals with the exact candidate. Each required entry binds a
+revision, reviewer, result and evidence digest. Store the evidence under its
+digest in the private review folder and supply the separately approved digest
+of the JSON inventory. Missing evidence, a failed check or a changed revision
+keeps the recommendation on hold. A complete inventory confers no authority
+to distribute software.
+
 ## Work safely
 
 Use a private workspace with one writer. Review providers before installing
