@@ -5,6 +5,7 @@ from __future__ import annotations
 import fcntl
 import os
 import re
+import secrets
 import stat
 import sys
 from collections.abc import Iterator
@@ -12,10 +13,11 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from ml_contracts.base import ContractBase
 from ml_contracts.workflow import DraftReceipt
+from pydantic import Field
 
 from .workflow_spec import MAX_BYTES, resolve
 
@@ -89,22 +91,41 @@ class _Claim(ContractBase):
 
     receipt: DraftReceipt
     owner: tuple[int, int]
+    nonce: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
 
 
 def _publish(fd: int, receipt: DraftReceipt, content: bytes) -> DraftReceipt:
     """Serialize local writers, sync the identity first and recover only its own bytes."""
-    fcntl.flock(fd, fcntl.LOCK_EX)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     stem = ".workflow-" + sha256(receipt.request_id.encode()).hexdigest()
     ledger = stem + ".claim"
-    staged = stem + ".pending"
     if not _exists(fd, ledger):
         if _exists(fd, receipt.alias):
             raise ValueError("choose an unused draft name")
-        owner = _write(fd, staged, content)
-        claim = _Claim(receipt=receipt, owner=owner)
-        _write(fd, ledger, claim.model_dump_json().encode())
+        # A crash before commitment leaves only private, unreferenced files.
+        # Never adopt or unlink an unclaimed file on a later request.
+        nonce = secrets.token_hex(16)
+        stage = stem + "-" + nonce
+        owner = _write(fd, stage + ".pending", content)
+        claim = _Claim(receipt=receipt, owner=owner, nonce=nonce)
+        prepared = stage + ".claim"
+        _write(fd, prepared, claim.model_dump_json().encode())
         os.fsync(fd)
-    saved = _Claim.model_validate_json(_bytes(fd, ledger, 4096))
+        os.link(prepared, ledger, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
+    link = os.stat(ledger, dir_fd=fd, follow_symlinks=False)
+    identity = (link.st_dev, link.st_ino)
+    saved = _Claim.model_validate_json(_bytes(fd, ledger, 4096, owner=identity))
+    stage = stem + "-" + saved.nonce
+    staged = stage + ".pending"
+    prepared = stage + ".claim"
+    if link.st_nlink != 1:
+        if (
+            link.st_nlink != 2
+            or _bytes(fd, prepared, 4096, owner=identity) != saved.model_dump_json().encode()
+        ):
+            raise ValueError("unexpected claim links")
+        os.unlink(prepared, dir_fd=fd)
+    os.fsync(fd)
     if saved.receipt != receipt:
         raise ValueError("request already binds a different draft")
     if not _exists(fd, receipt.alias):

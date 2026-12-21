@@ -92,3 +92,53 @@ def test_unowned(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         draft_ports(tmp_path, output=dst.name).create(dst.name, content, "r1")
     assert list(tmp_path.iterdir()) == [dst]
+
+
+@pytest.mark.parametrize("failed_sync", [1, 2, 3, 4, 5])
+def test_retry_before_claim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failed_sync: int
+) -> None:
+    """Interrupt each durable boundary. Retry cannot get stuck on an unpublished stage."""
+    from ml_delivery.model_io import draft_ports
+    from ml_delivery.workflow_spec import resolve
+
+    output = "model.yaml"
+    writer = draft_ports(tmp_path, output=output)
+    content = resolve(DRAFT.read_bytes()).canonical
+    sync = os.fsync
+    count = 0
+
+    def fail(fd: int) -> None:
+        """Simulate an interrupted flush without touching unrelated files."""
+        nonlocal count
+        count += 1
+        if count == failed_sync:
+            raise OSError
+        sync(fd)
+
+    with monkeypatch.context() as ctx:
+        ctx.setattr(os, "fsync", fail)
+        with pytest.raises(ValueError):
+            writer.create(output, content, "request")
+    result = writer.create(output, content, "request")
+    assert (tmp_path / output).read_bytes() == content
+    assert result == writer.create(output, content, "request")
+
+
+def test_lock_busy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A paused writer must not block the entire project indefinitely."""
+    import fcntl
+
+    from ml_delivery.model_io import draft_ports
+    from ml_delivery.workflow_spec import resolve
+
+    def busy(fd: int, flags: int) -> None:
+        """Fail quickly if the service forgot the nonblocking flag."""
+        assert flags & fcntl.LOCK_NB
+        raise BlockingIOError
+
+    monkeypatch.setattr(fcntl, "flock", busy)
+    writer = draft_ports(tmp_path, output="a.yaml")
+    with pytest.raises(ValueError):
+        writer.create("a.yaml", resolve(DRAFT.read_bytes()).canonical, "req")
+    assert not list(tmp_path.iterdir())
