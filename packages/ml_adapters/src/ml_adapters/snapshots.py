@@ -7,7 +7,7 @@ import os
 import re
 import stat
 import tempfile
-from collections.abc import Generator
+from collections.abc import Callable, Generator, Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -101,6 +101,49 @@ def _read_batches(batches: Generator[pd.DataFrame, None, None], spec: DatasetSpe
     if not frames:
         raise ValueError("empty dataset")
     return normalize(pd.concat(frames, ignore_index=True), spec)
+
+
+@dataclass(frozen=True)
+class ApprovedBatchSource:
+    """Adapt a service-provided batch stream to DataSource with independently approved pins.
+
+    The service binds the read callback to one source revision and grants the entire
+    unordered set of batch IDs. Only the complete normalized table is exposed.
+    """
+
+    reader: Callable[[], Iterable[tuple[str, pd.DataFrame]]]
+    batch_ids: tuple[str, ...]
+    spec_digest: str
+    logical_digest: str
+    authorize: Callable[[], bool]
+
+    def read(self, spec: DatasetSpec) -> pd.DataFrame:
+        """Reconcile every batch and cross-batch key before handing data to the freezer."""
+        if self.authorize() is not True or spec.digest() != self.spec_digest:
+            raise PermissionError("batch source unavailable")
+        pending = set(self.batch_ids)
+        if (
+            not pending
+            or len(pending) != len(self.batch_ids)
+            or any(not isinstance(name, str) or not name.strip() for name in pending)
+        ):
+            raise ValueError("invalid approved batch identity")
+        frames = []
+        for name, batch in self.reader():
+            if self.authorize() is not True:
+                raise PermissionError("batch source expired")
+            if name not in pending:
+                raise ValueError("unexpected or duplicate batch")
+            pending.remove(name)
+            frames.append(normalize(batch, spec))
+        if pending:
+            raise ValueError("missing batch")
+        result = normalize(pd.concat(frames, ignore_index=True), spec)
+        if table_digest(result, spec) != self.logical_digest:
+            raise ValueError("batch source changed")
+        if self.authorize() is not True:
+            raise PermissionError("batch source expired")
+        return result
 
 
 @dataclass(frozen=True)
