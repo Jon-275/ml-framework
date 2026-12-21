@@ -1,0 +1,453 @@
+"""Link approved renewal inputs to one durable analysis and a replaceable presentation."""
+
+from __future__ import annotations
+
+import os
+import platform
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+from importlib.metadata import version
+from pathlib import Path
+from time import monotonic
+from typing import TYPE_CHECKING, Literal
+from uuid import uuid4
+
+from ml_adapters import control
+from ml_adapters.workflow_ledger import ExecutionInventory, RequestReceipt, StaleClaim
+from ml_contracts.base import ContractBase, Digest
+from ml_contracts.workflow import FitModel, RequestBinding, WorkflowSpec
+
+from .model_io import _directory, _identity, bind_ports
+from .workflow import BaseRun, ExecutionReceipt, Receipt, Workflow, _payload
+from .workflow_spec import RunSpec, resolve
+
+if TYPE_CHECKING:
+    from ml_reporting.io import ModelIO
+
+
+class FrozenInputs(ContractBase):
+    """A snapshot binds the physical file and logical partition before acceptance."""
+
+    config_bytes: Digest
+    source: Digest
+    watermark: Digest
+    counts: dict[str, int]
+
+
+class Outputs(ContractBase):
+    """A single trusted authority for all private evidence of this attempt."""
+
+    binding: Digest
+    run_id: str
+    attempt_id: str
+    model: Digest
+    predictions: Digest
+    analysis: Digest
+
+
+@dataclass(frozen=True)
+class Prepared:
+    """Reopened, independently checked input and narrowly scoped storage."""
+
+    spec: WorkflowSpec
+    source: bytes
+    snapshot: FrozenInputs
+    io: ModelIO
+
+
+def _key(workspace: Path) -> str:
+    """Resolve only a specific, private workspace and the current user's directory."""
+    with _directory(workspace) as fd:
+        info = os.fstat(fd)
+        if info.st_uid != os.getuid() or info.st_mode & 0o022:
+            raise PermissionError("choose a private workspace")
+        return "w-" + sha256(str(_identity(fd)).encode()).hexdigest()
+
+
+def _prepare(workspace: Path) -> None:
+    """Create missing directories without following a substituted parent."""
+    if ".." in workspace.parts:
+        raise ValueError("choose an absolute workspace without parent traversal")
+    missing = []
+    current = workspace
+    while not current.exists():
+        missing.append(current)
+        current = current.parent
+    for path in reversed(missing):
+        with _directory(path.parent) as fd:
+            try:
+                os.mkdir(path.name, mode=0o700, dir_fd=fd)
+            except FileExistsError:
+                pass
+    _key(workspace)
+    with _directory(workspace) as fd:
+        try:
+            os.mkdir("workflow-data", mode=0o700, dir_fd=fd)
+        except FileExistsError:
+            pass
+
+
+def _ports(workspace: Path, key: str, *, trusted: str | None = None) -> ModelIO:
+    """Bind a fresh grant to this workspace and a known producer, if needed."""
+    return bind_ports(
+        workspace / "workflow-data",
+        authorize=lambda: _key(workspace) == key,
+        trusted_bundle=trusted,
+    )
+
+
+def _runtime() -> str:
+    """Refuse a changed local environment before using any staged estimator."""
+    versions = {
+        name: version(name)
+        for name in (
+            "ml-delivery",
+            "ml-framework",
+            "ml-contracts",
+            "ml-reporting",
+            "scikit-learn",
+            "numpy",
+            "pandas",
+            "scipy",
+        )
+    }
+    return sha256(
+        _payload(python=platform.python_version(), packages=versions, recipe="renewal/1")
+    ).hexdigest()
+
+
+def _check(design: RunSpec) -> WorkflowSpec:
+    """Reject capabilities that the fixed renewal path cannot honor."""
+    spec = design.spec()
+    if not (
+        design.readiness == "ready"
+        and isinstance(spec.model, FitModel)
+        and spec.model.task == "classification"
+        and spec.tuning.mode == "fixed"
+        and spec.calibration.mode == "none"
+        and spec.explanation.method == "none"
+        and spec.execution.schedule is None
+        and spec.monitoring.mode == "none"
+    ):
+        raise ValueError("UNSUPPORTED_OPERATION")
+    return spec
+
+
+def _inspect(design: RunSpec, payload: bytes) -> FrozenInputs:
+    """Bind the exact bytes inspected and require the complete reconciled roster."""
+    from .intake import inspect_rows
+
+    result = inspect_rows(payload, _check(design))
+    if not result.data_valid or not result.watermark:
+        raise ValueError("DATA_INVALID")
+    return FrozenInputs.model_validate(
+        dict(
+            config_bytes=sha256(design.canonical).hexdigest(),
+            source=sha256(payload).hexdigest(),
+            watermark=result.watermark,
+            counts=result.details["split_counts"],
+        )
+    )
+
+
+def _binding(
+    key: str,
+    design: RunSpec,
+    snapshot: FrozenInputs,
+    request_id: str,
+    operation: Literal["run", "submit"],
+) -> RequestBinding:
+    """Commit all inputs affecting either the fit or intended disclosure."""
+    spec = _check(design)
+    return RequestBinding(
+        workspace=key,
+        request_id=request_id,
+        operation=operation,
+        config=design.config_id,
+        source=snapshot.source,
+        snapshot=sha256(snapshot.model_dump_json().encode()).hexdigest(),
+        cutoff=spec.data.cutoff,
+        runtime=_runtime(),
+        provider=spec.model.digest(),
+        execution=spec.execution.digest(),
+        output_scope=spec.output.digest(),
+    )
+
+
+def start(workflow: Workflow, request_id: str, operation: Literal["run", "submit"]) -> Receipt:
+    """Inspect before writing. Frozen objects have no authority until ledger acceptance."""
+    path = workflow._session.workspace
+    design = workflow._design
+    spec = _check(design)
+    source = workflow._inputs.read(spec.data.source, "data")
+    snapshot = _inspect(design, source)
+    _binding("pending", design, snapshot, request_id, operation)
+    _prepare(path)
+    key = _key(path)
+    binding = _binding(key, design, snapshot, request_id, operation)
+    io = _ports(path, key)
+    for name, content, wanted in (
+        ("source.csv", source, binding.source),
+        ("config.json", design.canonical, snapshot.config_bytes),
+        ("inventory.json", snapshot.model_dump_json().encode(), binding.snapshot),
+    ):
+        if io.write(name, content) != wanted or io.read(name, wanted) != content:
+            raise ValueError("incomplete input snapshot")
+    if operation == "submit":
+        queued = control.bind_request(path, binding, authorize=lambda b: b == binding)
+        return progress(queued, "submit", path)
+    with control.model_job_lock(path):
+        owner = "o-" + uuid4().hex
+        current = control.bind_request(
+            path,
+            binding,
+            authorize=lambda b: b == binding,
+            owner=owner,
+            lease_until=datetime.now(UTC) + timedelta(seconds=spec.execution.max_seconds),
+        )
+        if current.owner != owner:
+            return lookup(path, "run", request_id=request_id)
+        return BaseRun().execute(path, current)
+
+
+def frozen(workspace: Path, claim: RequestReceipt) -> Prepared:
+    """Recheck persisted input identity and policy. Never reread the mutable project."""
+    if current(workspace, job_id=claim.job_id) != claim:
+        raise StaleClaim("claim changed")
+    binding = claim.binding
+    if binding.operation not in ("run", "submit") or claim.state != "running":
+        raise ValueError("not a renewal claim")
+    io = _ports(workspace, binding.workspace)
+    saved = FrozenInputs.model_validate_json(io.read("inventory.json", binding.snapshot))
+    source = io.read("source.csv", binding.source)
+    design = resolve(io.read("config.json", saved.config_bytes), kind="json")
+    if (
+        _binding(_key(workspace), design, saved, binding.request_id, binding.operation) != binding
+        or _inspect(design, source) != saved
+    ):
+        raise ValueError("changed workflow inputs")
+    return Prepared(design.spec(), source, saved, io)
+
+
+def analyze(data: Prepared, claim: RequestReceipt) -> ExecutionInventory:
+    """Persist both methods, reload, score, reopen paired predictions, then decide once."""
+    from ml_framework.promotion_evidence import assemble_analysis
+
+    from .workflow_model import fit_bundle, predict_panel
+
+    if not claim.run_id or not claim.attempt_id:
+        raise ValueError("claim required")
+    began = monotonic()
+    io = data.io
+    model = io.write("bundle.bin", fit_bundle(data.spec, data.source))
+    scores = predict_panel(data.spec, data.source, io.read("bundle.bin", model))
+    predictions = io.write("predictions.json", scores)
+    panel = io.read("predictions.json", predictions)
+    io.check_panel(panel, data.snapshot.counts)
+    b = claim.binding
+    record = assemble_analysis(
+        run_id=claim.run_id,
+        spec=data.spec,
+        config_id=b.config,
+        source_digest=b.source,
+        runtime_digest=b.runtime,
+        model_digest=model,
+        panel=panel,
+        elapsed_seconds=monotonic() - began,
+    )
+    analysis = io.write("analysis.json", record.canonical())
+    if io.verified(analysis, run_id=claim.run_id) != record:
+        raise ValueError("analysis readback failed")
+    inventory = Outputs(
+        binding=b.digest(),
+        run_id=claim.run_id,
+        attempt_id=claim.attempt_id,
+        model=model,
+        predictions=predictions,
+        analysis=analysis,
+    )
+    raw = inventory.model_dump_json().encode()
+    digest = io.write("inventory.json", raw)
+    if io.read("inventory.json", digest) != raw:
+        raise ValueError("inventory changed")
+    return ExecutionInventory(
+        binding=b.digest(), run_id=claim.run_id, attempt_id=claim.attempt_id, digest_sha256=digest
+    )
+
+
+def complete(path: Path, claim: RequestReceipt, inventory: ExecutionInventory) -> RequestReceipt:
+    """Make only a verified inventory definitive under the durable claim fence."""
+    if _key(path) != claim.binding.workspace:
+        raise ValueError("workspace changed")
+    return control.finish_request(
+        path, claim, authorize=lambda b: b == claim.binding, inventory=inventory
+    )
+
+
+def stop(path: Path, claim: RequestReceipt) -> None:
+    """Record failure without superseding a concurrent or ambiguously committed outcome."""
+    if _key(path) != claim.binding.workspace:
+        raise ValueError("workspace changed")
+    try:
+        control.finish_request(
+            path, claim, authorize=lambda b: b == claim.binding, failure="EXECUTION_FAILED"
+        )
+    except StaleClaim:
+        return
+
+
+def current(
+    path: Path,
+    *,
+    request_id: str | None = None,
+    job_id: str | None = None,
+    run_id: str | None = None,
+) -> RequestReceipt:
+    """Read one full identity, checking the workspace authority again."""
+    key = _key(path)
+    return control.request_status(
+        path,
+        key,
+        request_id=request_id,
+        job_id=job_id,
+        run_id=run_id,
+        authorize=lambda b: b.workspace == key,
+    )
+
+
+def progress(row: RequestReceipt, op: str, path: Path, *, output_failed: bool = False) -> Receipt:
+    """Return no decision or filenames until the output is complete and verified."""
+    state = "output_failed" if output_failed else row.state
+    return ExecutionReceipt(
+        op,
+        row.binding.config,
+        "Inspect the saved analysis and request a report."
+        if output_failed
+        else "Check job status before taking further action.",
+        _payload(
+            accepted=True,
+            created_at=row.created_at.isoformat(),
+            checkpoint=row.state,
+            progress=90 if output_failed else 0,
+            error=row.error,
+        ),
+        request_id=row.binding.request_id,
+        state=state,
+        job_id=row.job_id,
+        run_id=row.run_id,
+        attempt_id=row.attempt_id,
+        evidence_status="incomplete"
+        if output_failed
+        else "pending"
+        if state in ("queued", "running")
+        else "unavailable",
+        _workspace=path,
+    )
+
+
+def _inventory(path: Path, row: RequestReceipt) -> tuple[ModelIO, Outputs]:
+    """Use only the pointer approved by the control transaction."""
+    inv = row.inventory
+    if (
+        row.state != "analysis_committed"
+        or not inv
+        or inv.binding != row.binding.digest()
+        or (inv.run_id, inv.attempt_id) != (row.run_id, row.attempt_id)
+    ):
+        raise ValueError("no committed analysis")
+    io = _ports(path, row.binding.workspace)
+    out = Outputs.model_validate_json(io.read("inventory.json", inv.digest_sha256))
+    if (out.binding, out.run_id, out.attempt_id) != (inv.binding, inv.run_id, inv.attempt_id):
+        raise ValueError("wrong execution inventory")
+    return io, out
+
+
+def _verify_inputs(path: Path, row: RequestReceipt, out: Outputs) -> None:
+    """Reconcile full private evidence without deserializing the stored estimator."""
+    b = row.binding
+    io = _ports(path, b.workspace, trusted=out.model)
+    saved = FrozenInputs.model_validate_json(io.read("inventory.json", b.snapshot))
+    io.read("source.csv", b.source)
+    io.read("config.json", saved.config_bytes)
+    io.read("bundle.bin", out.model)
+    io.check_panel(io.read("predictions.json", out.predictions), saved.counts)
+
+
+def lookup(
+    path: Path,
+    op: str,
+    *,
+    request_id: str | None = None,
+    job_id: str | None = None,
+    run_id: str | None = None,
+    publish: str | None = None,
+) -> Receipt:
+    """Keep presentation failure distinct from a damaged or missing analysis."""
+    row = current(path, request_id=request_id, job_id=job_id, run_id=run_id)
+    if row.state != "analysis_committed":
+        if op not in ("status", "run", "wait", "worker"):
+            raise ValueError("analysis not committed")
+        return progress(row, op, path)
+    io, out = _inventory(path, row)
+    if op == "verify":
+        _verify_inputs(path, row, out)
+    record = io.verified(out.analysis, run_id=out.run_id)
+    if (
+        record.reproduction.config != row.binding.config
+        or record.reproduction.input != row.binding.source
+    ):
+        raise ValueError("inconsistent analysis identity")
+    try:
+        if publish is not None:
+            io.publish(out.analysis, run_id=out.run_id, request_id=publish)
+        presentation = io.verify(out.analysis, run_id=out.run_id)
+        if presentation.analysis_id != record.analysis_id or presentation.run_id != out.run_id:
+            raise ValueError("wrong presentation identity")
+    except (ValueError, OSError, LookupError):
+        if op not in ("status", "run", "worker", "wait"):
+            raise ValueError("verified presentation unavailable") from None
+        return progress(row, op, path, output_failed=True)
+    counts = {k: getattr(record.data, k) for k in ("train", "validation", "audit", "purged")}
+    return ExecutionReceipt(
+        op,
+        row.binding.config,
+        record.decision.action,
+        _payload(
+            split_counts=counts,
+            locators=["workflow-data/" + loc for loc in presentation.locators],
+            manifest_digest=presentation.manifest_digest,
+            snapshot=row.binding.snapshot,
+            checkpoint="published",
+            progress=100,
+            created_at=row.created_at.isoformat(),
+            checks=["analysis", "presentation"]
+            + (["private inputs", "model", "predictions"] if op == "verify" else []),
+        ),
+        state="succeeded",
+        request_id=publish if op == "report" else row.binding.request_id,
+        job_id=row.job_id,
+        run_id=row.run_id,
+        attempt_id=row.attempt_id,
+        analysis_id=record.analysis_id,
+        report_id=presentation.report_id,
+        artifact_id=out.model,
+        evidence_status="verified",
+        decision=record.decision.model_dump(mode="json"),
+        _workspace=path,
+    )
+
+
+def publish_result(path: Path, row: RequestReceipt) -> Receipt:
+    """After execution commit, allow only the presentation to fail independently."""
+    if not row.run_id:
+        raise ValueError("missing run")
+    return lookup(path, "run", run_id=row.run_id, publish=row.run_id)
+
+
+def display_report(receipt: ExecutionReceipt) -> str:
+    """Verify the detached presentation with the authoritative analysis identity."""
+    root = receipt._workspace
+    row = current(root, run_id=receipt.require_run_id())
+    io, out = _inventory(root, row)
+    return io.markdown(out.analysis, run_id=out.run_id)

@@ -29,6 +29,24 @@ def add_workflow(sub: argparse._SubParsersAction[EnvelopeArgumentParser]) -> Non
         cmd.add_argument("path", help="local YAML or JSON file")
         if name == "preview":
             cmd.add_argument("--against", help="a saved design name in the same directory")
+    for verb in ("run",):
+        cmd = verbs.add_parser(verb, help="execute a fixed local renewal design")
+        cmd.add_argument("path")
+        cmd.add_argument("--request-id", required=True)
+    status = verbs.add_parser("status", help="reopen one accepted request")
+    match = status.add_mutually_exclusive_group(required=True)
+    for flag in ("--request-id", "--job-id", "--run-id"):
+        match.add_argument(flag)
+    for verb in ("verify", "inspect", "report"):
+        cmd = verbs.add_parser(
+            verb,
+            help="check saved evidence"
+            if verb != "report"
+            else "publish a presentation from saved evidence",
+        )
+        cmd.add_argument("--run-id", required=True)
+        if verb == "report":
+            cmd.add_argument("--request-id", required=True)
     draft = verbs.add_parser("draft", help="create a new private draft")
     group = draft.add_mutually_exclusive_group(required=True)
     group.add_argument("--template", choices=("renewal",), help="start with synthetic inputs")
@@ -40,6 +58,15 @@ def add_workflow(sub: argparse._SubParsersAction[EnvelopeArgumentParser]) -> Non
 def _call(args: argparse.Namespace) -> Receipt:
     """Execute exactly the selected operation through the same Python interface."""
     workspace = str(args.workspace)
+    session = Workflow.open(workspace=workspace)
+    if args.operation == "status":
+        return session.status(request_id=args.request_id, job_id=args.job_id, run_id=args.run_id)
+    if args.operation == "verify":
+        return session.verify(run_id=args.run_id)
+    if args.operation == "inspect":
+        return session.inspect(run_id=args.run_id)
+    if args.operation == "report":
+        return session.report(run_id=args.run_id, request_id=args.request_id)
     if args.operation == "draft":
         if args.stdin_json:
             data = resolve(sys.stdin.buffer.read(MAX_BYTES + 1), kind="json")
@@ -49,6 +76,8 @@ def _call(args: argparse.Namespace) -> Receipt:
         saved = workflow.export(args.output, request_id=args.request_id)
         return replace(saved, operation="draft")
     workflow = Workflow.load(args.path, workspace=workspace)
+    if args.operation == "run":
+        return workflow.run(request_id=args.request_id).require_success()
     if args.operation == "validate":
         return workflow.validate()
     if args.operation == "preview":
@@ -83,6 +112,13 @@ def execute_workflow(args: argparse.Namespace) -> None:
         raise CLIError("PROVIDER_UNAVAILABLE", str(exc), field="model.implementation") from None
     except InspectionUnavailable as exc:
         raise CLIError("INSPECTION_UNAVAILABLE", str(exc), field="model.task") from None
+    except (LookupError, RuntimeError):
+        raise CLIError(
+            "EVIDENCE_UNAVAILABLE",
+            "Check the workspace and request status before retrying.",
+            field=args.operation,
+            request_id=request_id,
+        ) from None
     except (ValueError, OSError):
         raise CLIError(
             "WORKFLOW_INVALID",
@@ -99,6 +135,12 @@ def execute_workflow(args: argparse.Namespace) -> None:
         print(f"Configuration {result.config_id}")
         if result.limitations:
             print("Limitations", ", ".join(result.limitations))
+        if result.run_id:
+            print("Run", result.run_id)
+        if result.job_id:
+            print("Job", result.job_id)
+        if result.decision:
+            print(json.dumps(result.decision, indent=2))
         details = result.details
         details.pop("provenance", None)
         if result.operation == "check-data":

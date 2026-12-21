@@ -1,4 +1,4 @@
-"""Design and inspect a single workflow without starting a run."""
+"""Design, inspect and execute an explicit local workflow."""
 
 from __future__ import annotations
 
@@ -8,12 +8,15 @@ from hashlib import sha256
 from html import escape
 from importlib.resources import files
 from pathlib import Path
-from typing import Any, Literal, Self
+from typing import TYPE_CHECKING, Any, Literal, Self, final
 
 from ml_contracts.workflow import FitModel
 
 from .model_io import DraftPorts, draft_ports
 from .workflow_spec import RunSpec, resolve
+
+if TYPE_CHECKING:
+    from ml_adapters.workflow_ledger import RequestReceipt
 
 
 class ProviderUnavailable(ValueError):
@@ -69,18 +72,20 @@ class AccessibleFigure:
 class Receipt:
     """A local operation result. Successful inspection can still find invalid data."""
 
-    operation: Literal["validate", "preview", "draft", "export", "check-data"]
+    operation: str
     config_id: str
     next_action: str
     _details: bytes
     data_valid: bool | None = None
     request_id: str | None = None
     limitations: tuple[str, ...] = ()
-    evidence_status: Literal["unavailable", "invalid", "verified"] = "unavailable"
+    evidence_status: Literal["unavailable", "invalid", "verified", "pending", "incomplete"] = (
+        "unavailable"
+    )
     schema: Literal["workflow/response-1"] = "workflow/response-1"
-    state: Literal["succeeded"] = "succeeded"
-    timed_out: Literal[False] = False
-    decision: None = None
+    state: str = "succeeded"
+    timed_out: bool = False
+    decision: dict[str, Any] | None = None
     job_id: str | None = None
     attempt_id: str | None = None
     run_id: str | None = None
@@ -98,12 +103,57 @@ class Receipt:
     def to_dict(self) -> dict[str, Any]:
         """Provide the same response to the CLI and notebook."""
         result = asdict(self)
+        result.pop("_workspace", None)
         result["details"] = json.loads(result.pop("_details"))
         return result
 
     def require_config_id(self) -> str:
         """Return the checked identifier for this design."""
         return self.require_valid().config_id
+
+    def require_job_id(self) -> str:
+        """Return the durable job handle, even while execution is pending."""
+        if not self.job_id:
+            raise ValueError("no accepted job")
+        return self.job_id
+
+    def require_run_id(self) -> str:
+        """Require a reserved run before a run-scoped lookup."""
+        if not self.run_id:
+            raise ValueError("no reserved run")
+        return self.run_id
+
+    def require_success(self) -> Self:
+        """Reopen durable evidence, including the presentation, before use."""
+        if (
+            not isinstance(self, ExecutionReceipt)
+            or self.state != "succeeded"
+            or self.timed_out
+            or self.evidence_status != "verified"
+        ):
+            raise ValueError("execution has no verified result")
+        current = Session(self._workspace).verify(run_id=self.require_run_id())
+        for name in (
+            "run_id",
+            "config_id",
+            "analysis_id",
+            "artifact_id",
+            "report_id",
+            "attempt_id",
+            "decision",
+        ):
+            if not getattr(current, name) or getattr(self, name) != getattr(current, name):
+                raise ValueError("execution receipt changed")
+        return self
+
+    def report(self) -> ReportView:
+        """Read verified Markdown anew. Display never triggers fitting or repair."""
+        from .workflow_execution import display_report
+
+        self.require_success()
+        if not isinstance(self, ExecutionReceipt):
+            raise ValueError("no presentation")
+        return ReportView(display_report(self))
 
     def training_profile(self) -> AggregateTable:
         """Summarize only the training partition of a valid check."""
@@ -142,10 +192,54 @@ class Receipt:
 
 
 @dataclass(frozen=True)
+class ReportView:
+    """A freshly verified internal report."""
+
+    markdown: str
+
+    def _repr_markdown_(self) -> str:
+        """Display the already escaped presentation in a notebook."""
+        return self.markdown
+
+
+@dataclass(frozen=True, kw_only=True, repr=False)
+class ExecutionReceipt(Receipt):
+    """Local verification handle, excluded from outward receipts."""
+
+    _workspace: Path
+
+
+@dataclass(frozen=True)
 class Session:
     """Bind a workspace name without creating or inspecting a store."""
 
     workspace: Path
+
+    def status(
+        self, *, request_id: str | None = None, job_id: str | None = None, run_id: str | None = None
+    ) -> Receipt:
+        """Read one request identity, without accepting or repairing work."""
+        from .workflow_execution import lookup
+
+        return lookup(self.workspace, "status", request_id=request_id, job_id=job_id, run_id=run_id)
+
+    def verify(self, *, run_id: str) -> Receipt:
+        """Reconcile persisted objects and presentation before exposing results."""
+        from .workflow_execution import lookup
+
+        return lookup(self.workspace, "verify", run_id=run_id)
+
+    def inspect(self, *, run_id: str) -> Receipt:
+        """Read the committed decision and verified report locations."""
+        from .workflow_execution import lookup
+
+        return lookup(self.workspace, "inspect", run_id=run_id)
+
+    def report(self, *, run_id: str, request_id: str) -> Receipt:
+        """Explicitly publish an authorized view from an existing analysis."""
+        from .workflow_execution import lookup
+
+        return lookup(self.workspace, "report", run_id=run_id, publish=request_id)
 
 
 def _payload(**values: object) -> bytes:
@@ -172,7 +266,7 @@ def _changes(old: Any, new: Any, path: str = "") -> list[dict[str, object]]:
 
 @dataclass(frozen=True)
 class Workflow:
-    """One private design with pinned inputs. Only explicit export creates files."""
+    """One private design with pinned inputs. Only explicit writes create files."""
 
     _session: Session
     _design: RunSpec
@@ -326,3 +420,27 @@ class Workflow:
             limitations=result.limitations,
             evidence_status="verified" if result.data_valid else "invalid",
         )
+
+    def run(self, *, request_id: str) -> Receipt:
+        """Run an approved local design once, replaying an identical request."""
+        from .workflow_execution import start
+
+        return start(self, request_id, "run")
+
+
+@final
+class BaseRun:
+    """Closed execution order shared by the caller and the local worker."""
+
+    def execute(self, workspace: Path, claim: RequestReceipt) -> Receipt:
+        """Reopen frozen data, commit analysis once, then publish a separate report."""
+        from .workflow_execution import analyze, complete, frozen, publish_result, stop
+
+        try:
+            data = frozen(workspace, claim)
+            inventory = analyze(data, claim)
+            finished = complete(workspace, claim, inventory)
+        except Exception:
+            stop(workspace, claim)
+            raise
+        return publish_result(workspace, finished)
