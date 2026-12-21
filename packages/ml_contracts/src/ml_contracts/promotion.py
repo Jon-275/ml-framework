@@ -663,7 +663,7 @@ def decide(
         limitations = "Repeated dates from the same site do not add independent units."
     if rule.primary == "brier":
         name = "Brier score"
-        comparator = "the constant training rate"
+        comparator = reference_name or "the constant training rate"
         criteria = (
             f"The one-sided lower bound for reduced Brier loss against {comparator} "
             f"must be positive and at least {floor}. All support checks must pass."

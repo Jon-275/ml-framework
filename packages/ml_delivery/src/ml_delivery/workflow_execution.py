@@ -188,7 +188,7 @@ def _inspect(design: RunSpec, payload: bytes) -> FrozenInputs:
             counts=counts,
         )
     if isinstance(spec.model, Pair):
-        from .workflow_compare import supplied
+        from .workflow_compare import inspect_supplied as supplied
 
         plan, _ = supplied(spec, payload)
         return FrozenInputs(
@@ -364,8 +364,9 @@ def analyze(data: Prepared, claim: RequestReceipt) -> ExecutionInventory:
             data.spec, data.source, io.read("predictions.json", predictions), data.snapshot.counts
         )
     elif isinstance(data.spec.model, Pair):
-        from .workflow_compare import PAIRS, supplied
+        from .workflow_compare import PANELS as PAIRS
         from .workflow_compare import analysis as compare_analysis
+        from .workflow_compare import inspect_supplied as supplied
 
         _, rows = supplied(data.spec, data.source)
         predictions = io.write("predictions.json", PAIRS.dump_json(rows))
@@ -547,7 +548,8 @@ def _verify_inputs(path: Path, row: RequestReceipt, out: Outputs) -> None:
         io.read("bundle.bin", out.model)
         tasks.verify_panel(selected, source, panel, saved.counts)
     elif out.model is None:
-        from .workflow_compare import PAIRS, supplied
+        from .workflow_compare import PANELS as PAIRS
+        from .workflow_compare import inspect_supplied as supplied
 
         plan, rows = supplied(WorkflowSpec.model_validate_json(config), source)
         if plan.digest() != saved.watermark or PAIRS.dump_json(rows) != panel:

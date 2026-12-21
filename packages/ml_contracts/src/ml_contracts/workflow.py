@@ -250,7 +250,7 @@ class SavedModel(ContractBase):
 class Pair(ContractBase):
     """Two supplied prediction sources under a common training cutoff."""
 
-    task: Literal["regression"]
+    task: Literal["classification", "regression", "clustering", "forecasting"]
     candidate: Name
     reference: Name
     training_end: Instant
@@ -517,6 +517,10 @@ class WorkflowSpec(ContractBase):
                     if self.model.task == "classification"
                     else ("float", self.output.unit)
                 )
+                if field.role != "target" and self.model.task == "classification":
+                    expected = ("float", "score")
+                elif self.model.task == "clustering":
+                    expected = ("string", "cluster")
                 if (field.dtype, field.unit) != expected:
                     raise SafeValueError("align outcome type and unit to task")
         if self.mode != "compare" and any(
@@ -594,10 +598,49 @@ class WorkflowSpec(ContractBase):
         if isinstance(self.explanation, Explanation) and not isinstance(params, Ridge):
             raise SafeValueError("request terms for ridge only")
 
+    def _supplied_rules(self, rule: Evaluation) -> None:
+        """Supplied estimates have their own scales, availability and support rules."""
+        task = self.model.task
+        expected = {
+            "classification": ("brier", "entity", "paired_order", "score", ()),
+            "clustering": ("silhouette", "row", "descriptive", "cluster", ("adjusted_rand",)),
+            "forecasting": ("mase", "series", "descriptive", "kW", ("mae",)),
+        }
+        if (
+            rule.primary,
+            rule.weight,
+            rule.uncertainty,
+            self.output.unit,
+            rule.secondary,
+        ) != expected[task] or (
+            rule.baseline != "supplied"
+            or rule.independent_unit != self.data.entity
+            or rule.extra_reference
+            or rule.seeds
+            or rule.stability_min is not None
+            or rule.stability_statistic
+            or (rule.direction == "maximize") != (task == "clustering")
+            or (task != "classification" and rule.min_events)
+            or (self.purpose.horizon_hours == 0) != (task == "clustering")
+        ):
+            raise SafeValueError("align supplied metrics, units and horizon to the task")
+        if rule.uncertainty == "descriptive":
+            if rule.alpha is not None or rule.bootstrap_resamples or rule.seed is not None:
+                raise SafeValueError("omit draw settings for descriptive comparisons")
+        elif (
+            rule.alpha != 0.05
+            or not isinstance(rule.seed, int)
+            or not 500 <= rule.bootstrap_resamples <= 10000
+        ):
+            raise SafeValueError("use a paired order statistic with an integer seed")
+
     def _evidence(self, e: Evaluation) -> None:
         """Keep gains, units and uncertainty consistent with the estimand."""
         task = self.model.task
         profile: tuple[str, str, str, str, str, tuple[str, ...]]
+        if self.mode == "compare" and task != "regression":
+            self._supplied_rules(e)
+            return
         if self.mode == "compare":
             profile = ("mae", "supplied", "entity", "paired_order", "USD", ())
         elif task == "classification":

@@ -976,7 +976,12 @@
           "$ref": "#/$defs/Name"
         },
         "task": {
-          "const": "regression",
+          "enum": [
+            "classification",
+            "regression",
+            "clustering",
+            "forecasting"
+          ],
           "title": "Task",
           "type": "string"
         },
