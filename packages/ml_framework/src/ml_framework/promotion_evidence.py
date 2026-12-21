@@ -52,8 +52,17 @@ from ml_contracts.promotion import (
     decide,
     workflow_seed,
 )
+from ml_contracts.scoring import ScoredBatch
 from ml_contracts.timestamps import EvidenceTime
-from ml_contracts.workflow import Calibration, Evaluation, FitModel, Partition, Search, WorkflowSpec
+from ml_contracts.workflow import (
+    Calibration,
+    Evaluation,
+    FitModel,
+    Partition,
+    SavedModel,
+    Search,
+    WorkflowSpec,
+)
 from numpy.typing import NDArray
 from pydantic import Field, JsonValue, model_validator
 
@@ -883,6 +892,25 @@ def assemble_analysis(
     cannot establish the completion of either the run or the presentation.
     """
     spec = WorkflowSpec.model_validate_json(spec.model_dump_json())
+    if not math.isfinite(elapsed_seconds) or elapsed_seconds < 0:
+        raise ValueError("invalid elapsed duration")
+    if len(runtime_digest) != 64 or any(c not in "0123456789abcdef" for c in runtime_digest):
+        raise ValueError("invalid runtime identity")
+    if spec.mode == "score":
+        batch = ScoredBatch.model_validate_json(
+            json.dumps(json.loads(panel, object_pairs_hook=_unique_fields))
+        )
+        if (
+            not isinstance(spec.model, SavedModel)
+            or spec.model.artifact_run != batch.artifact_run
+            or spec.digest() != config_id
+            or batch.config_id != config_id
+            or batch.source_digest != source_digest
+            or batch.model_digest != model_digest
+            or len(batch.rows) != spec.data.expected_rows
+        ):
+            raise ValueError("unmatched score receipt")
+        return _score_coverage(run_id, spec, batch, runtime_digest, elapsed_seconds)
     rule = spec.evaluation
     model = spec.model
     split = spec.split
@@ -897,10 +925,6 @@ def assemble_analysis(
         or spec.digest() != config_id
     ):
         raise ValueError("expected the frozen fixed classifier design")
-    if not math.isfinite(elapsed_seconds) or elapsed_seconds < 0:
-        raise ValueError("invalid elapsed duration")
-    if len(runtime_digest) != 64 or any(c not in "0123456789abcdef" for c in runtime_digest):
-        raise ValueError("invalid runtime identity")
     evidence = evaluate(panel, rule, model_digest=model_digest, config_id=config_id)
     if not evidence.train or not evidence.audit:
         raise ValueError("incomplete split")
@@ -1054,3 +1078,78 @@ def _calibration_details(panel: _Panel, primary: MetricRecord, floor: int) -> tu
             table.append(f"Band {i + 1}, n={n}, mean {p[mask].mean()}, observed {events / n}.")
         details.append(f"{name} reliability by tenths from 0 to 1. " + " ".join(table))
     return tuple(details)
+
+
+def _score_coverage(
+    run_id: str, spec: WorkflowSpec, batch: ScoredBatch, runtime: str, elapsed: float
+) -> AnalysisRecord:
+    """Report coverage only. A future mature comparison requires separate evidence."""
+    n = len(batch.rows)
+    none = Module(status="inapplicable", detail="No development work requested for scoring.")
+    identity = canonical_digest(
+        {"run": run_id, "batch": batch.digest(), "runtime": runtime, "elapsed": elapsed}
+    )
+    return AnalysisRecord(
+        schema_version="analysis.v1",
+        analysis_id=identity,
+        run_id=run_id,
+        task="classification",
+        mode="score",
+        run_status="committed",
+        decision=Decision(
+            question=spec.purpose.question,
+            verdict="unavailable",
+            summary=f"Scored all {n} observations. Outcome comparison unavailable.",
+            owner=spec.purpose.reviewer,
+            action="Compare with mature outcomes in a separate review.",
+            blockers=(),
+            limitations="This batch contains no observed outcomes.",
+            criteria="Each approved key must have one private score.",
+        ),
+        data=Dispositions(
+            design=f"Applied the saved classifier from {batch.artifact_run} at "
+            f"the UTC cutoff {spec.data.cutoff.isoformat()}.",
+            source=n,
+            rejected=0,
+            excluded=0,
+            train=0,
+            validation=0,
+            audit=0,
+            purged=0,
+            score=n,
+            delivered=n,
+        ),
+        metrics=(),
+        diagnostics=("Coverage only. Individual scores remain private.",),
+        modules=Modules(
+            C01=Module(status="available", detail=batch.config_id),
+            C02=Module(status="available", detail=batch.source_digest),
+            C03=none,
+            C04=Module(status="available", detail="Reused the saved feature transform."),
+            C05=Module(status="available", detail=batch.model_digest),
+            C06=Module(status="available", detail=f"Matched {n} of {n} batch keys."),
+            C07=Module(status="inapplicable", detail="No outcome evidence."),
+            C08=Module(status="available", detail=run_id),
+            C09=none,
+            C10=Module(status="available", detail="Reused the saved isotonic mapping.")
+            if batch.calibrated
+            else none,
+            C11=none,
+            C12=none,
+        ),
+        reproduction=Reproduction(
+            config=batch.config_id,
+            input=batch.source_digest,
+            model=batch.model_digest,
+            runtime=f"{runtime}. Elapsed through scoring {elapsed} seconds.",
+            inventory=(
+                "config.json",
+                "source.csv",
+                "predictions.json",
+                "analysis.json",
+                "inventory.json",
+            ),
+            usage=f"{spec.purpose.intended_use} Excluded uses include "
+            + ", ".join(spec.purpose.excluded_uses),
+        ),
+    )

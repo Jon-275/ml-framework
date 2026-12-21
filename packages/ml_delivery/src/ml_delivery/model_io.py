@@ -18,6 +18,7 @@ from typing import Annotated, Literal
 
 from ml_contracts.base import ContractBase
 from ml_contracts.development import Selection
+from ml_contracts.scoring import ScoredBatch
 from ml_contracts.workflow import DraftReceipt
 from ml_reporting import ModelIO
 from pydantic import Field
@@ -239,6 +240,11 @@ def _check_panel(data: bytes, expected_counts: dict[str, int]) -> None:
     """Ensure every retained key carries both scores and only validation carries outcomes."""
     try:
         panel = json.loads(data, object_pairs_hook=_unique)
+        if "score" in expected_counts:
+            batch = ScoredBatch.model_validate_json(data)
+            if batch.counts != expected_counts:
+                raise ValueError
+            return
         if "calibration" in panel:
             from ml_framework.promotion_evidence import check_calibrated_panel
 
