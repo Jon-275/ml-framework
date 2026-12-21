@@ -148,3 +148,13 @@ def test_calibration_partition() -> None:
     check["purges"] = {"train_label_too_late": 2}
     with pytest.raises(ValueError):
         _inspection(summary, True, spec)
+    check["purges"] = {
+        "train_label_too_late": 1,
+        "calibration_label_too_late": 1,
+        "validation_label_too_late": 1,
+    }
+    summary["split_counts"] = dict(train=699, calibration=199, validation=299, audit=300, purged=3)
+    assert _inspection(summary, True, spec)["split_counts"]["calibration"] == 199
+    check["purges"] = {"train_label_too_late": 2, "validation_label_too_late": 1}
+    with pytest.raises(ValueError):
+        _inspection(summary, True, spec)

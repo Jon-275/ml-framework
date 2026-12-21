@@ -288,7 +288,6 @@ def _inspection(details: Record, valid: bool, spec: RunSpec) -> Record:
         calibration = spec.document()["calibration"]
         if calibration["mode"] != "none":
             expected_parts.add("calibration")
-            _require(split.get("calibration") == calibration["rows"])
         _require(split.keys() == expected_parts)
         _counts(list(split.values()))
         purges = check.get("purges", {})
@@ -298,6 +297,13 @@ def _inspection(details: Record, valid: bool, spec: RunSpec) -> Record:
             <= {"train_label_too_late", "validation_label_too_late", "calibration_label_too_late"}
         )
         _counts(list(purges.values()))
+        if calibration["mode"] != "none":
+            _require(
+                split["calibration"] + purges.get("calibration_label_too_late", 0)
+                == calibration["rows"]
+            )
+        else:
+            _require("calibration_label_too_late" not in purges)
         _require(all(purges.values()) and sum(purges.values()) == split["purged"])
         _require(sum(split.values()) == totals["accepted"] and details["omitted_issues"] == 0)
     else:
