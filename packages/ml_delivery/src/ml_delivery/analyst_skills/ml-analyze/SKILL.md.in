@@ -1,7 +1,14 @@
 ---
 name: ml-analyze
-description: "Reserved for ml-analyze. This operation is unavailable."
+description: "Explain verified metrics, support, thresholds and limitations from an existing analysis. Skip new execution, file exports and changes to models."
 ---
 
-Stop without calling a tool. This resource has no enabled operation.
-The [shared contract](contract.md) defines the requirements for future use.
+# Explain a saved decision
+
+Read the [shared contract](contract.md). Use only the restricted operator broker. Ask for the run ID and comparison of interest if missing.
+
+```json
+{"skill":"ml-analyze","operation":"inspect","run_id":"R1"}
+```
+
+Use only verified aggregate evidence. State the decision, comparison, eligible population, uncertainty, support, limitations and next permitted step. Preserve differences between zero, unavailable, undefined and withheld. Describe a gain as predictive evidence only. Direct the reviewer to the approved local report for omitted detail. Do not infer a result from an incomplete receipt, recompute a metric, initiate a job, repair evidence or open private rows.

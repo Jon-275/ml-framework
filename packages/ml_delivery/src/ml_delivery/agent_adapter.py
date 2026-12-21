@@ -33,9 +33,12 @@ OPERATIONS = {
     "ml-run": {"preview", "run", "submit", "status", "wait", "retry", "cancel"},
     "ml-report": {"inspect", "report", "status"},
     "ml-verify": {"verify"},
+    "ml-score": {"run", "status"},
+    "ml-analyze": {"inspect"},
+    "ml-compare": {"run", "compare", "status"},
 }
-_WRITES = {"run", "submit", "cancel", "retry", "report"}
-_CONTROL = {"status", "wait", "retry", "cancel", "inspect", "report", "verify"}
+_WRITES = {"compare", "run", "submit", "cancel", "retry", "report"}
+_CONTROL = {"compare", "status", "wait", "retry", "cancel", "inspect", "report", "verify"}
 _DIGEST = "[0-9a-f]{64}"
 ISSUES = frozenset(
     """
@@ -187,6 +190,10 @@ def _selector(data: Record) -> list[str]:
         selector = "job_id" if op in ("wait", "cancel") else "run_id"
     args = ["--" + selector.replace("_", "-"), _id(data[selector])]
     keys.remove(selector)
+    if op == "compare":
+        keys.remove("against")
+        _require(data["run_id"] != data["against"])
+        args.extend(("--against", _id(data["against"])))
     if op in _WRITES:
         keys.remove("request_id")
         args.extend(("--request-id", _id(data["request_id"])))
@@ -252,12 +259,8 @@ def _bind(
             from .workflow_execution import _check
 
             design = _check(spec)
-            if (
-                design.mode != "fit_and_evaluate"
-                or design.model.task != "classification"
-                or design.tuning.mode != "fixed"
-                or design.calibration.mode != "none"
-            ):
+            allowed = {"ml-run": "fit_and_evaluate", "ml-score": "score", "ml-compare": "compare"}
+            if design.mode != allowed.get(data["skill"]):
                 raise NotImplementedError
             argv.extend(("--request-id", _id(data["request_id"])))
         if compare:
@@ -560,6 +563,8 @@ def _published(result: Record, op: str) -> Record:
         == {
             "checks",
             "manifest_digest",
+            "metrics",
+            "mode",
             "snapshot",
             "checkpoint",
             "progress",
@@ -571,9 +576,14 @@ def _published(result: Record, op: str) -> Record:
     _require(details["checkpoint"] == "published" and details["progress"] == 100)
     report = result["report_id"]
     _require(bool(re.fullmatch("report-" + _DIGEST, report)))
+    mode = details["mode"]
+    _require(mode in {"fit_and_evaluate", "compare", "score"})
+    if mode == "compare":
+        _require(result["artifact_id"] is None)
+    else:
+        _require(bool(re.fullmatch(_DIGEST, result["artifact_id"])))
+    _require(bool(re.fullmatch("(?:a-)?" + _DIGEST, result["analysis_id"])))
     for digest in (
-        result["artifact_id"],
-        result["analysis_id"],
         details["manifest_digest"],
         details["snapshot"],
     ):
@@ -582,11 +592,48 @@ def _published(result: Record, op: str) -> Record:
     if op == "verify":
         checks.extend(("private inputs", "model", "predictions"))
     _require(details["checks"] == checks)
-    locators = [f"workflow-data/{report}/report.{ext}" for ext in ("json", "md")]
+    locators = [f"workflow-data/presentations/{report}/report.{ext}" for ext in ("json", "md")]
     _require(details["locators"] == locators)
     counts = details["split_counts"]
-    _require(counts.keys() == {"train", "validation", "audit", "purged"})
+    expected = {"train", "validation", "audit", "purged"}
+    if mode == "score":
+        expected.add("score")
+    _require(counts.keys() == expected)
     _counts(list(counts.values()))
+    from ml_contracts.analysis import MetricRecord
+
+    metrics = details["metrics"]
+    _require(type(metrics) is list)
+    projected = []
+    for value in metrics[:20]:
+        m = MetricRecord.model_validate_json(_encode(value))
+        row = m.model_dump(mode="json")
+        # Never send free-form scope, source, resampling text or user-provided units.
+        projected.append(
+            {
+                k: row[k]
+                for k in (
+                    "id",
+                    "status",
+                    "reason",
+                    "direction",
+                    "candidate",
+                    "baseline",
+                    "gain",
+                    "minimum_gain",
+                    "support",
+                )
+            }
+            | {
+                "unit": m.unit
+                if m.unit in {"USD", "unitless", "probability", "kW", "ratio"}
+                else "See local report",
+                "interval": {
+                    k: row["uncertainty"][k]
+                    for k in ("level", "lower", "upper", "attempted", "usable", "omitted")
+                },
+            }
+        )
     decision = Decision.model_validate_json(_encode(result["decision"]))
     blockers = [_private_blocker(i, x) for i, x in enumerate(decision.blockers)]
     _require(len(blockers) <= 20)
@@ -595,7 +642,13 @@ def _published(result: Record, op: str) -> Record:
         **result,
         "decision": {"verdict": decision.verdict, "blockers": blockers},
         "details": dict(
-            checks=checks, locators=locators, split_counts=counts, withheld_blockers=withheld
+            checks=checks,
+            locators=locators,
+            split_counts=counts,
+            withheld_blockers=withheld,
+            mode=mode,
+            metrics=projected,
+            omitted_metrics=len(metrics) - len(projected),
         ),
         "next_action": "Review the verified report and all limitations locally.",
     }
@@ -626,6 +679,13 @@ def _execution(result: Record, data: Record, grant: Grant) -> Record:
         _require(result["attempt_id"] is not None and result["run_id"] is not None)
     _require(op != "submit" or state == "queued")
     if state == "succeeded":
+        if op in ("run", "compare"):
+            expected_mode = {
+                "ml-score": "score",
+                "ml-compare": "compare",
+                "ml-run": "fit_and_evaluate",
+            }
+            _require(result["details"]["mode"] == expected_mode.get(data["skill"]))
         return _published(result, op)
     _require(op in ("submit", "status", "wait", "cancel", "retry"))
     _require(

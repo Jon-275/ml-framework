@@ -1,7 +1,16 @@
 ---
 name: ml-score
-description: "Reserved for ml-score. This operation is unavailable."
+description: "Score an approved unlabeled classification batch with an existing verified model. Skip model fitting, model changes and ranking claims."
 ---
 
-Stop without calling a tool. This resource has no enabled operation.
-The [shared contract](contract.md) defines the requirements for future use.
+# Score an approved batch
+
+Read the [shared contract](contract.md) and use only the restricted operator broker. Ask for the batch alias and exact fitted run if either is missing. Check permission for the batch version, fitted model and destination before requesting a write.
+
+Use the approved path and request ID in this typed call.
+
+```json
+{"skill":"ml-score","operation":"run","path":"score.yaml","request_id":"score01"}
+```
+
+Require verified status, the expected artifact and complete row coverage. State how many keys received scores. The absence of outcomes precludes an accuracy claim. Keep identifiers and individual probabilities private. Stop on an incomplete batch or missing fit. After a lost reply use status with the original request ID. Never select an active model or fit a replacement.

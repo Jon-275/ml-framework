@@ -601,6 +601,8 @@ def lookup(
         projection["decision"]["action"],
         _payload(
             split_counts=counts,
+            mode=record.mode,
+            metrics=projection["metrics"],
             locators=["workflow-data/" + loc for loc in presentation.locators],
             manifest_digest=presentation.manifest_digest,
             snapshot=row.binding.snapshot,

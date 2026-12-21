@@ -1,7 +1,16 @@
 ---
 name: ml-compare
-description: "Reserved for ml-compare. This operation is unavailable."
+description: "Compare approved expense estimates or two matching saved classifier runs on a common validation population. Skip unrelated comparisons and deployment."
 ---
 
-Stop without calling a tool. This resource has no enabled operation.
-The [shared contract](contract.md) defines the requirements for future use.
+# Compare two methods
+
+Read the [shared contract](contract.md) and use the restricted operator broker. Identify the candidate, reference, approved metric, same observation window and authorized source or two saved runs. Ask which reference to use when it is unclear.
+
+For an approved file use this typed request.
+
+```json
+{"skill":"ml-compare","operation":"run","path":"expenses.yaml","request_id":"compare01"}
+```
+
+For saved compatible rankings use **compare** with run_id, against and request_id. Preserve the original request ID for recovery via status. A changed source or unmatched key requires a new review. Do not fit or repair. Show the approved gain, units, lower bound and independent support together. Keep every blocker even if the candidate's observed loss is lower. No result grants permission to activate a model.
