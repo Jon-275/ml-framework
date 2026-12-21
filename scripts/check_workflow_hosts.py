@@ -111,6 +111,13 @@ def claude(folder: Path, raw: bytes, *, approved: str, revision: str) -> None:
     check(folder, raw, host="claude", approved=approved, revision=revision)
 
 
+def app(folder: Path, raw: bytes, *, approved: str, revision: str) -> None:
+    """Check signed-off app evidence without launching or altering the client."""
+    from scripts.check_workflow_traces import check
+
+    check(folder, raw, host="app", approved=approved, revision=revision)
+
+
 def inventory(
     project: Path,
     home: Path,
