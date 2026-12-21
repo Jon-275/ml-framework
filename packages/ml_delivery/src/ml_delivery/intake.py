@@ -237,6 +237,7 @@ def _inspect_payload(
     *,
     workflow: Partition | None = None,
     calibration: Calibration | None = None,
+    features_only: bool = False,
 ) -> _Inspected:
     """Check the same CSV controls for both routes. Workflow preview never returns labels."""
     spec = m.dataset
@@ -287,6 +288,10 @@ def _inspect_payload(
         prior = len(issues)
         record: dict[str, object] = {}
         for f in m.fields:
+            # After inspection the split must be reconstructed without reading
+            # reserved labels. Only the requested stage may supply outcomes.
+            if workflow is not None and features_only and f.column == spec.target:
+                continue
             try:
                 col = columns[f.column]
                 rule = rules[f.column]

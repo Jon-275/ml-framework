@@ -26,8 +26,8 @@ from .intake import DecisionPackage, checked_decision
 
 def _fields(data: InputSpec, split: Partition, days: int) -> FieldMapping:
     """Bind observation-time features to their physical availability and maturity clocks."""
-    if not data.mature_at or split.strategy != "temporal":
-        raise ValueError("renewal requires a temporal split and a maturity clock")
+    if not data.mature_at:
+        raise ValueError("renewal requires a maturity clock")
     dataset = DatasetSpec(
         dataset_id=data.dataset,
         columns=tuple(
@@ -45,11 +45,11 @@ def _fields(data: InputSpec, split: Partition, days: int) -> FieldMapping:
         entity_columns=(data.entity,),
         time_column=data.time,
         split=SplitSpec(
-            strategy=split.strategy,
+            strategy="temporal" if split.strategy == "temporal" else "entity",
             validation_fraction=split.validation_fraction,
             test_fraction=split.audit_fraction,
             seed=split.seed,
-            label_horizon=days,
+            label_horizon=days if split.strategy == "temporal" else 0,
         ),
     )
     return FieldMapping(
