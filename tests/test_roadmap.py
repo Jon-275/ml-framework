@@ -23,12 +23,12 @@ def run(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
 
 
 def rows(root: Path, name: str) -> list[dict[str, str]]:
-    with (root / f"docs/roadmap/{name}.csv").open() as source:
+    with (root / f"engineering/roadmap/{name}.csv").open() as source:
         return list(csv.DictReader(source))
 
 
 def save(root: Path, name: str, records: list[dict[str, str]]) -> None:
-    with (root / f"docs/roadmap/{name}.csv").open("w") as dest:
+    with (root / f"engineering/roadmap/{name}.csv").open("w") as dest:
         writer = csv.DictWriter(dest, fieldnames=records[0], lineterminator="\n")
         writer.writeheader()
         writer.writerows(records)
@@ -36,7 +36,7 @@ def save(root: Path, name: str, records: list[dict[str, str]]) -> None:
 
 @pytest.fixture
 def plan(tmp_path: Path) -> Path:
-    shutil.copytree(ROOT / "docs/roadmap", tmp_path / "docs/roadmap")
+    shutil.copytree(ROOT / "engineering/roadmap", tmp_path / "engineering/roadmap")
     (tmp_path / "scripts").mkdir()
     shutil.copy(ROOT / "scripts/roadmap.py", tmp_path / "scripts")
     tasks = rows(tmp_path, "tasks")
@@ -96,7 +96,7 @@ def test_lost_scope(plan: Path, name: str) -> None:
 
 
 def test_unsafe_and_truncated_input(plan: Path) -> None:
-    path = plan / "docs/roadmap/tasks.csv"
+    path = plan / "engineering/roadmap/tasks.csv"
     for data in [b"bad,private", b"\xffprivate", path.read_bytes() + b'"private']:
         path.write_bytes(data)
         result = run(plan)
@@ -143,7 +143,10 @@ def test_release_receipts_are_sequential(plan: Path) -> None:
 
 def test_guide_navigation() -> None:
     skill = ROOT / ".agents/skills/repo-clarity/SKILL.md"
-    guides = [ROOT / name for name in ("README.md", "docs/roadmap/README.md", "AGENTS.md")]
+    guides = [
+        ROOT / name
+        for name in ("engineering/README.md", "engineering/roadmap/README.md", "AGENTS.md")
+    ]
     for page in guides:
         text = re.sub(
             r"<!-- devloop:begin .*?<!-- devloop:end .*?-->", "", page.read_text(), flags=re.S
@@ -159,11 +162,11 @@ def test_guide_navigation() -> None:
     name = skill.parent.name
     assert f"name: {name}" in skill.read_text().split("---", 2)[1].splitlines()
     assert f"${name}" in (skill.parent / "agents/openai.yaml").read_text()
-    guide = (ROOT / "README.md").read_text()
-    assert "docs/roadmap/README.md" in guide
+    guide = (ROOT / "engineering/README.md").read_text()
+    assert "](roadmap/README.md)" in guide
     config = tomllib.loads((ROOT / "pyproject.toml").read_text())
     for folder in config["tool"]["pytest"]["ini_options"]["testpaths"]:
-        assert f"({folder}/)" in guide
+        assert f"(../{folder}/)" in guide
     for package in (ROOT / "packages").glob("ml_*"):
         assert f"packages/{package.name}/src/{package.name}/" in guide
 
@@ -179,7 +182,7 @@ def check_installation_route(roadmap: str) -> None:
 
     sections = re.findall(r"^## Current installation\n(.*?)(?=^## |\Z)", roadmap, re.M | re.S)
     assert len(sections) == 1, "Keep one current installation section"
-    expected = guide.relative_to(ROOT / "docs/roadmap").as_posix()
+    expected = guide.relative_to(ROOT / "engineering/roadmap", walk_up=True).as_posix()
     link = f"[{title}]({expected})"
     body = sections[0].strip()
     assert body.startswith(link) and re.fullmatch(r"[A-Za-z0-9., \n]+", body[len(link) :]), (
@@ -188,7 +191,7 @@ def check_installation_route(roadmap: str) -> None:
 
 
 def test_current_installation_and_historical_decisions() -> None:
-    roadmap = (ROOT / "docs/roadmap/README.md").read_text()
+    roadmap = (ROOT / "engineering/roadmap/README.md").read_text()
     check_installation_route(roadmap)
     assert "## Current decisions" not in roadmap
     history = roadmap.split("## Historical decisions for 1.0\n", 1)[1].split("\n## ", 1)[0]
@@ -206,7 +209,7 @@ def test_current_installation_and_historical_decisions() -> None:
 )
 def test_retired_installation_link_is_rejected(retired: str) -> None:
     """Even a valid local policy link is the wrong destination for installation."""
-    roadmap = (ROOT / "docs/roadmap/README.md").read_text()
+    roadmap = (ROOT / "engineering/roadmap/README.md").read_text()
     check_installation_route(roadmap)
     before, section = roadmap.split("## Current installation\n")
     changed = re.sub(r"\]\([^)]+\)", f"]({retired})", section, count=1)
@@ -361,18 +364,18 @@ def test_real_publication_record() -> None:
 )
 def test_extra_active_installation_links_are_rejected(extra: str) -> None:
     """A second link must not evade the inline check through alternate markup."""
-    page = (ROOT / "docs/roadmap/README.md").read_text()
+    page = (ROOT / "engineering/roadmap/README.md").read_text()
     with pytest.raises(AssertionError, match="designated stable guide"):
         check_installation_route(page.replace("Follow the guide", extra + "\nFollow the guide"))
 
 
 def test_roadmap_links_only_to_available_release_downloads() -> None:
     """Keep historical evidence readable after earlier GitHub downloads retire."""
-    roadmap = ROOT / "docs/roadmap"
+    roadmap = ROOT / "engineering/roadmap"
     release_url = "https://github.com/Jon-275/ml-framework/releases/tag/"
     linked = {
         url
-        for page in roadmap.rglob("*.md")
+        for page in [*roadmap.rglob("*.md"), *(ROOT / "docs").rglob("*.md")]
         for url in re.findall(
             r"https://github\.com/Jon-275/ml-framework/releases/tag/v[\d.]+", page.read_text()
         )

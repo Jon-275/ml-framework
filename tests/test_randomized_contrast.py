@@ -10,7 +10,7 @@ import pytest
 from ml_framework import assessment
 from pydantic import ValidationError
 
-GUIDE = Path(__file__).resolve().parents[1] / "docs/roadmap/experiments.md"
+GUIDE = Path(__file__).resolve().parents[1] / "engineering/roadmap/experiments.md"
 UNITS = "ABCDEFGH"
 type Observation = tuple[str, int, int]
 

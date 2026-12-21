@@ -1,4 +1,4 @@
-"""Run the X03b synthetic screen registered in docs/roadmap/inference.md."""
+"""Run the X03b synthetic screen registered in engineering/roadmap/inference.md."""
 
 import math
 import sys

@@ -3,13 +3,13 @@
 The [next-generation roadmap](next-generation/README.md) tracks the 57 tasks
 from the [integrity fixes](releases/1.1.1.md) through [scoring](releases/1.2.0.md),
 [runtime recovery](releases/1.3.0.md) and [territory planning](../allocation.md).
-See the [release history](releases/stable.md#verified-releases) for downloads
+See the [release history](releases/stable.md#verified-releases) for source revisions
 and the [implementation review](next-generation/implementation.md) for local evidence.
 The [enhancement roadmap](enhancements/README.md) records the 1.1 work.
 
 ## Current installation
 
-[Install and verify ML Framework 1.4.0](releases/stable.md).
+[Install and verify ML Framework 1.4.0](../../docs/install.md).
 Follow the guide to verify the downloads and install all five packages together.
 
 ## Original 1.0 plan
@@ -145,7 +145,7 @@ M20, M23 and M24 assess E7 readiness. Enabling a managed service requires a sepa
 ## What every change must include
 
 Use the [organization and clarity skill](../../.agents/skills/repo-clarity/SKILL.md) during
-design and review. Start with the [package map](../../README.md#repository-guide).
+design and review. Start with the [package map](../README.md#repository-guide).
 
 - Before coding, identify the owner, affected callers and behavior to preserve.
 - Capture existing behavior before a refactor. For a fix, reproduce the failure first.

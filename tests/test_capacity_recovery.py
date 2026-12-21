@@ -52,7 +52,7 @@ def test_recorded_recovery_has_no_lost_generation() -> None:
 
     from examples.capacity_summary import recovery_summary
 
-    root = Path(__file__).resolve().parents[1] / "docs/roadmap"
+    root = Path(__file__).resolve().parents[1] / "engineering/roadmap"
     guide = (root / "storage.md").read_text()
     editions = []
     for filename in ("recovery.csv", "recovery-corrected.csv", "recovery-final.csv"):

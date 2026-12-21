@@ -224,7 +224,7 @@ def test_local_support_decision() -> None:
     """Keep stable acceptance evidence separate from publishing a release."""
     import csv
 
-    docs = ROOT / "docs/roadmap"
+    docs = ROOT / "engineering/roadmap"
     with (docs / "tasks.csv").open() as source:
         task = next(t for t in csv.DictReader(source) if t["id"] == "M28d")
     assert task["status"] == "Done" and not task["hold"]

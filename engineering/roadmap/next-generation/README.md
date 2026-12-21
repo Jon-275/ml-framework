@@ -4,8 +4,8 @@
 [rehearse territory and account planning](../../allocation.md) from the
 matching source. The [implementation review](implementation.md) records
 the four local builds and the [release history](../releases/stable.md#verified-releases)
-links to their publications. Consumer adoption and live ownership changes
-need separate decisions.
+links to their source revisions and verification records.
+Consumer adoption and live ownership changes need separate decisions.
 
 Read the [original reproductions](findings.md) before migrating. Reconcile
 historical keys, forecasts, temporal inputs and decision evidence. Keep affected

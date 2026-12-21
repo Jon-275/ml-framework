@@ -15,7 +15,7 @@ from ml_contracts import HistoryRecipe
 from ml_framework.assessment import compare, example, inspect_report
 from ml_framework.history import Fact, Query, build_history, build_recipe_history
 
-GUIDE = Path(__file__).resolve().parents[1] / "docs/onboarding.md"
+GUIDE = Path(__file__).resolve().parents[1] / "docs/lab.md"
 ASSESSMENT = "eca989ae037fd44be17a0d73303b9ceb09d41d6003d2e1fe3ddbd644ec35e482"
 PREPARATION = "36d7e58cff952973df1fcddeea8661e3dc0251083ae191d822b8ce75c33a075c"
 
@@ -28,7 +28,7 @@ class ReviewedGuide(unittest.TestCase):
         blocks = re.findall(r"^```sh\n(.*?)^```$", GUIDE.read_text(), re.MULTILINE | re.DOTALL)
         self.assertEqual(
             hashlib.sha256("\0".join(blocks).encode()).hexdigest(),
-            "18509d32f2af800655d6f006ce31cfcb597f135569a3d8a529ed072a23933c5d",
+            "fd8135f42a913e057bb5e6403a0dc9dfd21ecfdbfbe5244ae60b8c00f22c31c4",
             "Onboarding commands changed. Verify each example on both clean builds.",
         )
 

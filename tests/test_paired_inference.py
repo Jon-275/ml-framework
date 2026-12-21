@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-GUIDE = Path(__file__).resolve().parents[1] / "docs/roadmap/inference.md"
+GUIDE = Path(__file__).resolve().parents[1] / "engineering/roadmap/inference.md"
 
 
 @pytest.mark.parametrize(

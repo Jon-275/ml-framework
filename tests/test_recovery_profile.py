@@ -77,7 +77,7 @@ def test_recorded_trials() -> None:
     import math
     from statistics import quantiles
 
-    with (Path(__file__).parents[1] / "docs/roadmap/recovery.csv").open() as handle:
+    with (Path(__file__).parents[1] / "engineering/roadmap/recovery.csv").open() as handle:
         reader = csv.DictReader(handle)
         assert reader.fieldnames == list(r.COLUMNS)
         runs = list(reader)
@@ -113,7 +113,8 @@ def test_recorded_trials() -> None:
                 f"{p95('wait_ms'):.1f} | {p95('restore_ms'):.1f} |"
             )
             assert (
-                expected in (Path(__file__).parents[1] / "docs/roadmap/reliability.md").read_text()
+                expected
+                in (Path(__file__).parents[1] / "engineering/roadmap/reliability.md").read_text()
             )
 
 

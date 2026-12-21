@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-PLAN = Path("docs/roadmap/next-generation")
+PLAN = Path("engineering/roadmap/next-generation")
 
 
 def view(root: Path, *args: str) -> subprocess.CompletedProcess[str]:

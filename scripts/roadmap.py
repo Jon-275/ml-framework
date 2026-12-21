@@ -8,7 +8,7 @@ from datetime import date
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1] / "docs/roadmap"
+ROOT = Path(__file__).resolve().parents[1] / "engineering/roadmap"
 VERSIONS = ["0.1.2", *(f"0.{i}.0" for i in range(2, 10)), "1.0.0"]
 Row = dict[str, str]
 
