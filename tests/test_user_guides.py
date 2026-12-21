@@ -22,12 +22,16 @@ def historical_reference(text: str) -> bool:
         text,
     ):
         return True
-    versions = re.findall(
-        r"(?i)(?:\b(?:ml framework|release|version)\s+v?|\bv|\bml_\w+-)"
-        r"(\d+\.\d+(?:\.\d+)?)\b",
+    # Match complete tags before short version labels so a prerelease cannot
+    # be mistaken for the current major and minor version.
+    tags = re.findall(
+        r"(?i)\bv?(\d+\.\d+\.\d+(?:[.-]?(?:alpha|beta|rc|dev|post|a|b)\.?\d+)?)",
         text,
     )
-    return any(version not in {VERSION, VERSION.rsplit(".", 1)[0]} for version in versions)
+    labels = re.findall(r"(?i)\b(?:v|(?:ml framework|release|version)\s+)(\d+\.\d+)\b", text)
+    return any(tag != VERSION for tag in tags) or any(
+        label != VERSION.rsplit(".", 1)[0] for label in labels
+    )
 
 
 def check_page(page: Path, root: Path) -> set[Path]:
@@ -35,9 +39,8 @@ def check_page(page: Path, root: Path) -> set[Path]:
     assert page.resolve().is_relative_to(root), page
     text = page.read_text()
     assert not historical_reference(page.name + "\n" + text), page
-    if page.parent == GUIDE or page == ROOT / "README.md":
+    if page.is_relative_to(GUIDE) or page == ROOT / "README.md":
         assert "engineering/" not in text
-        assert all(v == VERSION for v in re.findall(r"(?i)\bv?(\d+\.\d+\.\d+)\b", text))
     targets = set()
     for link in re.findall(r"\]\(([^)]+)\)|^\[[^\]]+\]:\s*(\S+)", text, re.M):
         url = link[0] or link[1]
@@ -62,6 +65,10 @@ def check_page(page: Path, root: Path) -> set[Path]:
         "[files](https://github.com/Jon-275/ml-framework/releases/download/v1.3.0/SHA256SUMS)",
         "# Implementation plan",
         "Prior versions",
+        "# 1.3.0\nThis release added recovery checks.",
+        "ml-framework==1.2.0",
+        "gh release download v1.4.0rc1 -R Jon-275/ml-framework",
+        "https://github.com/Jon-275/ml-framework/releases/tag/v1.4.0-rc.1",
         "ML Framework v1.2",
         "Release 1.3",
         "[broken](#missing)",
