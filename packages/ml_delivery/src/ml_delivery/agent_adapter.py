@@ -157,6 +157,25 @@ def _live(broker: Broker, grant: Grant) -> float:
     return min(60.0, seconds)
 
 
+def approval_reference(grant: Grant) -> str:
+    """Identify the exact approved action without persisting a capability or a person."""
+    return sha256(
+        _encode(
+            [
+                str(grant.project),
+                str(grant.workspace),
+                str(grant.executable),
+                grant.reader,
+                grant.purpose,
+                grant.request_digest,
+                grant.config_id,
+                grant.source,
+                grant.source_digest,
+            ]
+        )
+    ).hexdigest()
+
+
 def _alias(value: object) -> str:
     """Allow only one simple local configuration filename."""
     if isinstance(value, str) and re.fullmatch(
@@ -222,6 +241,8 @@ def _bind(
     ):
         raise PermissionError
     argv = [str(grant.executable), "--workspace", str(grant.workspace), "workflow", "--json", op]
+    if op == "submit":
+        argv[-1:] = ["--grant-ref", approval_reference(grant), op]
     if op in _CONTROL:
         if grant.source is not None or grant.source_digest is not None:
             raise PermissionError

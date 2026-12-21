@@ -72,7 +72,7 @@ def test_s03(project: Path, host: str) -> None:
     status, _ = call(project, "ml-run", "status", request_id="b1")
     assert status["job_id"] == job and status["state"] == "queued"
     session = Workflow.open(workspace=str(project / "unused"))
-    finished = session.worker(once=True).require_success()
+    finished = session.worker(once=True, broker=broker).require_success()
     assert finished.job_id == job and finished.decision
     run = finished.require_run_id()
     before = snapshot(project)

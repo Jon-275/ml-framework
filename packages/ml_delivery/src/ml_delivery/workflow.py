@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 from html import escape
@@ -17,6 +18,8 @@ from .workflow_spec import RunSpec, resolve
 
 if TYPE_CHECKING:
     from ml_adapters.workflow_ledger import RequestReceipt
+
+    from .agent_adapter import Broker
 
 
 class ProviderUnavailable(ValueError):
@@ -279,11 +282,11 @@ class Session:
 
         return change(self.workspace, request_id, "retry", run_id)
 
-    def worker(self, *, once: bool = False) -> Receipt:
+    def worker(self, *, once: bool = False, broker: Broker | None = None) -> Receipt:
         """Run in an independent operator process. Once processes at most one request."""
         from .workflow_jobs import worker
 
-        return worker(self.workspace, once=once)
+        return worker(self.workspace, once=once, broker=broker)
 
     def verify(self, *, run_id: str) -> Receipt:
         """Reconcile persisted objects and presentation before exposing results."""
@@ -506,17 +509,23 @@ class Workflow:
 class BaseRun:
     """Closed execution order shared by the caller and the local worker."""
 
-    def execute(self, workspace: Path, claim: RequestReceipt) -> Receipt:
+    def execute(
+        self, workspace: Path, claim: RequestReceipt, *, guard: Callable[[], None] | None = None
+    ) -> Receipt:
         """Reopen frozen data, commit analysis once, then publish a separate report."""
         from .workflow_execution import complete, publish_result, stop
         from .workflow_jobs import SearchStopped, supervise
 
         try:
-            inventory = supervise(workspace, claim)
+            inventory = supervise(workspace, claim, guard=guard)
+            if guard:
+                guard()
             finished = complete(workspace, claim, inventory)
         except Exception as exc:
             stopped = stop(workspace, claim, exc.digest if isinstance(exc, SearchStopped) else None)
             if stopped is not None:
                 return stopped
             raise
+        if guard:
+            guard()
         return publish_result(workspace, finished)

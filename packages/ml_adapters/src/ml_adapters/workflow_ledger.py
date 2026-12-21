@@ -660,3 +660,23 @@ def _reserved(db: sqlite3.Connection, workspace: str, name: str) -> bool:
         ).fetchone()
         is not None
     )
+
+
+def reject_pending(root: Path, queued: RequestReceipt, *, authorize: Authorize) -> RequestReceipt:
+    """Close a damaged submission under the queue fence without reading model data."""
+    with _write(root, create=False) as db:
+        _fence(db, queued, authorize)
+        now = _now()
+        if queued.state != "queued" or now < queued.updated_at:
+            raise StaleClaim("invalid pending submission")
+        row = queued.model_copy(
+            update=dict(
+                state="failed",
+                error="EXECUTION_FAILED",
+                updated_at=now,
+                run_id=queued.run_id or "r-" + uuid4().hex,
+                attempt_id="a-" + uuid4().hex,
+                lease_until=now,
+            )
+        )
+        return _append(db, row, authorize)

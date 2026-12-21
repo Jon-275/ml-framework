@@ -17,6 +17,7 @@ from ml_adapters import control
 from ml_adapters.workflow_ledger import ExecutionInventory, RequestReceipt, StaleClaim
 from ml_contracts.base import ContractBase, Digest
 from ml_contracts.workflow import FitModel, Pair, RequestBinding, SavedModel, WorkflowSpec
+from pydantic import Field
 
 from .model_io import _directory, _identity, bind_ports
 from .workflow import BaseRun, ExecutionReceipt, Receipt, Workflow, _payload
@@ -34,6 +35,7 @@ class FrozenInputs(ContractBase):
     source: Digest
     watermark: Digest
     counts: dict[str, int]
+    approval: Digest | None = Field(default=None, exclude_if=lambda x: x is None)
 
 
 class Outputs(ContractBase):
@@ -234,7 +236,13 @@ def _binding(
     )
 
 
-def start(workflow: Workflow, request_id: str, operation: Literal["run", "submit"]) -> Receipt:
+def start(
+    workflow: Workflow,
+    request_id: str,
+    operation: Literal["run", "submit"],
+    *,
+    approval: str | None = None,
+) -> Receipt:
     """Inspect before writing. Frozen objects have no authority until ledger acceptance."""
     path = workflow._session.workspace
     design = workflow._design
@@ -245,6 +253,10 @@ def start(workflow: Workflow, request_id: str, operation: Literal["run", "submit
             raise ValueError("incompatible model task")
     source = workflow._inputs.read(spec.data.source, "data")
     snapshot = _inspect(design, source)
+    if approval is not None:
+        if operation != "submit":
+            raise ValueError("unexpected approval reference")
+        snapshot = FrozenInputs.model_validate(snapshot.model_copy(update={"approval": approval}))
     return _accept(path, design, source, snapshot, request_id, operation)
 
 
@@ -336,7 +348,7 @@ def frozen(workspace: Path, claim: RequestReceipt) -> Prepared:
         or (
             _paired_snapshot(design, source)
             if binding.operation == "compare"
-            else _inspect(design, source)
+            else _inspect(design, source).model_copy(update={"approval": saved.approval})
         )
         != saved
     ):

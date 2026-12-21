@@ -65,3 +65,14 @@ Confirm `stopped`, the effective UTC time, last accepted occurrence and skipped
 count. Repeating the same stop after losing the response returns the same record.
 Already accepted jobs keep their links and can still run. To cancel one, use
 `workflow cancel --job-id "$job" --request-id cancel03` in its workspace.
+
+## Keep chat submissions separate
+
+A job submitted by a restricted broker keeps an opaque reference to the grant.
+An ordinary CLI worker cannot claim it. The operator must run a worker with
+the approved broker, for example `session.worker(once=True, broker=broker)`.
+The broker must still authorize the original project, source, configuration,
+request, audience and purpose at pickup and through execution. If authorization
+has expired or been withdrawn, the worker refuses the fit. Inspect the job and
+explicitly cancel it if it should no longer be queued. Never resubmit a brokered
+job from the CLI to get around a denied grant.

@@ -20,6 +20,7 @@ def add_workflow(sub: argparse._SubParsersAction[EnvelopeArgumentParser]) -> Non
     """Add a namespace without changing existing command signatures."""
     parser = sub.add_parser("workflow", help="design and check one workflow")
     parser.add_argument("--json", action="store_true", help="return workflow/response-1")
+    parser.add_argument("--grant-ref", help=argparse.SUPPRESS)
     verbs = parser.add_subparsers(dest="operation", required=True)
     for name, help_text in (
         ("validate", "validate settings without reading data"),
@@ -119,7 +120,9 @@ def _call(args: argparse.Namespace) -> Receipt:
     if args.operation == "schedule":
         return workflow.schedule(request_id=args.request_id)
     if args.operation == "submit":
-        return workflow.submit(request_id=args.request_id)
+        from .workflow_execution import start
+
+        return start(workflow, args.request_id, "submit", approval=args.grant_ref)
     if args.operation == "run":
         return workflow.run(request_id=args.request_id).require_success()
     if args.operation == "validate":

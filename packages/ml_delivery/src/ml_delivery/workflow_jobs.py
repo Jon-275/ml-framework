@@ -6,11 +6,12 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from time import monotonic, sleep
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 from uuid import uuid4
 
 from ml_adapters import control
@@ -30,6 +31,9 @@ from .workflow_execution import (
     progress,
 )
 from .workflow_spec import resolve
+
+if TYPE_CHECKING:
+    from .agent_adapter import Broker
 
 
 def _budget(root: Path, row: ledger.RequestReceipt) -> ExecutionBudget:
@@ -80,7 +84,35 @@ def wait(root: Path, job_id: str, timeout: int) -> Receipt:
         sleep(min(0.1, remaining))
 
 
-def claim(root: Path) -> Receipt:
+def _guard(
+    root: Path, row: ledger.RequestReceipt, broker: Broker | None
+) -> Callable[[], None] | None:
+    """A brokered approval must survive disconnect and remain live through commit."""
+    b = row.binding
+    io = _ports(root, b.workspace)
+    snapshot = FrozenInputs.model_validate_json(io.read("inventory.json", b.snapshot))
+    if snapshot.approval is None:
+        return None
+    from .agent_adapter import _live, approval_reference
+
+    def confirm() -> None:
+        """Never substitute ambient operator access for a missing broker approval."""
+        grant = broker.current() if broker else None
+        if (
+            not broker
+            or not grant
+            or grant.workspace != root
+            or grant.source_digest != b.source
+            or grant.config_id != b.config
+            or approval_reference(grant) != snapshot.approval
+        ):
+            raise PermissionError("current queue approval required")
+        _live(broker, grant)
+
+    return confirm
+
+
+def claim(root: Path, *, broker: Broker | None = None) -> Receipt:
     """Take the shared job lock before reconciliation, claim and execution."""
     key = _key(root)
     with control.model_job_lock(root):
@@ -93,26 +125,33 @@ def claim(root: Path) -> Receipt:
             with control.coordinator_lock(root / "workflow-data" / "fit"):
                 stopped = ledger.reconcile(root, row, authorize=lambda b: b == row.binding)
             return progress(stopped, "worker", root)
-        budget = _budget(root, row)
+        try:
+            guard = _guard(root, row, broker)
+            budget = _budget(root, row)
+        except (ValueError, FileNotFoundError, LookupError):
+            failed = ledger.reject_pending(root, row, authorize=lambda b: b == row.binding)
+            return progress(failed, "worker", root)
+        if guard:
+            guard()
         lease = datetime.now(UTC) + timedelta(seconds=budget.max_seconds)
         running = ledger.claim_request(
             root, row, "o-" + uuid4().hex, lease, authorize=lambda b: b == row.binding
         )
-        return replace(BaseRun().execute(root, running), operation="worker")
+        return replace(BaseRun().execute(root, running, guard=guard), operation="worker")
 
 
-def worker(root: Path, *, once: bool) -> Receipt:
+def worker(root: Path, *, once: bool, broker: Broker | None = None) -> Receipt:
     """Process one request, or remain in the dedicated operator process."""
     from .workflow_schedule import tick
 
     session = Session(root)
     if once:
         tick(session)
-        return claim(root)
+        return claim(root, broker=broker)
     while True:
         try:
             tick(session)
-            claim(root)
+            claim(root, broker=broker)
         except (FileNotFoundError, LookupError, control.LockBusyError):
             sleep(1)
 
@@ -147,11 +186,15 @@ class SearchStopped(ValueError):
         self.digest = digest
 
 
-def supervise(root: Path, claimed: ledger.RequestReceipt) -> ledger.ExecutionInventory:
+def supervise(
+    root: Path, claimed: ledger.RequestReceipt, *, guard: Callable[[], None] | None = None
+) -> ledger.ExecutionInventory:
     """Stage under bounded time and sampled resident memory. Do not trust a child exit alone."""
     if not claimed.lease_until or not claimed.attempt_id:
         raise ValueError("missing execution lease")
     deadline = monotonic() + (claimed.lease_until - datetime.now(UTC)).total_seconds()
+    if guard:
+        guard()
     limit = _budget(root, claimed).memory_mib * 1024**2
     _check_time(claimed, deadline)
     env = {
@@ -185,6 +228,8 @@ def supervise(root: Path, claimed: ledger.RequestReceipt) -> ledger.ExecutionInv
     ) as proc:
         try:
             while proc.poll() is None:
+                if guard:
+                    guard()
                 _check_time(claimed, deadline)
                 if current(root, job_id=claimed.job_id) != claimed:
                     raise ledger.StaleClaim("execution cancelled")
