@@ -132,7 +132,9 @@ class Receipt:
             or self.evidence_status != "verified"
         ):
             raise ValueError("execution has no verified result")
-        current = Session(self._workspace).verify(run_id=self.require_run_id())
+        session = Session(self._workspace)
+        check = session.inspect if self.operation in ("inspect", "report") else session.verify
+        current = check(run_id=self.require_run_id())
         for name in (
             "run_id",
             "config_id",
@@ -222,6 +224,30 @@ class Session:
         from .workflow_execution import lookup
 
         return lookup(self.workspace, "status", request_id=request_id, job_id=job_id, run_id=run_id)
+
+    def wait(self, *, job_id: str, timeout: int = 600) -> Receipt:
+        """Wait without consuming any work or extending its deadline."""
+        from .workflow_jobs import wait
+
+        return wait(self.workspace, job_id, timeout)
+
+    def cancel(self, *, job_id: str, request_id: str) -> Receipt:
+        """Acknowledge queued cancellation or request a safe precommit stop."""
+        from .workflow_jobs import change
+
+        return change(self.workspace, request_id, "cancel", job_id)
+
+    def retry(self, *, run_id: str, request_id: str) -> Receipt:
+        """Authorize another attempt within the original frozen execution budget."""
+        from .workflow_jobs import change
+
+        return change(self.workspace, request_id, "retry", run_id)
+
+    def worker(self, *, once: bool = False) -> Receipt:
+        """Run in an independent operator process. Once processes at most one request."""
+        from .workflow_jobs import worker
+
+        return worker(self.workspace, once=once)
 
     def verify(self, *, run_id: str) -> Receipt:
         """Reconcile persisted objects and presentation before exposing results."""
@@ -421,6 +447,12 @@ class Workflow:
             evidence_status="verified" if result.data_valid else "invalid",
         )
 
+    def submit(self, *, request_id: str) -> Receipt:
+        """Freeze and queue a request without implicitly launching a worker."""
+        from .workflow_execution import start
+
+        return start(self, request_id, "submit")
+
     def run(self, *, request_id: str) -> Receipt:
         """Run an approved local design once, replaying an identical request."""
         from .workflow_execution import start
@@ -434,13 +466,15 @@ class BaseRun:
 
     def execute(self, workspace: Path, claim: RequestReceipt) -> Receipt:
         """Reopen frozen data, commit analysis once, then publish a separate report."""
-        from .workflow_execution import analyze, complete, frozen, publish_result, stop
+        from .workflow_execution import complete, publish_result, stop
+        from .workflow_jobs import supervise
 
         try:
-            data = frozen(workspace, claim)
-            inventory = analyze(data, claim)
+            inventory = supervise(workspace, claim)
             finished = complete(workspace, claim, inventory)
         except Exception:
-            stop(workspace, claim)
+            stopped = stop(workspace, claim)
+            if stopped is not None:
+                return stopped
             raise
         return publish_result(workspace, finished)

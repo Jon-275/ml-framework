@@ -44,6 +44,7 @@ class Outputs(ContractBase):
     model: Digest
     predictions: Digest
     analysis: Digest
+    min_cell: int
 
 
 @dataclass(frozen=True)
@@ -88,12 +89,13 @@ def _prepare(workspace: Path) -> None:
             pass
 
 
-def _ports(workspace: Path, key: str, *, trusted: str | None = None) -> ModelIO:
+def _ports(workspace: Path, key: str, *, trusted: str | None = None, min_cell: int = 5) -> ModelIO:
     """Bind a fresh grant to this workspace and a known producer, if needed."""
     return bind_ports(
         workspace / "workflow-data",
         authorize=lambda: _key(workspace) == key,
         trusted_bundle=trusted,
+        min_cell=min_cell,
     )
 
 
@@ -264,6 +266,7 @@ def analyze(data: Prepared, claim: RequestReceipt) -> ExecutionInventory:
         run_id=claim.run_id,
         attempt_id=claim.attempt_id,
         model=model,
+        min_cell=data.spec.output.min_cell,
         predictions=predictions,
         analysis=analysis,
     )
@@ -285,7 +288,7 @@ def complete(path: Path, claim: RequestReceipt, inventory: ExecutionInventory) -
     )
 
 
-def stop(path: Path, claim: RequestReceipt) -> None:
+def stop(path: Path, claim: RequestReceipt) -> Receipt | None:
     """Record failure without superseding a concurrent or ambiguously committed outcome."""
     if _key(path) != claim.binding.workspace:
         raise ValueError("workspace changed")
@@ -294,7 +297,14 @@ def stop(path: Path, claim: RequestReceipt) -> None:
             path, claim, authorize=lambda b: b == claim.binding, failure="EXECUTION_FAILED"
         )
     except StaleClaim:
-        return
+        from ml_adapters.workflow_ledger import reconcile
+
+        row = current(path, job_id=claim.job_id)
+        if row.attempt_id == claim.attempt_id and row.state in ("cancelling", "running"):
+            finished = reconcile(path, row, authorize=lambda b: b == claim.binding)
+            if finished.state == "cancelled":
+                return progress(finished, "run", path)
+    return None
 
 
 def current(
@@ -360,7 +370,7 @@ def _inventory(path: Path, row: RequestReceipt) -> tuple[ModelIO, Outputs]:
     out = Outputs.model_validate_json(io.read("inventory.json", inv.digest_sha256))
     if (out.binding, out.run_id, out.attempt_id) != (inv.binding, inv.run_id, inv.attempt_id):
         raise ValueError("wrong execution inventory")
-    return io, out
+    return _ports(path, row.binding.workspace, min_cell=out.min_cell), out
 
 
 def _verify_inputs(path: Path, row: RequestReceipt, out: Outputs) -> None:
@@ -408,11 +418,12 @@ def lookup(
         if op not in ("status", "run", "worker", "wait"):
             raise ValueError("verified presentation unavailable") from None
         return progress(row, op, path, output_failed=True)
-    counts = {k: getattr(record.data, k) for k in ("train", "validation", "audit", "purged")}
+    projection = io.projection(out.analysis, run_id=out.run_id)
+    counts = {k: projection["data"][k] for k in ("train", "validation", "audit", "purged")}
     return ExecutionReceipt(
         op,
         row.binding.config,
-        record.decision.action,
+        projection["decision"]["action"],
         _payload(
             split_counts=counts,
             locators=["workflow-data/" + loc for loc in presentation.locators],
@@ -433,7 +444,7 @@ def lookup(
         report_id=presentation.report_id,
         artifact_id=out.model,
         evidence_status="verified",
-        decision=record.decision.model_dump(mode="json"),
+        decision=projection["decision"],
         _workspace=path,
     )
 

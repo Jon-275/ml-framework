@@ -112,3 +112,44 @@ def test_job(tmp_path: Path) -> None:
         with pytest.raises(ledger.StaleClaim):
             ledger.finish_request(tmp_path, claim, authorize=approved, failure="INTERRUPTED")
         assert ledger.reconcile(tmp_path, claim, authorize=approved).state == "failed"
+
+
+def test_disconnected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The client can disappear after acceptance. Run from frozen bytes, once."""
+    from ml_delivery import Workflow
+    from ml_delivery.intake_example import init_decision
+
+    init_decision(tmp_path / "demo", rows=1500)
+    monkeypatch.chdir(tmp_path / "demo")
+    design = Workflow.draft(template="renewal", workspace="jobs")
+    accepted = design.submit(request_id="batch01")
+    job = accepted.require_job_id()
+    assert design.submit(request_id="batch01").require_job_id() == job
+    session = Workflow.open(workspace="jobs")
+    assert session.wait(job_id=job, timeout=0).timed_out
+    with pytest.raises(ValueError):
+        session.wait(job_id=job, timeout=0).require_success()
+    Path("example.csv").unlink()
+    done = session.worker(once=True).require_success()
+    assert done.job_id == job
+    assert session.wait(job_id=job, timeout=0).require_success().analysis_id == done.analysis_id
+    assert session.cancel(job_id=job, request_id="late").state == "succeeded"
+    assert session.status(request_id="batch01").require_run_id() == done.require_run_id()
+
+
+def test_cancel_before_pickup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An acknowledged cancellation leaves no claim or candidate artifact."""
+    from ml_delivery import Workflow
+    from ml_delivery.intake_example import init_decision
+
+    init_decision(tmp_path / "demo", rows=1500)
+    monkeypatch.chdir(tmp_path / "demo")
+    job = (
+        Workflow.draft(template="renewal", workspace="jobs").submit(request_id="b").require_job_id()
+    )
+    session = Workflow.open(workspace="jobs")
+    for _ in range(2):
+        assert session.cancel(job_id=job, request_id="stop").state == "cancelled"
+    assert session.status(request_id="stop").run_id is None
+    with pytest.raises(LookupError):
+        session.worker(once=True)

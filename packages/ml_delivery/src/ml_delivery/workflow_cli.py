@@ -29,10 +29,19 @@ def add_workflow(sub: argparse._SubParsersAction[EnvelopeArgumentParser]) -> Non
         cmd.add_argument("path", help="local YAML or JSON file")
         if name == "preview":
             cmd.add_argument("--against", help="a saved design name in the same directory")
-    for verb in ("run",):
+    for verb in ("run", "submit"):
         cmd = verbs.add_parser(verb, help="execute a fixed local renewal design")
         cmd.add_argument("path")
         cmd.add_argument("--request-id", required=True)
+    worker = verbs.add_parser("worker", help="serve the local queue until stopped")
+    worker.add_argument("--once", action="store_true")
+    for verb in ("wait", "cancel", "retry"):
+        cmd = verbs.add_parser(verb)
+        cmd.add_argument("--run-id" if verb == "retry" else "--job-id", required=True)
+        if verb == "wait":
+            cmd.add_argument("--timeout", type=int, default=600)
+        else:
+            cmd.add_argument("--request-id", required=True)
     status = verbs.add_parser("status", help="reopen one accepted request")
     match = status.add_mutually_exclusive_group(required=True)
     for flag in ("--request-id", "--job-id", "--run-id"):
@@ -59,6 +68,14 @@ def _call(args: argparse.Namespace) -> Receipt:
     """Execute exactly the selected operation through the same Python interface."""
     workspace = str(args.workspace)
     session = Workflow.open(workspace=workspace)
+    if args.operation == "wait":
+        return session.wait(job_id=args.job_id, timeout=args.timeout)
+    if args.operation == "worker":
+        return session.worker(once=args.once)
+    if args.operation == "retry":
+        return session.retry(run_id=args.run_id, request_id=args.request_id)
+    if args.operation == "cancel":
+        return session.cancel(job_id=args.job_id, request_id=args.request_id)
     if args.operation == "status":
         return session.status(request_id=args.request_id, job_id=args.job_id, run_id=args.run_id)
     if args.operation == "verify":
@@ -76,6 +93,8 @@ def _call(args: argparse.Namespace) -> Receipt:
         saved = workflow.export(args.output, request_id=args.request_id)
         return replace(saved, operation="draft")
     workflow = Workflow.load(args.path, workspace=workspace)
+    if args.operation == "submit":
+        return workflow.submit(request_id=args.request_id)
     if args.operation == "run":
         return workflow.run(request_id=args.request_id).require_success()
     if args.operation == "validate":
