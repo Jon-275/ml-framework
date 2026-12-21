@@ -290,3 +290,18 @@ class AnalysisRecord(ContractBase):
             allow_nan=False,
             ensure_ascii=False,
         ).encode()
+
+
+class Measures(ContractBase):
+    """Private comparison inputs preserved until a policy has consumed the evidence."""
+
+    panel_digest: Digest
+    rule_digest: Digest
+    candidate_digest: Digest
+    reference_digest: Digest
+    config_id: Digest
+    metrics: Annotated[tuple[MetricRecord, ...], Field(min_length=1)]
+    train: Count
+    validation: Count
+    audit: Count
+    purged: Count

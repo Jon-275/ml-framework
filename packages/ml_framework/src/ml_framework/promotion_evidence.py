@@ -10,6 +10,7 @@ comparison always reaches the same decision.
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -26,7 +27,16 @@ from ml_contracts import (
     assess_candidate,
     canonical_digest,
 )
-from ml_contracts.base import Contract, Digest, NonEmpty, PositiveInt, distinct
+from ml_contracts.analysis import (
+    Count,
+    Measure,
+    Measures,
+    MetricRecord,
+    Support,
+    Uncertainty,
+    direction_for,
+)
+from ml_contracts.base import Contract, ContractBase, Digest, NonEmpty, PositiveInt, distinct
 from ml_contracts.promotion import (
     DEFAULT_ALPHA,
     DEFAULT_BOOTSTRAP_RESAMPLES,
@@ -34,6 +44,7 @@ from ml_contracts.promotion import (
     Metric,
 )
 from ml_contracts.timestamps import EvidenceTime
+from ml_contracts.workflow import Evaluation
 from numpy.typing import NDArray
 from pydantic import Field, JsonValue, model_validator
 
@@ -514,4 +525,268 @@ def review_forecast(
         legacy_status=decision.status,
         legacy_reason=decision.reason,
         blockers=tuple(blockers),
+    )
+
+
+class _Pair(ContractBase):
+    """One key, one prediction per method and only the permitted outcome."""
+
+    key: NonEmpty
+    unit: NonEmpty
+    partition: Literal["train", "validation", "audit"]
+    label: float | None
+    candidate: float
+    baseline: float
+
+
+class _Counts(ContractBase):
+    """All source dispositions for a fully accepted input."""
+
+    train: Count
+    validation: Count
+    audit: Count
+    purged: Count
+
+
+class _Panel(ContractBase):
+    """Delivery verifies the saved bytes against the frozen, ordered roster first."""
+
+    counts: _Counts
+    rows: tuple[_Pair, ...]
+
+    @model_validator(mode="after")
+    def check_roster(self) -> Self:
+        """Refuse incomplete panels or disclosure of sealed outcomes."""
+        distinct(tuple(row.key for row in self.rows), "prediction keys")
+        counts = self.counts
+        for part, size in (
+            ("train", counts.train),
+            ("validation", counts.validation),
+            ("audit", counts.audit),
+        ):
+            if sum(r.partition == part for r in self.rows) != size:
+                raise ValueError("unmatched prediction panel")
+        if not counts.validation or any(
+            (r.label is not None) != (r.partition == "validation")
+            or not r.key.strip()
+            or not r.unit.strip()
+            for r in self.rows
+        ):
+            raise ValueError("invalid evaluation scope")
+        return self
+
+
+def _unique_fields(items: list[tuple[str, JsonValue]]) -> dict[str, JsonValue]:
+    """Reject duplicate fields, even for individual keyed predictions."""
+    result = dict(items)
+    if len(result) != len(items):
+        raise ValueError("duplicate prediction field")
+    return result
+
+
+@dataclass(frozen=True)
+class _Validation:
+    """Aligned validation data and integer codes for complete histories."""
+
+    y: FloatArray
+    candidate: FloatArray
+    baseline: FloatArray
+    groups: NDArray[np.int64]
+    units: tuple[str, ...]
+    support: Support
+
+    def losses(self, values: FloatArray) -> FloatArray:
+        """Average absolute losses within each business before averaging businesses."""
+        totals = np.bincount(self.groups, weights=row_losses("mae", self.y, values))
+        return np.asarray(totals / np.bincount(self.groups), dtype=np.float64)
+
+
+def _aligned(panel: _Panel, rule: Evaluation) -> _Validation:
+    """Use first-seen units in frozen renewal order and sorted businesses for expenses."""
+    rows = [r for r in panel.rows if r.partition == "validation"]
+    units = tuple(dict.fromkeys(r.unit for r in rows))
+    events = None
+    if rule.primary == "mae":
+        if (rule.weight, rule.uncertainty, rule.baseline) != ("entity", "paired_order", "supplied"):
+            raise ValueError("unsupported loss design")
+        units = tuple(sorted(units))
+    elif rule.primary == "roc_auc":
+        if (rule.weight, rule.uncertainty, rule.baseline) != (
+            "row",
+            "paired_linear_capped",
+            "training_prevalence",
+        ):
+            raise ValueError("unsupported ranking design")
+        if any(
+            not 0 <= r.candidate <= 1 or not 0 <= r.baseline <= 1 or r.baseline != rows[0].baseline
+            for r in panel.rows
+        ):
+            raise ValueError("expected probabilities and a constant training rate")
+        if any(r.label not in (0, 1) for r in rows):
+            raise ValueError("expected binary outcomes")
+        events = min(len({r.unit for r in rows if r.label == label}) for label in (0, 1))
+    else:
+        raise ValueError("unsupported comparison")
+    mapping = {unit: i for i, unit in enumerate(units)}
+    return _Validation(
+        np.array([r.label for r in rows], dtype=np.float64),
+        np.array([r.candidate for r in rows], dtype=np.float64),
+        np.array([r.baseline for r in rows], dtype=np.float64),
+        np.array([mapping[r.unit] for r in rows], dtype=np.int64),
+        units,
+        Support(rows=len(rows), units=len(units), events=events, series=None, groups=1),
+    )
+
+
+def _paired_bound(
+    data: _Validation, rule: Evaluation, seed: int, point: float, losses: FloatArray | None
+) -> Uncertainty:
+    """Draw paired histories once, retaining multiplicities and counting undefined draws."""
+    if rule.alpha is None or not rule.bootstrap_resamples:
+        raise ValueError("missing inference settings")
+    units = len(data.units)
+    rng = np.random.Generator(np.random.PCG64(seed))
+    requested = rule.bootstrap_resamples
+    gains = np.empty(requested, dtype=np.float64)
+    if losses is None:
+        candidate = _ranking_statistic(rule.primary, data.y, data.candidate)
+        baseline = _ranking_statistic(rule.primary, data.y, data.baseline)
+    for i in range(requested):
+        draw = rng.integers(0, units, size=units)
+        if losses is None:
+            weights = np.bincount(draw, minlength=units)[data.groups]
+            gains[i] = candidate(weights) - baseline(weights)
+        else:
+            gains[i] = losses[draw].mean()
+    usable = int(np.isfinite(gains).sum())
+    lower = None
+    if losses is None:
+        method = "Paired percentile, linear, capped at gain"
+        if usable == requested:
+            lower = min(float(np.quantile(gains, rule.alpha, method="linear")), point)
+        else:
+            method += ". One-class draws omitted. Bound withheld."
+    else:
+        if usable != requested:
+            raise ValueError("nonfinite loss draw")
+        method = "Paired percentile, lower order statistic"
+        index = max(0, math.ceil(rule.alpha * requested) - 1)
+        lower = float(np.partition(gains, index)[index])
+    order = canonical_digest(list(data.units))
+    return Uncertainty(
+        method=method,
+        level=1 - rule.alpha,
+        lower=lower,
+        upper=None,
+        seed=str(seed),
+        resample=f"Whole {rule.independent_unit} histories, NumPy {np.__version__} "
+        f"PCG64, unit order {order}",
+        attempted=requested,
+        usable=usable,
+        omitted=requested - usable,
+    )
+
+
+def _measurement(
+    metric: Measure, data: _Validation, rule: Evaluation, seed: int, source: str
+) -> MetricRecord:
+    """Use the point estimate for both the saved gain and the inference cap."""
+    primary = metric == rule.primary
+    ranking = metric != "mae"
+    undefined = ranking and data.support.events == 0
+    uncertainty = Uncertainty(
+        method="Unavailable" if undefined else "Descriptive only",
+        level=None,
+        lower=None,
+        upper=None,
+        seed=None,
+        resample="No resampling",
+        attempted=0,
+        usable=0,
+        omitted=0,
+    )
+    candidate = baseline = gain = None
+    if not undefined:
+        losses = None
+        if ranking:
+            candidate = score(metric, data.y, data.candidate)
+            baseline = score(metric, data.y, data.baseline)
+            gain = candidate - baseline
+        else:
+            new = data.losses(data.candidate)
+            prior = data.losses(data.baseline)
+            losses = prior - new
+            candidate = float(new.mean())
+            baseline = float(prior.mean())
+            gain = baseline - candidate
+        if primary and len(data.units) > 1:
+            uncertainty = _paired_bound(data, rule, seed, gain, losses)
+    return MetricRecord(
+        id=metric,
+        scope=f"Validation only, {rule.weight} weighted",
+        source=source,
+        status="undefined" if undefined else "available",
+        reason="Only one class" if undefined else "Paired result",
+        unit="unitless" if ranking else "USD",
+        direction=direction_for(metric),
+        candidate=candidate,
+        baseline=baseline,
+        gain=gain,
+        minimum_gain=rule.minimum_improvement if primary else None,
+        support=data.support,
+        uncertainty=uncertainty,
+    )
+
+
+def evaluate(panel: bytes, rule: Evaluation, *, model_digest: str, config_id: str) -> Measures:
+    """Evaluate verified complete keyed predictions under a frozen workflow/1 rule.
+
+    The configuration binds cutoff, horizon, key columns and outcome vintage. The caller
+    must authenticate both methods and their joint roster before supplying bytes here.
+    """
+    rule = Evaluation.model_validate(rule)
+    if rule.direction != direction_for(rule.primary) or rule.secondary not in (
+        (),
+        ("average_precision",) if rule.primary == "roc_auc" else (),
+    ):
+        raise ValueError("unsupported metric settings")
+    decoded = json.loads(panel, object_pairs_hook=_unique_fields)
+    saved = _Panel.model_validate_json(json.dumps(decoded, allow_nan=False))
+    data = _aligned(saved, rule)
+    digest = canonical_digest(
+        {
+            "config": config_id,
+            "rows": [
+                [r.key, r.unit, r.label, r.candidate, r.baseline]
+                for r in saved.rows
+                if r.partition == "validation"
+            ],
+        }
+    )
+    reference = canonical_digest(
+        {
+            "model": model_digest,
+            "baseline": rule.baseline,
+            "predictions": [r.baseline for r in saved.rows],
+        }
+    )
+    seed = rule.seed
+    if seed == "evidence_digest":
+        seed = _seed({"panel": digest, "candidate": model_digest, "reference": reference})
+    if seed is None:
+        raise ValueError("missing comparison seed")
+    metrics = tuple(
+        _measurement(m, data, rule, seed, digest) for m in (rule.primary, *rule.secondary)
+    )
+    return Measures(
+        panel_digest=digest,
+        rule_digest=rule.digest(),
+        candidate_digest=model_digest,
+        reference_digest=reference,
+        config_id=config_id,
+        metrics=metrics,
+        train=saved.counts.train,
+        validation=saved.counts.validation,
+        audit=saved.counts.audit,
+        purged=saved.counts.purged,
     )
