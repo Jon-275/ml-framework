@@ -8,6 +8,7 @@ import re
 import sys
 from dataclasses import replace
 
+from ml_adapters.workflow_ledger import RequestConflict
 from ml_contracts.cli_convention import CLIError, EnvelopeArgumentParser
 
 from .model_io import DraftAccess, DraftConflict
@@ -113,6 +114,13 @@ def execute_workflow(args: argparse.Namespace) -> None:
         raise CLIError("REQUEST_INVALID", "Choose a short request ID.", field="request_id")
     try:
         result = _call(args)
+    except RequestConflict:
+        raise CLIError(
+            "CONFLICT",
+            "Check the original request or choose a different request ID.",
+            field="request_id",
+            request_id=request_id,
+        ) from None
     except DraftConflict:
         raise CLIError(
             "DRAFT_CONFLICT",

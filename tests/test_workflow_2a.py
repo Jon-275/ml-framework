@@ -153,3 +153,35 @@ def test_cancel_before_pickup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     assert session.status(request_id="stop").run_id is None
     with pytest.raises(LookupError):
         session.worker(once=True)
+
+
+def test_typed_conflict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The agent can identify conflicting jobs without parsing messages."""
+    from ml_delivery import Workflow
+    from ml_delivery.cli import main
+    from ml_delivery.intake_example import init_decision
+
+    init_decision(tmp_path / "project", rows=1500)
+    monkeypatch.chdir(tmp_path / "project")
+    design = Workflow.draft(template="renewal", workspace="jobs")
+    design.submit(request_id="batch")
+    design.edit(field="model.parameters.max_iter", value=400).export("new.yaml", request_id="save")
+    assert (
+        main(
+            [
+                "--workspace",
+                "jobs",
+                "workflow",
+                "--json",
+                "submit",
+                "new.yaml",
+                "--request-id",
+                "batch",
+            ]
+        )
+        == 2
+    )
+    captured = capsys.readouterr()
+    assert not captured.out and '"CONFLICT"' in captured.err and '"batch"' in captured.err
