@@ -22,7 +22,7 @@ from ml_contracts import (
     canonical_digest,
 )
 from ml_contracts.base import Digest, Identifier
-from ml_contracts.workflow import FitModel, Ridge
+from ml_contracts.workflow import Clusters, FitModel, Ridge
 from ml_framework.algorithm_catalog import Descriptor, resolve_plan
 from ml_framework.data import table_digest
 from ml_framework.promotion_evidence import entity_keys
@@ -275,4 +275,11 @@ def regression_plan(model: FitModel) -> Descriptor:
     """Resolve the fixed Ridge profile without opening a legacy execution."""
     if model.task != "regression" or not isinstance(model.parameters, Ridge):
         raise ValueError("expected a Ridge regression design")
+    return resolve_plan(model)
+
+
+def cluster_plan(model: FitModel) -> Descriptor:
+    """Resolve the trainable KMeans profile without legacy storage."""
+    if model.task != "clustering" or not isinstance(model.parameters, Clusters):
+        raise ValueError("expected a KMeans cluster design")
     return resolve_plan(model)

@@ -15,6 +15,7 @@ from ml_contracts.analysis import (
     AnalysisRecord,
     Decision,
     Dispositions,
+    Measure,
     Measures,
     MetricRecord,
     Module,
@@ -22,13 +23,14 @@ from ml_contracts.analysis import (
     Reproduction,
     Support,
     Uncertainty,
+    Verdict,
     direction_for,
 )
 from ml_contracts.csv_format import parse_cell, parse_csv
 from ml_contracts.data import ColumnSpec, SplitSpec
 from ml_contracts.features import FeatureSpec
 from ml_contracts.promotion import decide, workflow_seed
-from ml_contracts.workflow import Evaluation, FitModel, Partition, WorkflowSpec
+from ml_contracts.workflow import Clusters, Evaluation, FitModel, Partition, WorkflowSpec
 from ml_framework.algorithm_catalog import Descriptor
 from ml_framework.data import Member, Membership, partition, row_key
 from ml_framework.preprocessing import fit_fold
@@ -36,7 +38,7 @@ from ml_framework.promotion_evidence import FloatArray
 from ml_framework.threads import single_threaded
 
 from .intake import _instant
-from .tabular_runner import regression_plan
+from .tabular_runner import cluster_plan, regression_plan
 
 
 def _encode(value: object) -> bytes:
@@ -83,8 +85,18 @@ def _inputs(spec: WorkflowSpec, source: bytes) -> _Inputs:
         and spec.explanation.method == "none"
     ):
         raise ValueError("unsupported tabular workflow")
-    plan = regression_plan(model)
-    if not (
+    clustering = model.task == "clustering"
+    plan = cluster_plan(model) if clustering else regression_plan(model)
+    if clustering:
+        if not (
+            data.key == (data.entity,)
+            and split.strategy == "group"
+            and spec.purpose.horizon_hours == 0
+            and data.target is None
+            and len(rule.seeds) == len(set(rule.seeds))
+        ):
+            raise ValueError("expected one observation per site and distinct seeds")
+    elif not (
         data.key == (data.entity, data.time)
         and split.strategy == "temporal"
         and spec.purpose.horizon_hours > 0
@@ -108,7 +120,7 @@ def _inputs(spec: WorkflowSpec, source: bytes) -> _Inputs:
         ),
         features=tuple(f.column for f in features),
         split=SplitSpec(
-            strategy="temporal",
+            strategy="entity" if clustering else "temporal",
             validation_fraction=split.validation_fraction,
             test_fraction=split.audit_fraction,
             seed=split.seed,
@@ -174,6 +186,7 @@ def inspect_design(spec: WorkflowSpec, source: bytes) -> dict[str, int]:
 def _panel(data: _Inputs, candidate: FloatArray, baseline: FloatArray) -> bytes:
     """Emit one record per retained key. Only validation carries outcomes."""
     rows = []
+    cast = int if data.plan.model.task == "clustering" else float
     for member, site, new, old in zip(data.kept, data.sites, candidate, baseline, strict=True):
         rows.append(
             dict(
@@ -181,8 +194,8 @@ def _panel(data: _Inputs, candidate: FloatArray, baseline: FloatArray) -> bytes:
                 unit=site,
                 partition=member.stage,
                 label=data.labels.get(member.key) if member.stage == "validation" else None,
-                candidate=float(new),
-                baseline=float(old),
+                candidate=cast(new),
+                baseline=cast(old),
             )
         )
     return _encode(dict(counts=data.roster.counts, rows=rows))
@@ -198,6 +211,11 @@ def verify_panel(spec: WorkflowSpec, source: bytes, panel: bytes, counts: dict[s
             values = [row[name] for row in rows]
             if any(type(x) not in (int, float) or not math.isfinite(x) for x in values):
                 raise ValueError("invalid score")
+            params = data.plan.model.parameters
+            if isinstance(params, Clusters):
+                count = params.n_clusters if name == "candidate" else 2
+                if any(type(x) is not int or not 0 <= x < count for x in values):
+                    raise ValueError("invalid cluster assignment")
             methods.append(np.array(values))
         if counts != data.roster.counts or panel != _panel(data, methods[0], methods[1]):
             raise ValueError("unmatched observations")
@@ -314,6 +332,146 @@ def _regression(
     return tuple(metrics), decision, notes
 
 
+def cluster_decision(
+    spec: WorkflowSpec, units: int, gain: float | None, stability: float | None
+) -> Decision:
+    """Apply structural point and initialization gates with no inferential claim."""
+    rule = spec.evaluation
+    if not isinstance(rule, Evaluation) or rule.stability_min is None:
+        raise ValueError("missing stability rule")
+    blockers = []
+    if units < max(rule.min_rows, rule.min_units, spec.output.min_cell):
+        blockers.append("Validation support falls below the required minimum.")
+    if gain is None or not math.isfinite(gain):
+        blockers.append("Insufficient support for paired separation.")
+    if stability is None or not math.isfinite(stability) or stability < rule.stability_min:
+        blockers.append("Stability is unavailable or below the minimum.")
+    verdict: Verdict
+    if blockers:
+        verdict = "blocked"
+        summary = "The grouping lacks sufficient evidence for review."
+        action = "Review group sizes and initialization sensitivity."
+    elif gain is not None and gain > 0 and gain >= rule.minimum_improvement:
+        verdict = "eligible_for_review"
+        summary = "The grouping meets the separation and stability criteria."
+        action = "Review the grouping on independent sites and alternate scalings."
+    else:
+        verdict = "retain_baseline"
+        summary = "Separation did not improve enough."
+        action = "Keep the two-group comparison for further analysis."
+    return Decision(
+        question=spec.purpose.question,
+        owner=spec.purpose.reviewer,
+        verdict=verdict,
+        blockers=tuple(blockers),
+        summary=summary,
+        action=action,
+        criteria=f"Positive silhouette gain of at least {rule.minimum_improvement} and "
+        f"minimum aligned agreement of at least {rule.stability_min}.",
+        limitations="Internal geometry only. No business impact or statistical confidence claim.",
+    )
+
+
+def _clustering(
+    data: _Inputs, spec: WorkflowSpec, matrix: FloatArray, state: dict[str, object]
+) -> tuple[bytes, bytes, tuple[MetricRecord, ...], Decision, tuple[str, ...]]:
+    """Train on disjoint sites and restore each codebook before measuring shared anchors."""
+    from ml_framework.workflow_clusters import compare_seeds, describe, sensitivity, separation
+
+    train, valid = data.mask("train"), data.mask("validation")
+    rule = data.rule
+    params = data.plan.model.parameters
+    if not isinstance(params, Clusters) or len(train) < params.n_clusters:
+        raise ValueError("insufficient training sites")
+    k = params.n_clusters
+    codebooks = {}
+    for name, groups, seed in (
+        ("candidate", k, params.random_state),
+        ("baseline", 2, params.random_state),
+        *((str(seed), k, seed) for seed in rule.seeds),
+    ):
+        model = data.plan.build().set_params(n_clusters=groups, random_state=seed)
+        model.fit(matrix[train])
+        codebooks[name] = model
+    state["centers"] = {name: m.cluster_centers_.tolist() for name, m in codebooks.items()}
+    bundle = _encode(state)
+    saved = json.loads(bundle)
+    x = (data.frame[saved["features"]].to_numpy() - saved["center"]) / saved["scale"]
+    assigned = {}
+    for name, model in codebooks.items():
+        expected = model.predict(matrix)
+        model.cluster_centers_ = np.asarray(saved["centers"][name])
+        restored = model.predict(x).astype(np.int64)
+        if not np.array_equal(expected, restored):
+            raise ValueError("restored KMeans assignments differ")
+        assigned[name] = restored
+    panel = _panel(data, assigned["candidate"], assigned["baseline"])
+    minimum = max(rule.min_group_units, spec.output.min_cell)
+    new = separation(x[valid], assigned["candidate"][valid], k, minimum)
+    old = separation(x[valid], assigned["baseline"][valid], 2, minimum)
+    if new is None or old is None:
+        new = old = gain = None
+    else:
+        gain = new - old
+    stability, ari, notes = compare_seeds(
+        {seed: assigned[str(seed)][valid] for seed in rule.seeds}, k, minimum
+    )
+    anchors = assigned["candidate"][valid]
+    notes += describe(x[valid], anchors, k, minimum, data.dataset.features)
+    raw = data.frame.to_numpy()
+    unscaled = data.plan.build().fit(raw[train]).predict(raw[valid])
+    notes += (sensitivity(anchors, unscaled, k, minimum, "Refit without scaling"),)
+    for seed in rule.seeds:
+        indices = np.random.Generator(np.random.PCG64(seed)).choice(train, len(train))
+        labels = data.plan.build().fit(matrix[indices]).predict(matrix[valid])
+        notes += (
+            sensitivity(
+                anchors,
+                labels,
+                k,
+                minimum,
+                f"Training site bootstrap with fixed scaling and PCG64 seed {seed}",
+            ),
+        )
+    decision = cluster_decision(spec, len(valid), gain, stability)
+    metrics = []
+    name_id: Measure
+    for name_id, value, floor in (
+        ("silhouette", new, rule.minimum_improvement),
+        ("stability", stability, rule.stability_min),
+        ("adjusted_rand", ari, None),
+    ):
+        if name_id == "adjusted_rand" and name_id not in rule.secondary:
+            continue
+        paired = name_id == "silhouette"
+        metrics.append(
+            MetricRecord(
+                id=name_id,
+                scope="Validation sites" if paired else "Minimum across validation seed pairs",
+                source=sha256(panel if paired else bundle).hexdigest(),
+                status="available" if value is not None else "undefined",
+                reason="Insufficient support"
+                if value is None
+                else ("Paired result" if paired else "Descriptive only"),
+                unit="fraction" if name_id == "stability" else "unitless",
+                direction="maximize",
+                candidate=value,
+                baseline=old if paired else None,
+                gain=gain if paired else None,
+                minimum_gain=floor,
+                support=Support(
+                    rows=len(valid),
+                    units=len(valid),
+                    events=None,
+                    series=None,
+                    groups=k if value is not None else None,
+                ),
+                uncertainty=_descriptive(),
+            )
+        )
+    return bundle, panel, tuple(metrics), decision, notes
+
+
 def execute(
     spec: WorkflowSpec, source: bytes, *, run_id: str, config_id: str, runtime_digest: str
 ) -> tuple[bytes | None, bytes, AnalysisRecord]:
@@ -325,35 +483,45 @@ def execute(
     features = fit_fold(data.frame.iloc[train], data.dataset)
     matrix = np.asarray(features.transform(data.frame), dtype=float)
     scaler = features.pipeline.named_transformers_["numeric"]["scale"]
-    state = dict(
+    state: dict[str, object] = dict(
         descriptor=data.plan.fingerprint,
         features=list(data.dataset.features),
         center=scaler.mean_.tolist(),
         scale=scaler.scale_.tolist(),
     )
-    model = data.plan.build()
-    with single_threaded():
-        y = data.outcomes("train")
-        model.fit(matrix[train], y)
-        state.update(
-            weights=model.coef_.tolist(),
-            intercept=float(model.intercept_),
-            median=float(np.median(y)),
+    if data.plan.model.task == "clustering":
+        with single_threaded():
+            bundle, panel, metrics, decision, notes = _clustering(data, spec, matrix, state)
+        design = (
+            f"{spec.purpose.population}. Grouped holdout by site. KMeans with "
+            f"{data.plan.model.parameters.model_dump_json()} versus two groups. "
+            "Common Euclidean distances after training-only standardization."
         )
-        bundle = _encode(state)
-        saved = json.loads(bundle)
-        x = (data.frame[saved["features"]].to_numpy() - saved["center"]) / saved["scale"]
-        predicted = x @ np.array(saved["weights"]) + saved["intercept"]
-        if not np.array_equal(predicted, model.predict(matrix)):
-            raise ValueError("restored Ridge scores differ")
-        panel = _panel(data, predicted, np.full(len(x), saved["median"]))
-    model_id = sha256(bundle).hexdigest()
-    metrics, decision, notes = _regression(data, panel, model_id, spec)
-    design = (
-        f"{spec.purpose.population}. Forward validation by date. "
-        f"Ridge versus training median with {data.plan.model.parameters.model_dump_json()}. "
-        "Numeric inputs standardized on training data. Costs in USD."
-    )
+        model_id = sha256(bundle).hexdigest()
+    else:
+        model = data.plan.build()
+        with single_threaded():
+            y = data.outcomes("train")
+            model.fit(matrix[train], y)
+            state.update(
+                weights=model.coef_.tolist(),
+                intercept=float(model.intercept_),
+                median=float(np.median(y)),
+            )
+            bundle = _encode(state)
+            saved = json.loads(bundle)
+            x = (data.frame[saved["features"]].to_numpy() - saved["center"]) / saved["scale"]
+            predicted = x @ np.array(saved["weights"]) + saved["intercept"]
+            if not np.array_equal(predicted, model.predict(matrix)):
+                raise ValueError("restored Ridge scores differ")
+            panel = _panel(data, predicted, np.full(len(x), saved["median"]))
+        model_id = sha256(bundle).hexdigest()
+        metrics, decision, notes = _regression(data, panel, model_id, spec)
+        design = (
+            f"{spec.purpose.population}. Forward validation by date. "
+            f"Ridge versus training median with {data.plan.model.parameters.model_dump_json()}. "
+            "Numeric inputs standardized on training data. Costs in USD."
+        )
     counts = data.roster.counts
     source_id = sha256(source).hexdigest()
     identity = canonical_digest(
