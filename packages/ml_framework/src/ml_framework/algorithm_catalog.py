@@ -64,7 +64,10 @@ import json
 import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
+
+if TYPE_CHECKING:
+    from ml_contracts.workflow import FitModel
 
 from .estimator_factory import build_estimator as build_estimator
 from .estimator_factory import build_pipeline as build_pipeline
@@ -1116,6 +1119,101 @@ def _installed_version(distributions: tuple[str, ...]) -> str:
         if installed and installed.strip():
             return installed
     raise importlib.metadata.PackageNotFoundError(distributions[0])
+
+
+@dataclass(frozen=True)
+class Descriptor:
+    """A static workflow plan, including the requested alias and catalog defaults."""
+
+    model: FitModel
+    algorithm: str
+    estimator: str
+    parameters: tuple[tuple[str, int | float | str | bool | None], ...]
+    capabilities: tuple[str, ...]
+    readiness: Literal["ready", "missing", "version_mismatch"]
+    fingerprint: str
+
+    def build(self) -> Any:
+        """Recheck the pinned built-in identity before loading a tabular estimator."""
+        if self != resolve_plan(self.model) or self.model.task == "forecasting":
+            raise ValueError("changed descriptor or incompatible estimator task")
+        return build_estimator(self.algorithm, self.model.task, dict(self.parameters))
+
+
+def workflow_entry(
+    model: FitModel, *, inventory: tuple[Algorithm, ...] = ALGORITHMS
+) -> tuple[Algorithm, Task]:
+    """Check the built-in binding in memory, including during source inspection."""
+    from ml_contracts.workflow import ETS, Clusters, Forest, Logistic, Ridge
+
+    entry, task = resolve(model.algorithm, model.task)
+    claims = [
+        item
+        for item in inventory
+        if {entry.id, model.algorithm}.intersection((item.id, *item.aliases))
+    ]
+    if model.provider != "builtin" or entry not in ALGORITHMS or claims != [entry]:
+        raise ValueError("missing or conflicting built-in provider")
+    expected = {
+        Logistic: "logistic-regression",
+        Forest: "random-forest",
+        Ridge: "ridge",
+        Clusters: "kmeans",
+        ETS: "autoets",
+    }
+    if entry.id != expected[type(model.parameters)] or entry.library.lower() != model.library:
+        raise ValueError("parameter or library mismatch")
+    return entry, task
+
+
+def resolve_plan(
+    model: FitModel, *, inventory: tuple[Algorithm, ...] = ALGORITHMS, preview: bool = False
+) -> Descriptor:
+    """Resolve a reviewed built-in without importing providers or constructing a model.
+
+    Preview reports a missing or incompatible distribution. Execution refuses it.
+    Supplied inventory can restrict the reviewed names, never add trusted code.
+    """
+    from ml_contracts import canonical_digest
+    from ml_contracts.workflow import ETS, FitModel
+
+    model = FitModel.model_validate_json(model.model_dump_json())
+    entry, task = workflow_entry(model, inventory=inventory)
+    parameters = {} if isinstance(model.parameters, ETS) else defaults(entry.id, task)
+    parameters.update(model.parameters.model_dump(mode="json"))
+    capabilities = {
+        "classification": ("predict", "predict_proba"),
+        "regression": ("predict",),
+        "clustering": ("predict",),
+        "forecasting": ("forecast",),
+    }[task]
+    readiness: Literal["ready", "missing", "version_mismatch"]
+    try:
+        installed = library_version(entry.id)
+        readiness = "ready" if installed == model.implementation else "version_mismatch"
+    except importlib.metadata.PackageNotFoundError:
+        readiness = "missing"
+    if not preview and readiness != "ready":
+        raise ValueError("MISSING_DEPENDENCY: restore the declared estimator version")
+    estimator = entry.estimators[task]
+    fingerprint = canonical_digest(
+        {
+            "algorithm": entry.id,
+            "estimator": estimator,
+            "model": model.model_dump(mode="json"),
+            "parameters": parameters,
+            "capabilities": list(capabilities),
+        }
+    )
+    return Descriptor(
+        model,
+        entry.id,
+        estimator,
+        tuple(sorted(parameters.items())),
+        capabilities,
+        readiness,
+        fingerprint,
+    )
 
 
 def markdown_table() -> str:

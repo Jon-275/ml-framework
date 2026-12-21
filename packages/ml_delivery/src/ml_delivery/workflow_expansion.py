@@ -15,13 +15,11 @@ from ml_contracts.workflow import (
     Calibration,
     Evaluation,
     FitModel,
-    Forest,
     InputSpec,
-    Logistic,
     Partition,
     WorkflowSpec,
 )
-from ml_framework.algorithm_catalog import canonical_id
+from ml_framework.algorithm_catalog import workflow_entry
 
 from .intake import DecisionPackage, checked_decision
 
@@ -78,12 +76,9 @@ def _fields(data: InputSpec, split: Partition, days: int) -> FieldMapping:
 
 def _algorithm(model: FitModel) -> AlgorithmSpec:
     """Check built-in classification metadata and retain the caller's algorithm spelling."""
-    name = canonical_id(model.algorithm, model.task)
-    if not (
-        (name == "logistic-regression" and isinstance(model.parameters, Logistic))
-        or (name == "random-forest" and isinstance(model.parameters, Forest))
-    ):
-        raise ValueError("choose matching renewal estimator parameters")
+    _, task = workflow_entry(model)
+    if task != "classification":
+        raise ValueError("choose a renewal classifier")
     return AlgorithmSpec(
         algorithm_id=model.algorithm,
         implementation_version=model.implementation,

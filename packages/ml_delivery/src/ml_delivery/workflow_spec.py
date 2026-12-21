@@ -7,12 +7,11 @@ import math
 import re
 from dataclasses import dataclass
 from hashlib import sha256
-from importlib.metadata import PackageNotFoundError, version
 from typing import Any, Literal
 
 import yaml
 from ml_contracts import load_contract
-from ml_contracts.workflow import ETS, Clusters, FitModel, Forest, Logistic, Ridge, WorkflowSpec
+from ml_contracts.workflow import FitModel, WorkflowSpec
 from ml_framework import algorithm_catalog
 from yaml import events
 
@@ -235,32 +234,16 @@ def _seal(data: dict[str, Any], raw: bytes, source: Source, locations: Locations
     )
     leaves = _provenance(document, source, locations)
     if isinstance(model, FitModel):
-        entry, task = algorithm_catalog.resolve(model.algorithm, model.task)
-        expected = {
-            Logistic: "logistic-regression",
-            Forest: "random-forest",
-            Ridge: "ridge",
-            Clusters: "kmeans",
-            ETS: "autoets",
-        }
-        if entry.id != expected[type(model.parameters)] or entry.library.lower() != model.library:
-            raise ValueError("parameter or library mismatch")
-        algorithm = entry.id
-        if not isinstance(model.parameters, ETS):
-            parameters.update(algorithm_catalog.defaults(algorithm, task))
+        plan = algorithm_catalog.resolve_plan(model, preview=True)
+        algorithm = plan.algorithm
+        readiness = plan.readiness
+        parameters.update(plan.parameters)
         supplied = model.parameters.model_dump(mode="json")
         leaves += tuple(
             Leaf(f"model.parameters.{k}", "catalog", None, None, v, "default")
             for k, v in sorted(parameters.items())
             if k not in supplied
         )
-        parameters.update(supplied)
-        try:
-            readiness = (
-                "ready" if version(model.library) == model.implementation else "version_mismatch"
-            )
-        except PackageNotFoundError:
-            readiness = "missing"
     return RunSpec(
         canonical,
         spec.digest(),
