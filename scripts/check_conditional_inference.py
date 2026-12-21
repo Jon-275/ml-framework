@@ -1,4 +1,4 @@
-"""Run the X03b synthetic screen registered in engineering/roadmap/inference.md."""
+"""Check conditional inference on synthetic observations."""
 
 import math
 import sys

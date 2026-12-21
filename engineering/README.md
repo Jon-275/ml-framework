@@ -1,37 +1,72 @@
-# Engineering records
+# Engineering guide
 
-Use the [user guide](../docs/README.md) for current instructions.
-This directory preserves implementation history, test fixtures and the
-evidence behind [engineering decisions](roadmap/README.md). Historical
-instructions and figures describe the checkout at which they were recorded.
-Reproduce an experiment at the recorded commit using its matching environment.
-
-The original registers, call inventory and receipts still identify files by
-their recorded paths. To locate a record here, replace the leading `docs/`
-in a historical path with `engineering/`. Keep the original identifier
-when verifying a receipt. Tests check those identifiers independently.
+Start with the [renewal example](../README.md#try-a-renewal-model) to see the
+data, model and decision together. Use the [user guide](../docs/README.md)
+to choose a workflow.
 
 ## Repository guide
 
-| Component | Responsibility |
+| To change or inspect | Start here |
 | --- | --- |
-| [ml-contracts](../packages/ml_contracts/src/ml_contracts/) | Shared data types, schemas and validation |
-| [ml-framework](../packages/ml_framework/src/ml_framework/) | Data preparation, training, forecasts and evaluation |
-| [ml-adapters](../packages/ml_adapters/src/ml_adapters/) | Snapshots, storage and model files |
-| [ml-http](../packages/ml_http/src/ml_http/) | Requests, retries and timeouts |
-| [ml-delivery](../packages/ml_delivery/src/ml_delivery/) | Commands, jobs, scoring and activation |
+| Input schemas, model definitions and decision rules | [ml-contracts](../packages/ml_contracts/src/ml_contracts/) |
+| Feature preparation, fitting, scoring and statistical comparisons | [ml-framework](../packages/ml_framework/src/ml_framework/) |
+| Snapshots, model storage and data access | [ml-adapters](../packages/ml_adapters/src/ml_adapters/) |
+| HTTP requests, deadlines, retry limits and authentication | [ml-http](../packages/ml_http/src/ml_http/) |
+| Commands, scheduling, approvals and recovery | [ml-delivery](../packages/ml_delivery/src/ml_delivery/) |
 
-Keep business rules in the consuming application. See [examples](../examples/)
-and [configurations](../models/). Check [contracts](../packages/ml_contracts/tests/),
-[HTTP behavior](../packages/ml_http/tests/) and [integration tests](../tests/).
-Follow [AGENTS.md](../AGENTS.md) and the
-[writing and design rules](../.agents/skills/repo-clarity/SKILL.md).
+Keep the engine independent of command-line options, workspace layout and
+external services. The consuming application defines business policy.
+For example, [account assignment](../docs/territories.md) uses a synthetic
+market and a local receiver. The application supplies seller eligibility,
+capacity and approval rules.
+
+## Trace a result
+
+1. Read the [model and policy](../models/synthetic-renewal/). Resolve the
+   [estimator and task](estimators.md) together.
+2. Follow [the runner](../packages/ml_delivery/src/ml_delivery/runner.py)
+   into [training](../packages/ml_framework/src/ml_framework/training.py).
+   Check the training and validation populations separately.
+3. [Compare the errors](../docs/compare.md). Use [paired observations](inference.md)
+   to check how the choice of unit affects the conclusion.
+4. For [business decisions](../docs/decisions.md), distinguish a better
+   prediction from the [effect of an intervention](experiments.md).
 
 ## Verify a checkout
 
-From the repository root, run `uv sync --locked`, `devloop doctor` and
-`devloop verify`. To test the installed walkthroughs, use the directory
-containing the `inspection.json` from that build. Set `build` to its absolute
-path and run `.venv/bin/python -m scripts.check_guides "$build"`.
-Expect both direct and rebuilt installations to pass. Preserve a failed
-build and its logs for diagnosis. Keep the verification workspace private.
+Use Python 3.12, uv and Devloop. Follow the [setup instructions](../docs/install.md)
+and run these commands from the repository root.
+
+```sh
+uv sync --locked
+devloop doctor
+devloop verify
+```
+
+Expect a healthy environment and passing checks. Review each failure in
+the verification output. The test suites cover [contracts](../packages/ml_contracts/tests/),
+[HTTP behavior](../packages/ml_http/tests/) and [integration](../tests/).
+The [measurement files](../examples/fixtures/measurements/) provide fixed
+inputs and expected results for tests. Measure your own workload on the
+target machine before setting resource limits.
+
+For the installed examples, set `build` to the absolute path of the directory
+containing `inspection.json` from the installation check. Run
+`.venv/bin/python -m scripts.check_guides "$build"`. Both the direct wheels
+and the packages built from source should pass. Keep a failed build and its
+logs for diagnosis. The [distribution manifest](distribution.json) supplies
+the file digests used by the [installation test](../tests/test_user_guides.py).
+
+## Work safely
+
+Use a private workspace with one writer. Review providers before installing
+them because installation and imports can run code. Load only verified
+models created in that workspace. Follow the [data checks](../docs/data.md#use-your-own-data)
+and [backup and recovery instructions](../docs/operations.md).
+
+Use trusted absolute paths for external commands. Supply the webhook token
+through `ML_DELIVERY_NOTIFY_WEBHOOK_TOKEN`. Keep credentials, customer data
+and individual scores out of notifications and logs.
+
+See the [contribution rules](../AGENTS.md) and
+[design and writing guidance](../.agents/skills/repo-clarity/SKILL.md).

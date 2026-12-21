@@ -52,13 +52,15 @@ def test_recorded_recovery_has_no_lost_generation() -> None:
 
     from examples.capacity_summary import recovery_summary
 
-    root = Path(__file__).resolve().parents[1] / "engineering/roadmap"
-    guide = (root / "storage.md").read_text()
+    root = Path(__file__).resolve().parents[1] / "examples/fixtures/measurements/capacity"
     editions = []
     for filename in ("recovery.csv", "recovery-corrected.csv", "recovery-final.csv"):
-        with (root / "enhancements" / filename).open() as source:
+        with (root / filename).open() as source:
             records = list(csv.DictReader(source))
-        assert recovery_summary(records) in guide
+        summary = recovery_summary(records)
+        with (root / f"{Path(filename).stem}-expected.csv").open() as stream:
+            expected = "\n".join("| " + " | ".join(row) + " |" for row in csv.reader(stream))
+        assert summary == expected
         editions.append(records)
     for cases in zip(*editions, strict=True):
         # Changed package source invalidates each runtime binding even with stable scores.

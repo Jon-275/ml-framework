@@ -77,7 +77,9 @@ def test_recorded_trials() -> None:
     import math
     from statistics import quantiles
 
-    with (Path(__file__).parents[1] / "engineering/roadmap/recovery.csv").open() as handle:
+    with (
+        Path(__file__).parents[1] / "examples/fixtures/measurements/recovery.csv"
+    ).open() as handle:
         reader = csv.DictReader(handle)
         assert reader.fieldnames == list(r.COLUMNS)
         runs = list(reader)
@@ -95,6 +97,7 @@ def test_recorded_trials() -> None:
         assert float(trial["peak_mib"]) > 0 and float(trial["wait_ms"]) >= 0
         assert (float(trial["wait_ms"]) > 0) == bool(identity[2])
         assert (int(trial["calls"]), int(trial["receipts"])) == (1 + identity[2], 1)
+    observations = []
     for size in (1311, 8800, 17379):
         for mode in (0, 1):
             group = [
@@ -108,14 +111,22 @@ def test_recorded_trials() -> None:
 
             peak = max(float(t["peak_mib"]) for t in group)
             label = "Interrupted" if mode else "Clean"
-            expected = (
-                f"| {size:,} | {label} | {p95('elapsed_ms'):.1f} | {peak:.1f} | "
-                f"{p95('wait_ms'):.1f} | {p95('restore_ms'):.1f} |"
+            observations.append(
+                [
+                    f"{size:,}",
+                    label,
+                    f"{p95('elapsed_ms'):.1f}",
+                    f"{peak:.1f}",
+                    f"{p95('wait_ms'):.1f}",
+                    f"{p95('restore_ms'):.1f}",
+                ]
             )
-            assert (
-                expected
-                in (Path(__file__).parents[1] / "engineering/roadmap/reliability.md").read_text()
-            )
+    path = (
+        Path(__file__).parents[1]
+        / "examples/fixtures/measurements/reliability-recovery-expected.csv"
+    )
+    with path.open() as stream:
+        assert observations == list(csv.reader(stream))
 
 
 @pytest.mark.parametrize(

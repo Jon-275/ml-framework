@@ -9,7 +9,7 @@ from hypothesis import strategies as st
 from ml_framework import assessment
 from pydantic import ValidationError
 
-GUIDE = Path(__file__).resolve().parents[1] / "engineering/roadmap/experiments.md"
+GUIDE = Path(__file__).resolve().parents[1] / "engineering/experiments.md"
 PREDICTIVE_FIELDS = {
     "schema_version",
     "plan_digest",

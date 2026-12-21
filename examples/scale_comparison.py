@@ -1,4 +1,4 @@
-"""Profile a synthetic paired comparison. See engineering/roadmap/scaling.md."""
+"""Profile a synthetic paired comparison."""
 
 from __future__ import annotations
 

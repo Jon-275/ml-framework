@@ -1,6 +1,7 @@
 """1.0.0 call shapes and saved identities before changing submission handling."""
 
 import csv
+import hashlib
 import inspect
 import json
 from importlib import import_module
@@ -20,7 +21,12 @@ MODEL_DIGEST = "374518a6daaa0f316b72a6aa0d61f2047f11cd9360e9c4de94a4d2783bddab82
 
 def test_documented_calls_and_compatibility_imports() -> None:
     """Pin argument names, order, kinds and defaults at the original caller paths."""
-    with (FIXTURES / "calls-1.0.tsv").open(encoding="utf-8") as stream:
+    inventory = FIXTURES / "calls-1.0.tsv"
+    # Document paths identify the original calls. Pin all rows, including their provenance.
+    assert hashlib.sha256(inventory.read_bytes()).hexdigest() == (
+        "8bd5aeead8d004096657f9fa47bf11c212d2d5637390083e7a815b8e6b143b44"
+    )
+    with inventory.open(encoding="utf-8") as stream:
         calls = list(csv.DictReader(stream, delimiter="\t"))
     imports = FIXTURES / "consumer-imports.csv"
     with imports.open(encoding="utf-8") as stream:
@@ -30,16 +36,11 @@ def test_documented_calls_and_compatibility_imports() -> None:
     assert len(calls) == 128 == len({(item["module"], item["name"]) for item in calls})
     assert sum(ROOT / item["source"] == imports for item in calls) == 10
     for item in calls:
-        # The signature fixture records the original location of each checked call.
-        path = Path(item["source"])
-        source = ROOT / (
-            "engineering" / path.relative_to("docs") if path.is_relative_to("docs") else path
-        )
-        assert source.is_file(), item
+        source = ROOT / item["source"]
         if source == imports:
             assert (item["module"], item["name"]) in compatible
-        else:
-            assert source.parent.name in {"engineering", "roadmap", "examples"}, item
+        elif not source.is_relative_to(ROOT / "docs"):
+            assert source.parent == ROOT / "examples" and source.is_file(), item
         call = attrgetter(item["name"])(import_module(item["module"]))
         signature = inspect.signature(call)
         parameters = [
