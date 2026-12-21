@@ -125,7 +125,8 @@ def test_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str) 
     with pytest.raises(ValueError):
         qualify_profiles(old, new._replace(sha256=old.sha256), reviewed_changes=CHANGE)
     for fault in ("incompatible", "training", "swap", "missing-notebook", "missing-forecast"):
-        broken = _build(tmp_path / fault, workflow=True, fault=fault)
+        broken = _build(tmp_path / fault, workflow=True, version=version, fault=fault)
+        assert broken.version == version
         with pytest.raises(ValueError):
             qualify_profiles(old, broken, reviewed_changes=CHANGE)
     assert all(check.digest(tmp_path / name) == pin for name, pin in before.items())
