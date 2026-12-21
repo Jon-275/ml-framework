@@ -9,12 +9,13 @@ rollback journaling so a read-only connection never needs to create WAL companio
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 import stat
 import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Lock
 from typing import Literal
@@ -26,7 +27,9 @@ from ml_contracts.workflow import Instant, Name, RequestBinding
 
 type Authorize = Callable[[RequestBinding], bool]
 type Failure = Literal["INTERRUPTED", "EXECUTION_FAILED"]
-type State = Literal["queued", "running", "analysis_committed", "failed", "interrupted"]
+type State = Literal[
+    "cancelled", "cancelling", "queued", "running", "analysis_committed", "failed", "interrupted"
+]
 
 
 class RequestConflict(ValueError):
@@ -275,7 +278,11 @@ def _append(
         raise ValueError("workflow commit mismatch")
     _allow(binding, authorize)
     now = _now()
-    if now < receipt.updated_at or (receipt.lease_until is not None and now >= receipt.lease_until):
+    if now < receipt.updated_at or (
+        receipt.lease_until is not None
+        and now >= receipt.lease_until
+        and receipt.state not in ("failed", "cancelled", "cancelling")
+    ):
         raise StaleClaim("expired or reversed clock")
     return receipt
 
@@ -285,16 +292,20 @@ def _running(queued: RequestReceipt, owner: str, lease_until: datetime) -> Reque
     now = _now()
     if queued.state != "queued" or now < queued.updated_at:
         raise StaleClaim("request no longer queued")
+    if queued.lease_until is not None:
+        lease_until = queued.lease_until
+        if now >= lease_until:
+            raise StaleClaim("original deadline expired")
     return RequestReceipt(
         binding=queued.binding,
         job_id=queued.job_id,
         created_at=queued.created_at,
         updated_at=now,
         state="running",
-        generation=1,
+        generation=queued.generation + 1,
         owner=owner,
         lease_until=lease_until,
-        run_id="r-" + uuid4().hex,
+        run_id=queued.run_id or "r-" + uuid4().hex,
         attempt_id="a-" + uuid4().hex,
     )
 
@@ -316,6 +327,8 @@ def bind_request(
         if owner is not None or lease_until is not None:
             raise ValueError("submission cannot claim work")
     with _write(root, create=True) as db:
+        if _command(db, binding.workspace, binding.request_id):
+            raise RequestConflict("ID belongs to a control operation")
         history = _history(db, binding.workspace, request_id=binding.request_id)
         if history:
             original = history[0]
@@ -364,6 +377,22 @@ def request_status(
         with closing(connect_sqlite(path, read_only=True, timeout=3)) as db, db:
             db.execute("BEGIN")
             _version(db)
+            if request_id and (command := _command(db, workspace, request_id)):
+                if any(k is not None for k in (job_id, run_id, attempt_id)):
+                    raise ValueError("choose exactly one workflow selector")
+                request_id = command[2]
+            if attempt_id is not None and all(k is None for k in (request_id, job_id, run_id)):
+                matches = db.execute(
+                    "SELECT DISTINCT request_id FROM workflow_events WHERE workspace=? "
+                    "AND json_extract(payload,'$.attempt_id')=?",
+                    (workspace, attempt_id),
+                ).fetchmany(2)
+                if len(matches) != 1:
+                    raise LookupError("unknown attempt")
+                rows = _history(db, workspace, request_id=matches[0][0])
+                result = next(x for x in reversed(rows) if x.attempt_id == attempt_id)
+                _allow(result.binding, authorize)
+                return result
             history = _history(
                 db,
                 workspace,
@@ -440,3 +469,148 @@ def finish_request(
             )
         )
         return _append(db, result, authorize)
+
+
+def _command(db: sqlite3.Connection, workspace: str, name: str) -> tuple[str, str, str] | None:
+    """Resolve a secondary request without upgrading a T13 read-only workspace."""
+    if not db.execute(
+        "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='workflow_commands'"
+    ).fetchone():
+        return None
+    row = db.execute(
+        "SELECT operation,target,original,commitment FROM workflow_commands "
+        "WHERE workspace=? AND name=?",
+        (workspace, name),
+    ).fetchone()
+    if not row:
+        return None
+    operation, target, original, digest = row
+    if canonical_digest([workspace, name, operation, target, original]) != digest:
+        raise ValueError("invalid control identity")
+    return operation, target, original
+
+
+def change_job(
+    root: Path,
+    workspace: str,
+    name: str,
+    operation: Literal["cancel", "retry"],
+    target: str,
+    *,
+    authorize: Authorize,
+    limit: int = 0,
+    backoff: int = 0,
+) -> RequestReceipt:
+    """Link a cancellation or explicit retry to its job in the same writer transaction."""
+    if operation not in ("cancel", "retry") or not re.fullmatch(
+        "[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}", name
+    ):
+        raise ValueError("invalid control request")
+    with _write(root, create=False) as db:
+        prior = _command(db, workspace, name)
+        if prior and (operation, target) != prior[:2] or _history(db, workspace, request_id=name):
+            raise RequestConflict("changed control request")
+        rows = (
+            _history(db, workspace, job_id=target)
+            if operation == "cancel"
+            else _history(db, workspace, run_id=target)
+        )
+        if not rows:
+            raise LookupError("unknown job")
+        row = rows[-1]
+        _allow(row.binding, authorize)
+        original = row.binding.request_id
+        if prior:
+            if prior[2] != original:
+                raise ValueError("inconsistent command")
+            return row
+        now = _now()
+        if now < row.updated_at:
+            raise ValueError("clock moved backwards")
+        if operation == "retry":
+            if (
+                row.state not in ("failed", "interrupted")
+                or row.generation > limit
+                or row.lease_until is None
+                or now >= row.lease_until
+                or backoff < 0
+                or now < row.updated_at + timedelta(seconds=backoff)
+            ):
+                raise ValueError("retry unavailable")
+            row = _append(
+                db,
+                row.model_copy(
+                    update=dict(
+                        state="queued", updated_at=now, attempt_id=None, owner=None, error=None
+                    )
+                ),
+                authorize,
+            )
+        elif row.state in ("queued", "running"):
+            row = _append(
+                db,
+                row.model_copy(
+                    update=dict(
+                        state="cancelled" if row.state == "queued" else "cancelling", updated_at=now
+                    )
+                ),
+                authorize,
+            )
+        db.execute("""CREATE TABLE IF NOT EXISTS workflow_commands(
+            workspace TEXT NOT NULL,name TEXT NOT NULL,operation TEXT NOT NULL,
+            target TEXT NOT NULL,original TEXT NOT NULL,commitment TEXT NOT NULL,
+            PRIMARY KEY(workspace,name),FOREIGN KEY(workspace,original)
+            REFERENCES workflow_requests(workspace,request_id)) STRICT""")
+        db.execute(
+            "INSERT INTO workflow_commands VALUES(?,?,?,?,?,?)",
+            (
+                workspace,
+                name,
+                operation,
+                target,
+                original,
+                canonical_digest([workspace, name, operation, target, original]),
+            ),
+        )
+        _allow(row.binding, authorize)
+        return row
+
+
+def reconcile(root: Path, row: RequestReceipt, *, authorize: Authorize) -> RequestReceipt:
+    """After proving sole job ownership and child exit, acknowledge a lost or cancelled fit."""
+    with _write(root, create=False) as db:
+        _fence(db, row, authorize)
+        now = _now()
+        if now < row.updated_at or not row.lease_until:
+            raise StaleClaim("clock or claim unavailable")
+        if row.state == "cancelling":
+            state, error = "cancelled", None
+        elif now >= row.lease_until and row.state in ("queued", "running"):
+            state, error = "failed", "EXECUTION_FAILED"
+        elif row.state == "running":
+            state, error = "interrupted", "INTERRUPTED"
+        else:
+            raise StaleClaim("not an interrupted job")
+        return _append(
+            db, row.model_copy(update=dict(state=state, error=error, updated_at=now)), authorize
+        )
+
+
+def pending(root: Path, workspace: str, *, authorize: Authorize) -> tuple[RequestReceipt, ...]:
+    """Verify candidate identities in acceptance order before offering any work."""
+    with _local():
+        path = root / "workflow.sqlite"
+        _check(path, create=False)
+        with closing(connect_sqlite(path, read_only=True, timeout=3)) as db, db:
+            db.execute("BEGIN")
+            _version(db)
+            pending_rows = []
+            for (request,) in db.execute(
+                "SELECT request_id FROM workflow_requests WHERE workspace=? ORDER BY rowid",
+                (workspace,),
+            ):
+                row = _history(db, workspace, request_id=request)[-1]
+                if row.state in ("queued", "running", "cancelling"):
+                    _allow(row.binding, authorize)
+                    pending_rows.append(row)
+            return tuple(pending_rows)
