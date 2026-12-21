@@ -12,7 +12,13 @@ from pathlib import Path
 from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 
-from scripts.verify_install import PACKAGES, ROOT
+from scripts.verify_install import (
+    HISTORICAL_PACKAGES,
+    HISTORICAL_PROFILES,
+    ROOT,
+    WORKFLOW_PACKAGES,
+    WORKFLOW_PROFILES,
+)
 
 VERSION: str = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
 PROFILES = {
@@ -31,26 +37,40 @@ def digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def files(kind: str, version: str = VERSION) -> set[str]:
+def pinned_bytes(path: Path, pin: object) -> bytes:
+    """Read the exact regular-file bytes authenticated by the independent pin."""
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("Expected a regular file")
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != pin:
+        raise ValueError("File differs from retained pin")
+    return data
+
+
+def files(
+    kind: str, version: str = VERSION, *, packages: tuple[str, ...] = HISTORICAL_PACKAGES
+) -> set[str]:
     """Name the exact artifacts expected for this version."""
-    names = {f"{pkg}-{version}-py3-none-any.whl" for pkg in PACKAGES}
+    names = {f"{pkg}-{version}-py3-none-any.whl" for pkg in packages}
     if kind == "direct":
-        names.update(f"{pkg}-{version}.tar.gz" for pkg in PACKAGES)
+        names.update(f"{pkg}-{version}.tar.gz" for pkg in packages)
     return names
 
 
-def artifacts(folder: Path, version: str = VERSION) -> dict[str, str]:
-    """Require exactly five archives and identical pairs of wheels."""
+def artifacts(
+    folder: Path, version: str = VERSION, *, packages: tuple[str, ...] = HISTORICAL_PACKAGES
+) -> dict[str, str]:
+    """Require one archive per declared package and identical pairs of wheels."""
     pins: dict[str, str] = {}
     if folder.is_symlink():
         raise ValueError("Linked build")
     for kind in ("direct", "rebuilt"):
         root = folder / kind
         if root.is_symlink() or {p.name for p in root.iterdir()} - {".gitignore"} != files(
-            kind, version
+            kind, version, packages=packages
         ):
             raise ValueError("Unexpected package set")
-        for name in files(kind, version):
+        for name in files(kind, version, packages=packages):
             value = digest(root / name)
             if kind == "rebuilt" and pins["direct/" + name] != value:
                 raise ValueError("Rebuilt wheel differs")
@@ -77,6 +97,13 @@ def pins(export: str) -> dict[str, str]:
 
 def installed(directory: Path) -> dict[str, str]:
     """Read metadata directly, ignoring inventory claims from the build."""
+    for entry in directory.iterdir():
+        if entry.name.lower().endswith((".dist-info", ".egg-info")) and (
+            entry.is_symlink()
+            or (entry / "METADATA").is_symlink()
+            or (entry / "PKG-INFO").is_symlink()
+        ):
+            raise ValueError("Linked distribution metadata")
     result: dict[str, str] = {}
     for item in metadata.distributions(path=[str(directory)]):
         fields = item.metadata
@@ -122,7 +149,7 @@ def expected_profiles(version: str) -> dict[str, dict[str, str]]:
     for profile, package in PROFILES.items():
         extra = ["--extra", "forecast"] if profile == "forecast" else []
         expected = pins(export("--package", package, *extra))
-        for name in PACKAGES[: {"contracts": 1, "engine": 2}.get(profile, 5)]:
+        for name in HISTORICAL_PROFILES[profile]:
             expected[canonicalize_name(name)] = version
         profiles[profile] = expected
     return profiles
@@ -135,11 +162,7 @@ def measure(folder: Path, version: str, revision: str, lock: str) -> dict[str, o
     if digest(constraints) != hashlib.sha256(export().encode()).hexdigest():
         raise ValueError("Constraints differ from locked export")
     profiles = expected_profiles(version)
-    for profile, expected in profiles.items():
-        for kind in ("direct", "rebuilt"):
-            directory = folder / f"{kind}-{profile}" / "lib" / "python3.12" / "site-packages"
-            if directory.resolve() != directory.absolute() or installed(directory) != expected:
-                raise ValueError(f"Unexpected inventory in {kind} {profile}")
+    verify_inventories(folder, profiles)
     return dict(
         version=version,
         revision=revision,
@@ -150,11 +173,45 @@ def measure(folder: Path, version: str, revision: str, lock: str) -> dict[str, o
     )
 
 
-def retained(folder: Path, version: str, manifest: Path, sha256: str) -> dict[str, object]:
-    """Verify a historical build using its pinned source identity and local measurements."""
-    if digest(manifest) != sha256:
-        raise ValueError("Historical manifest differs from retained pin")
-    record = json.loads(manifest.read_bytes())
+def verify_inventories(folder: Path, profiles: dict[str, dict[str, str]]) -> None:
+    """Read both installations independently of the build's inspection report."""
+    for profile, expected in profiles.items():
+        for kind in ("direct", "rebuilt"):
+            directory = folder / f"{kind}-{profile}" / "lib" / "python3.12" / "site-packages"
+            if directory.resolve() != directory.absolute() or installed(directory) != expected:
+                raise ValueError(f"Unexpected inventory in {kind} {profile}")
+
+
+def _unique(items: list[tuple[str, object]]) -> dict[str, object]:
+    """Reject ambiguous keys at any level of a retained manifest."""
+    values = dict(items)
+    if len(items) != len(values):
+        raise ValueError("Duplicate key in manifest")
+    return values
+
+
+def _inventory(
+    raw: object, members: tuple[str, ...], version: str, external: dict[str, str]
+) -> dict[str, str]:
+    """Require each workspace member at the reviewed version and every other pin in constraints."""
+    if not isinstance(raw, dict):
+        raise ValueError("Missing profile inventory")
+    local = {canonicalize_name(name): version for name in members}
+    expected: dict[str, str] = {}
+    for name, pin in raw.items():
+        if not isinstance(pin, str) or pin != local.get(name, external.get(name)):
+            raise ValueError("Unexpected profile dependency")
+        expected[name] = pin
+    if not local.keys() <= expected.keys():
+        raise ValueError("Missing workspace member")
+    return expected
+
+
+def retained(
+    folder: Path, version: str, manifest: Path, sha256: str, *, workflow: bool = False
+) -> dict[str, object]:
+    """Verify both builds against independent pins, even after the checkout lock changes."""
+    record = json.loads(pinned_bytes(manifest, sha256), object_pairs_hook=_unique)
     if not isinstance(record, dict) or record.get("version") != version:
         raise ValueError("Wrong historical version")
     revision, lock = record.get("revision"), record.get("lock")
@@ -165,14 +222,56 @@ def retained(folder: Path, version: str, manifest: Path, sha256: str) -> dict[st
         or not re.fullmatch("[0-9a-f]{64}", lock)
     ):
         raise ValueError("Missing historical source identity")
-    observed = measure(folder, version, revision, lock)
+    matrix = WORKFLOW_PROFILES if workflow else HISTORICAL_PROFILES
+    if workflow and not re.fullmatch(
+        r"1\.([1-9][0-9]*|0)\.(0|[1-9][0-9]*)\.dev(0|[1-9][0-9]*)", version
+    ):
+        raise ValueError("Expected a distinct development version")
+    raw = record.get("profiles")
+    if not isinstance(raw, dict) or raw.keys() != matrix.keys():
+        raise ValueError("Unexpected profile set")
+    hashes = artifacts(folder, version, packages=matrix["tabular"])
+    constraints = folder / "constraints.txt"
+    external = pins(pinned_bytes(constraints, record.get("constraints")).decode())
+    if any(canonicalize_name(name) in external for name in WORKFLOW_PACKAGES):
+        raise ValueError("Workspace package in external constraints")
+    profiles = {
+        key: _inventory(raw[key], members, version, external) for key, members in matrix.items()
+    }
+    if workflow:
+        slim = profiles["reporting"]
+        if slim != {**profiles["contracts"], "ml-reporting": version} or (
+            {"numpy", "pandas", "scikit-learn", "sklearn"} & slim.keys()
+        ):
+            raise ValueError("Unexpected reporting dependencies")
+        for name, inventory in profiles.items():
+            if name in ("tabular", "tabular-requests") and ("requests" in inventory) != (
+                name == "tabular-requests"
+            ):
+                raise ValueError("Unexpected requests profile")
+            if (
+                "notebook" in name
+                and not {"notebook", "ipykernel", "nbformat", "nbclient"} <= inventory.keys()
+            ):
+                raise ValueError("Missing notebook dependencies")
+            if "forecast" in name and not {"statsforecast", "mlforecast"} <= inventory.keys():
+                raise ValueError("Missing forecast dependencies")
+    verify_inventories(folder, profiles)
+    observed: dict[str, object] = dict(
+        version=version,
+        revision=revision,
+        lock=lock,
+        constraints=digest(constraints),
+        artifacts=hashes,
+        profiles=profiles,
+    )
     match(manifest, sha256, observed)
     return observed
 
 
 def match(manifest: Path, sha256: str, observed: object) -> None:
     """Require an independently retained manifest hash and the same measured facts."""
-    if digest(manifest) != sha256 or json.loads(manifest.read_bytes()) != observed:
+    if json.loads(pinned_bytes(manifest, sha256), object_pairs_hook=_unique) != observed:
         raise ValueError("Manifest or build differs from retained pins")
 
 

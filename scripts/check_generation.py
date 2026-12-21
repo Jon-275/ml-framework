@@ -3,18 +3,67 @@
 import argparse
 import re
 import shutil
+from collections.abc import Mapping
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import NamedTuple
 
 from packaging.utils import canonicalize_name
 from packaging.version import Version
 
-from scripts.check_enhancement import VERSION, digest, export, inspect_build, match, pins, retained
+from scripts.check_enhancement import (
+    VERSION,
+    digest,
+    inspect_build,
+    match,
+    pinned_bytes,
+    pins,
+    retained,
+)
 from scripts.check_stable import verify
 from scripts.qualify_candidate import Release, install, run, same, stage, wheel
-from scripts.verify_install import PACKAGES
+from scripts.verify_install import HISTORICAL_PACKAGES
 
 PROBE = Path(__file__).with_name("generation_probe.py").resolve()
+
+
+class ProfileBuild(NamedTuple):
+    """Bind one stopped installation tree to its independently reviewed manifest pin."""
+
+    folder: Path
+    version: str
+    manifest: Path
+    sha256: str
+
+
+def qualify_profiles(
+    previous: ProfileBuild,
+    candidate: ProfileBuild,
+    *,
+    reviewed_changes: Mapping[str, tuple[str | None, str | None]],
+) -> None:
+    """Check the 1.4.0 and workflow matrices without installing or modifying either.
+
+    Supply the externally reviewed dependency changes as canonical names and
+    (previous, candidate) versions. None means absent. Any mismatch blocks rehearsal.
+    """
+    if previous.version != "1.4.0" or Version(candidate.version) <= Version(previous.version):
+        raise ValueError("Expected a development build after 1.4.0")
+    old = retained(*previous)
+    new = retained(*candidate, workflow=True)
+    if old["revision"] == new["revision"] or old["lock"] == new["lock"]:
+        raise ValueError("Expected independent source and lock identities")
+    before, after = (
+        pins(pinned_bytes(build.folder / "constraints.txt", record["constraints"]).decode())
+        for build, record in ((previous, old), (candidate, new))
+    )
+    changed = {
+        name: (before.get(name), after.get(name))
+        for name in before.keys() | after.keys()
+        if before.get(name) != after.get(name)
+    }
+    if changed != reviewed_changes:
+        raise ValueError("Unexpected dependency changes")
 
 
 def fingerprint(root: Path) -> dict[str, str]:
@@ -39,8 +88,10 @@ def copy_stopped(source: Path, dest: Path, expected: dict[str, str]) -> None:
 
 def software(root: Path, python: Path, name: str, release: Release) -> None:
     """Install or upgrade the tabular profile and check the entire environment."""
-    expected = pins(export("--package", "ml-delivery"))
-    expected.update({canonicalize_name(n): release.version for n in PACKAGES})
+    if release.tabular is None:
+        raise ValueError("Missing tabular inventory")
+    expected = release.tabular.copy()
+    expected.update({canonicalize_name(n): release.version for n in HISTORICAL_PACKAGES})
     found = install(root, python, name, "tabular", release)
     actual: dict[str, str] = {canonicalize_name(n): v for n, v in found.items()}
     if len(actual) != len(found):
@@ -93,7 +144,11 @@ def verified_release(version: str, observed: dict[str, object]) -> Release:
     hashes = observed["artifacts"]
     if observed["version"] != version or not isinstance(hashes, dict):
         raise ValueError("Missing or mismatched release artifacts")
-    return Release(version, {n: hashes["direct/" + wheel(n, version)] for n in PACKAGES})
+    profiles = observed.get("profiles")
+    if not isinstance(profiles, dict) or not isinstance(profiles.get("tabular"), dict):
+        raise ValueError("Missing tabular inventory")
+    wheels = {n: hashes["direct/" + wheel(n, version)] for n in HISTORICAL_PACKAGES}
+    return Release(version, wheels, profiles["tabular"].copy())
 
 
 def rehearse(
@@ -127,6 +182,10 @@ def rehearse(
     constraints = observed["constraints"]
     if not isinstance(constraints, str) or digest(old / "constraints.txt") != constraints:
         raise ValueError("Expected identical external constraints")
+    if previous_version == "1.0.0":
+        # The fixed legacy manifest predates inventory records. Its paired release
+        # uses the same verified constraints. Only the five local versions change.
+        previous = previous._replace(tabular=candidate.tabular)
     with TemporaryDirectory() as folder:
         base = Path(folder).resolve()
         stage(new / "constraints.txt", base / "constraints.txt", constraints)

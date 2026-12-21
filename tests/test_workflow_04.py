@@ -17,7 +17,10 @@ if TYPE_CHECKING:
 FIVE = ("ml_contracts", "ml_framework", "ml_delivery", "ml_http", "ml_adapters")
 SIX = (*FIVE, "ml_reporting")
 DEV = "1.5.0.dev1"
-CHANGE = {"pyyaml": (None, "6.0.3")}
+NOTEBOOK = {"notebook": "7", "ipykernel": "6", "nbformat": "5", "nbclient": "1"}
+CHANGE: dict[str, tuple[str | None, str | None]] = {
+    key: (None, pin) for key, pin in {"pyyaml": "6.0.3", **NOTEBOOK}.items()
+}
 
 
 def _build(
@@ -38,9 +41,16 @@ def _build(
                 path = folder / kind / f"{name}-{version}{suffix}"
                 path.write_text(path.name)
                 artifacts[f"{kind}/{path.name}"] = hashlib.sha256(path.read_bytes()).hexdigest()
-    external = {"pydantic": "2", "numpy": "2", "statsforecast": "1", "requests": "2"}
+    external = {
+        "pydantic": "2",
+        "numpy": "2",
+        "statsforecast": "1",
+        "mlforecast": "1",
+        "requests": "2",
+    }
     if workflow:
         external["pyyaml"] = "6.0.3"
+        external.update(NOTEBOOK)
     constraints = folder / "constraints.txt"
     constraints.write_text("".join(f"{k}=={v}\n" for k, v in external.items()))
     members = {
@@ -66,6 +76,10 @@ def _build(
             inventory["numpy"] = "2"
         if "forecast" in profile:
             inventory["statsforecast"] = "1"
+            if fault != "missing-forecast":
+                inventory["mlforecast"] = "1"
+        if "notebook" in profile and fault != "missing-notebook":
+            inventory.update(NOTEBOOK)
         if "requests" in profile:
             inventory["requests"] = "2"
         if workflow and "ml_delivery" in packages:
@@ -109,7 +123,7 @@ def test_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         qualify_profiles(old, new, reviewed_changes={})
     with pytest.raises(ValueError):
         qualify_profiles(old, new._replace(sha256=old.sha256), reviewed_changes=CHANGE)
-    for fault in ("incompatible", "training", "swap"):
+    for fault in ("incompatible", "training", "swap", "missing-notebook", "missing-forecast"):
         broken = _build(tmp_path / fault, workflow=True, fault=fault)
         with pytest.raises(ValueError):
             qualify_profiles(old, broken, reviewed_changes=CHANGE)
@@ -185,5 +199,42 @@ def test_no_republished_version(tmp_path: Path) -> None:
 
     old = _build(tmp_path / "old", workflow=False)
     new = _build(tmp_path / "new", workflow=True, version="1.4.0")
+    with pytest.raises(ValueError):
+        qualify_profiles(old, new, reviewed_changes=CHANGE)
+
+
+def test_historical_rehearsal_uses_retained_inventory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify staged generation checks without importing the current lock solution."""
+    from scripts import check_generation as driver
+    from scripts.qualify_candidate import Release
+
+    old = _build(tmp_path / "old", workflow=False)
+    record = check.retained(*old)
+    release = driver.verified_release(old.version, record)
+    expected: dict[str, str] = json.loads(old.manifest.read_bytes())["profiles"]["tabular"]
+
+    def install(
+        root: Path, python: Path, name: str, profile: str, selected: Release
+    ) -> dict[str, str]:
+        assert profile == "tabular" and selected == release
+        return expected.copy()
+
+    monkeypatch.setattr(driver, "install", install)
+    driver.software(tmp_path, tmp_path / "python", "previous", release)
+    expected["numpy"] = "999"
+    with pytest.raises(ValueError, match="inventory differs"):
+        driver.software(tmp_path, tmp_path / "python", "previous", release)
+
+
+def test_reject_linked_metadata(tmp_path: Path) -> None:
+    """An external file must not supply the installed distribution identity."""
+    from scripts.check_generation import qualify_profiles
+
+    old = _build(tmp_path / "old", workflow=False)
+    new = _build(tmp_path / "new", workflow=True)
+    meta = next((new.folder / "direct-reporting").rglob("ml-reporting-*/METADATA"))
+    meta.symlink_to(meta.rename(tmp_path / "external"))
     with pytest.raises(ValueError):
         qualify_profiles(old, new, reviewed_changes=CHANGE)

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from scripts import check_enhancement as check
+from scripts.verify_install import HISTORICAL_PACKAGES, WORKFLOW_PACKAGES
 
 
 def test_exact_constraints() -> None:
@@ -24,16 +25,25 @@ def test_exact_constraints() -> None:
 
 
 @pytest.mark.parametrize("other", ["1.0.0", "1.1.0rc1"])
-def test_qualified_file_set(tmp_path: Path, other: str) -> None:
-    """Only a complete stable set and its independently retained revision qualify."""
-    assert check.VERSION == "1.4.0"
+@pytest.mark.parametrize(
+    ("version", "packages", "count"),
+    [("1.4.0", HISTORICAL_PACKAGES, 15), ("1.5.0.dev1", WORKFLOW_PACKAGES, 18)],
+)
+def test_qualified_file_set(
+    tmp_path: Path, other: str, version: str, packages: tuple[str, ...], count: int
+) -> None:
+    """Keep the historical and development artifact sets separate."""
+
+    def inspect() -> dict[str, str]:
+        return check.artifacts(tmp_path, version, packages=packages)
+
     for directory in ("direct", "rebuilt"):
         folder = tmp_path / directory
         folder.mkdir()
-        for file in check.files(directory):
+        for file in check.files(directory, version, packages=packages):
             (folder / file).write_text(file)
-    baseline = check.artifacts(tmp_path)
-    assert len(baseline) == 15
+    baseline = inspect()
+    assert len(baseline) == count
     manifest = tmp_path / "candidate.json"
     manifest.write_text(json.dumps(baseline))
     key = check.digest(manifest)
@@ -43,15 +53,15 @@ def test_qualified_file_set(tmp_path: Path, other: str) -> None:
     archive = next((tmp_path / "direct").glob("*.tar.gz"))
     archive.write_bytes(b"corrupt")
     with pytest.raises(ValueError):
-        check.match(manifest, key, check.artifacts(tmp_path))
+        check.match(manifest, key, inspect())
     wheel = next((tmp_path / "rebuilt").glob("*.whl"))
     wheel.write_bytes(b"corrupt")
     with pytest.raises(ValueError):
-        check.artifacts(tmp_path)
+        inspect()
     wheel.write_text(wheel.name)
-    wheel.rename(wheel.with_name(wheel.name.replace(check.VERSION, other)))
+    wheel.rename(wheel.with_name(wheel.name.replace(version, other)))
     with pytest.raises(ValueError):
-        check.artifacts(tmp_path)
+        inspect()
 
 
 def test_profile_conflicts(tmp_path: Path) -> None:

@@ -12,11 +12,11 @@ from pathlib import Path
 from time import perf_counter
 from typing import NamedTuple
 
-from scripts.verify_install import PACKAGES, PROBE, ROOT
+from scripts.verify_install import HISTORICAL_PACKAGES, HISTORICAL_PROFILES, PROBE, ROOT
 
 OLD = "0.1.1"
 NEW = "0.2.0.dev0"
-PROFILES = {"contracts": 1, "engine": 2, "tabular": 5, "forecast": 5}
+PROFILES = {name: len(members) for name, members in HISTORICAL_PROFILES.items()}
 PRIOR = {
     "ml_adapters": "4b3c070d45905ad72b64feeeed03d0a20119076bc69f30cd4b50095d7195ac2e",
     "ml_contracts": "5d726c0906a01b717e362c13e2673c07f5c7e9cb64c106e6b8175ecf293ccc2b",
@@ -39,6 +39,7 @@ class Release(NamedTuple):
 
     version: str
     pins: dict[str, str]
+    tabular: dict[str, str] | None = None
 
 
 DEVELOPMENT = Release(NEW, CANDIDATE)
@@ -106,11 +107,11 @@ def prepare(root: Path, prior: Path, build: Path, release: Release = DEVELOPMENT
         ("rebuilt", build / "rebuilt", release.pins, release.version),
     ):
         if folder.is_symlink() or {p.name for p in folder.glob("*.whl")} != {
-            wheel(name, version) for name in PACKAGES
+            wheel(name, version) for name in HISTORICAL_PACKAGES
         }:
             raise ValueError("Unexpected wheel set")
         (root / label).mkdir()
-        for name in PACKAGES:
+        for name in HISTORICAL_PACKAGES:
             file = wheel(name, version)
             stage(folder / file, root / label / file, pins[name])
 
@@ -152,7 +153,7 @@ def install(
 ) -> dict[str, str]:
     """Create or upgrade one private environment and check its installed packages."""
     version = OLD if build == "prior" else release.version
-    packages = {name: version for name in PACKAGES[: PROFILES[profile]]}
+    packages = {name: version for name in HISTORICAL_PROFILES[profile]}
     files = [
         str(root.parent / build / wheel(name, version))
         + ("[forecast]" if name == "ml_delivery" and profile == "forecast" else "")
@@ -216,15 +217,15 @@ def exercise(root: Path, build: str, profile: str, release: Release = DEVELOPMEN
     first = install(root, clean, build, profile, release)
     clean_times = walks(root, clean, profile)
     old = install(root, upgrade, "prior", profile)
-    if PROFILES[profile] == 5:
+    if "ml_delivery" in HISTORICAL_PROFILES[profile]:
         run(root, upgrade, "-BI", "-c", AUDIT, "backup", "create")
         shutil.copytree(root / "backup", root / "working")
     same(first, install(root, upgrade, build, profile, release))
-    if PROFILES[profile] == 5:
+    if "ml_delivery" in HISTORICAL_PROFILES[profile]:
         run(root, upgrade, "-BI", "-c", AUDIT, "working", "inspect")
     upgrade_times = walks(root, upgrade, profile)
     same(old, install(root, restored, "prior", profile))
-    if PROFILES[profile] == 5:
+    if "ml_delivery" in HISTORICAL_PROFILES[profile]:
         shutil.copytree(root / "backup", root / "restored")
         run(root, restored, "-BI", "-c", AUDIT, "restored", "inspect")
     return [

@@ -10,7 +10,29 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGES = ("ml_contracts", "ml_framework", "ml_delivery", "ml_adapters", "ml_http")
+HISTORICAL_PACKAGES = ("ml_contracts", "ml_framework", "ml_delivery", "ml_adapters", "ml_http")
+# Callers of the original release drills import this five-package name directly.
+PACKAGES = HISTORICAL_PACKAGES
+HISTORICAL_PROFILES = {
+    "contracts": ("ml_contracts",),
+    "engine": ("ml_contracts", "ml_framework"),
+    "tabular": HISTORICAL_PACKAGES,
+    "forecast": HISTORICAL_PACKAGES,
+}
+WORKFLOW_PACKAGES = (*HISTORICAL_PACKAGES, "ml_reporting")
+WORKFLOW_PROFILES = {
+    "contracts": HISTORICAL_PROFILES["contracts"],
+    "engine": HISTORICAL_PROFILES["engine"],
+    "reporting": ("ml_contracts", "ml_reporting"),
+    "tabular": WORKFLOW_PACKAGES,
+    "forecast": WORKFLOW_PACKAGES,
+    "notebook": WORKFLOW_PACKAGES,
+    "notebook-forecast": WORKFLOW_PACKAGES,
+    "tabular-requests": WORKFLOW_PACKAGES,
+}
+
+# Switch the checkout only when its six distributions and installed probes ship together.
+CHECKOUT_PROFILES = HISTORICAL_PROFILES
 PROBE = """
 import importlib, importlib.metadata as md, importlib.util, json, pathlib, resource, sys, time
 start = time.perf_counter()
@@ -81,7 +103,7 @@ def verify(folder: Path) -> None:
         name: tomllib.loads((ROOT / "packages" / name / "pyproject.toml").read_text())["project"][
             "version"
         ]
-        for name in PACKAGES
+        for name in CHECKOUT_PROFILES["tabular"]
     }
     constraints = folder / "constraints.txt"
     constraints.write_text(
@@ -105,12 +127,11 @@ def verify(folder: Path) -> None:
             for p in build.glob("*")
             if p.is_file() and not p.name.startswith(".")
         }
-        for profile in ("contracts", "engine", "tabular", "forecast"):
+        for profile, members in CHECKOUT_PROFILES.items():
             venv = folder / f"{build.name}-{profile}"
             run("uv", "venv", "--python", sys.executable, venv, cwd=folder)
             binary = venv / "bin"
-            profiles = {"contracts": ("ml_contracts",), "engine": ("ml_contracts", "ml_framework")}
-            packages = {name: versions[name] for name in profiles.get(profile, PACKAGES)}
+            packages = {name: versions[name] for name in members}
             wheels = [
                 str(build / f"{name}-{version}-py3-none-any.whl")
                 + ("[forecast]" if name == "ml_delivery" and profile == "forecast" else "")

@@ -6,12 +6,12 @@ import re
 from pathlib import Path
 
 from scripts.qualify_candidate import LOCK, Release, qualify, wheel
-from scripts.verify_install import PACKAGES, ROOT
+from scripts.verify_install import HISTORICAL_PACKAGES, ROOT
 
 VERSION = "1.0.0"
 MANIFEST = ROOT / "scripts/fixtures/stable-sha256.txt"
-WHEELS = {name: wheel(name, VERSION) for name in PACKAGES}
-ARCHIVES = {f"{name}-{VERSION}.tar.gz" for name in PACKAGES}
+WHEELS = {name: wheel(name, VERSION) for name in HISTORICAL_PACKAGES}
+ARCHIVES = {f"{name}-{VERSION}.tar.gz" for name in HISTORICAL_PACKAGES}
 
 
 def read_pins() -> dict[str, str]:
