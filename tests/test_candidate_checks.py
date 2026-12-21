@@ -111,7 +111,7 @@ def test_input_set(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
             q.prepare(dest, prior, tmp_path)
 
 
-ROADMAP = ROOT / "docs/roadmap"
+ROADMAP = ROOT / "engineering/roadmap"
 
 
 @pytest.mark.parametrize("record", ["candidate", "stable"])

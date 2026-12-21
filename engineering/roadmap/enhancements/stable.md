@@ -1,4 +1,8 @@
-# Install and verify ML Framework 1.1.0
+# Verify an archived ML Framework 1.1.0 installation
+
+For new installations, use the [current release](../releases/stable.md).
+The 1.1.0 download and tag have been retired. Use this procedure only
+with a retained copy of the original files.
 
 Use Python 3.12 and uv. On macOS install the OpenMP runtime with
 `brew install libomp`. Keep one trusted local writer. The
@@ -7,13 +11,12 @@ continue to apply. Leave 1.0.0 environments and their backups intact.
 
 ## Install the release
 
-Download the five wheels, five source archives and `SHA256SUMS` from
-[GitHub release v1.1.0](https://github.com/Jon-275/ml-framework/releases/tag/v1.1.0)
-into a new empty directory. Check the SHA-256 of the checksum file against the reviewed
+Copy the five 1.1.0 wheels, five source archives and `SHA256SUMS`
+from your archive into a new empty directory. Check the SHA-256 of the checksum file against the reviewed
 [1.1.0 record](1.1.0.md) before running these commands. Only use files from a trusted source.
 The record and manifest follow the package commit in Git history.
 
-From the download directory, check the ten files and install the tabular
+From that directory, check the ten files and install the tabular
 profile in a fresh environment. The example assumes a trusted dependency
 source or prepared cache.
 
@@ -41,9 +44,10 @@ locked procedure below to reproduce the reviewed installations.
 
 ## Repeat the offline checks
 
-Use the exact package source at `v1.1.0` in a separate clean checkout.
+Use a separate clean checkout of the original package source at
+`6c350c30d06393a88f7e390a8c6f24def2435f41`.
 Use the reviewed environment and a prepared uv cache. Set `manifest` to
-the absolute path of `docs/roadmap/enhancements/1.1.0.json` from main
+the absolute path of the [retained manifest](1.1.0.json) from main
 outside this checkout. Set `sha256` to the independent digest in the
 [1.1.0 record](1.1.0.md). Keep the prior release and candidate manifests separate.
 

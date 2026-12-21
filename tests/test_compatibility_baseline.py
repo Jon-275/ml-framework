@@ -30,12 +30,16 @@ def test_documented_calls_and_compatibility_imports() -> None:
     assert len(calls) == 128 == len({(item["module"], item["name"]) for item in calls})
     assert sum(ROOT / item["source"] == imports for item in calls) == 10
     for item in calls:
-        source = ROOT / item["source"]
+        # The signature fixture records the original location of each checked call.
+        path = Path(item["source"])
+        source = ROOT / (
+            "engineering" / path.relative_to("docs") if path.is_relative_to("docs") else path
+        )
         assert source.is_file(), item
         if source == imports:
             assert (item["module"], item["name"]) in compatible
         else:
-            assert source.parent.name in {"docs", "roadmap", "examples"}, item
+            assert source.parent.name in {"engineering", "roadmap", "examples"}, item
         call = attrgetter(item["name"])(import_module(item["module"]))
         signature = inspect.signature(call)
         parameters = [

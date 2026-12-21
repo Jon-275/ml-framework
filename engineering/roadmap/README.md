@@ -3,13 +3,13 @@
 The [next-generation roadmap](next-generation/README.md) tracks the 57 tasks
 from the [integrity fixes](releases/1.1.1.md) through [scoring](releases/1.2.0.md),
 [runtime recovery](releases/1.3.0.md) and [territory planning](../allocation.md).
-See the [release history](releases/stable.md#verified-releases) for downloads
+See the [release history](releases/stable.md#verified-releases) for source revisions
 and the [implementation review](next-generation/implementation.md) for local evidence.
 The [enhancement roadmap](enhancements/README.md) records the 1.1 work.
 
 ## Current installation
 
-[Install and verify ML Framework 1.4.0](releases/stable.md).
+[Install and verify ML Framework 1.4.0](../../docs/install.md).
 Follow the guide to verify the downloads and install all five packages together.
 
 ## Original 1.0 plan
@@ -145,7 +145,7 @@ M20, M23 and M24 assess E7 readiness. Enabling a managed service requires a sepa
 ## What every change must include
 
 Use the [organization and clarity skill](../../.agents/skills/repo-clarity/SKILL.md) during
-design and review. Start with the [package map](../../README.md#repository-guide).
+design and review. Start with the [package map](../README.md#repository-guide).
 
 - Before coding, identify the owner, affected callers and behavior to preserve.
 - Capture existing behavior before a refactor. For a fix, reproduce the failure first.
@@ -191,9 +191,9 @@ ci_seconds and published review rounds in rounds per version. Blank means unknow
 ## Publication record
 
 On 2026-12-19 UTC the owner consolidated the nine development stages
-from 0.1.2 through 0.9.0 into [v1.0.0](https://github.com/Jon-275/ml-framework/releases/tag/v1.0.0)
+from 0.1.2 through 0.9.0 into [v1.0.0](stable.md)
 in the private repository. This publication decision is separate from the earlier
-consumer signature waiver. The release tag resolves to `ef80989fa6c68e02eb1071ba31c87224e9641c9a`.
+consumer signature waiver. The release tag pointed to `ef80989fa6c68e02eb1071ba31c87224e9641c9a`.
 The [verification record](stable.md) followed the package revision. Consumer pins
 and deployment permissions are unchanged.
 

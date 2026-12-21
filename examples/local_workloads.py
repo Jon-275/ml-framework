@@ -1,4 +1,4 @@
-"""Measure a disposable local binary workflow. See docs/roadmap/storage.md."""
+"""Measure a disposable local binary workflow. See engineering/roadmap/storage.md."""
 
 from __future__ import annotations
 

@@ -82,7 +82,7 @@ def test_storage_and_limits(capsys: pytest.CaptureFixture[str]) -> None:
 def test_published_matrix() -> None:
     import math
 
-    path = Path(__file__).resolve().parents[1] / "docs" / "roadmap" / "scaling.csv"
+    path = Path(__file__).resolve().parents[1] / "engineering" / "roadmap" / "scaling.csv"
     with path.open() as stream:
         reader = csv.DictReader(stream)
         assert reader.fieldnames == list(trial.HEADER)
@@ -108,7 +108,7 @@ def test_guide_uses_single_rounding() -> None:
     from decimal import ROUND_HALF_UP, Decimal
     from statistics import median
 
-    root = Path(__file__).resolve().parents[1] / "docs" / "roadmap"
+    root = Path(__file__).resolve().parents[1] / "engineering" / "roadmap"
     with (root / "scaling.csv").open() as data:
         samples = list(csv.DictReader(data))
     guide = (root / "scaling.md").read_text()
@@ -194,7 +194,7 @@ def test_failed_capacity_trial_leaves_a_visible_stop(tmp_path: Path) -> None:
 def test_capacity_publication_reconciles_every_process() -> None:
     from examples.capacity_summary import summary
 
-    root = Path(__file__).resolve().parents[1] / "docs/roadmap/enhancements"
+    root = Path(__file__).resolve().parents[1] / "engineering/roadmap/enhancements"
     with (root / "stages.csv").open() as stream:
         records = list(csv.DictReader(stream))
     with (root.parent / "scaling.csv").open() as stream:

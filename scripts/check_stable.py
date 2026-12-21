@@ -9,7 +9,7 @@ from scripts.qualify_candidate import LOCK, Release, qualify, wheel
 from scripts.verify_install import PACKAGES, ROOT
 
 VERSION = "1.0.0"
-MANIFEST = ROOT / "docs/roadmap/stable-sha256.txt"
+MANIFEST = ROOT / "engineering/roadmap/stable-sha256.txt"
 WHEELS = {name: wheel(name, VERSION) for name in PACKAGES}
 ARCHIVES = {f"{name}-{VERSION}.tar.gz" for name in PACKAGES}
 

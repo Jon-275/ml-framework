@@ -13,11 +13,10 @@ from scripts.check_enhancement import artifacts
 from scripts.verify_install import ROOT
 
 GUIDES = {
-    ROOT / "docs/onboarding.md": "18509d32f2af800655d6f006ce31cfcb597f135569a3d8a529ed072a23933c5d",
-    ROOT
-    / "docs/forecasting-demo.md": "2a6982475989154e2496d827f12a904e42385e0461c5cf3d5211084ab365b99f",
-    ROOT / "docs/comparison.md": "281b15c82955b569ac5025c8bbc77f6513937ab7f6818304388e595dfec52a08",
-    ROOT / "README.md": "fb130a1bd19b843812a33d336b092f248aed8d4695b2a2f1ec380d21428584f9",
+    ROOT / "docs/lab.md": "fd8135f42a913e057bb5e6403a0dc9dfd21ecfdbfbe5244ae60b8c00f22c31c4",
+    ROOT / "docs/forecast.md": "2a6982475989154e2496d827f12a904e42385e0461c5cf3d5211084ab365b99f",
+    ROOT / "docs/audit.md": "281b15c82955b569ac5025c8bbc77f6513937ab7f6818304388e595dfec52a08",
+    ROOT / "README.md": "8ad00e5b17e4f1c768bc3a22051e6252927182556e0abe4df22711f70028cba0",
 }
 RESULT = "eca989ae037fd44be17a0d73303b9ceb09d41d6003d2e1fe3ddbd644ec35e482"
 PREPARE = """import json

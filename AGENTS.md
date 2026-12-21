@@ -58,10 +58,10 @@ exercise upgrades in disposable workspaces. Never activate a draft to fix a test
 ## Design and documentation
 
 Use [$repo-clarity](.agents/skills/repo-clarity/SKILL.md) when designing, changing or
-reviewing code structure, public interfaces or guides. Follow the [package map](README.md#repository-guide)
-and the [execution roadmap](docs/roadmap/README.md). Verify the affected workflow before closing a task.
+reviewing code structure, public interfaces or guides. Follow the [package map](engineering/README.md#repository-guide)
+and the [execution roadmap](engineering/roadmap/README.md). Verify the affected workflow before closing a task.
 
 ## Commands
 
 Use Python 3.12, `uv sync --locked`, `devloop doctor` and `devloop verify`.
-See [implementation milestones](docs/implementation-plan.md) for the local review sequence.
+See [implementation milestones](engineering/implementation-plan.md) for the local review sequence.

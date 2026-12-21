@@ -33,7 +33,7 @@ def reference_trials(records: list[dict[str, str]]) -> dict[tuple[int, str, int]
 
 def serial_pins() -> dict[tuple[int, str, int], tuple[str, str]]:
     """Load the retained N12b input and output digests from the same checkout."""
-    source = Path(__file__).resolve().parents[1] / "docs/roadmap/enhancements/stages.csv"
+    source = Path(__file__).resolve().parents[1] / "engineering/roadmap/enhancements/stages.csv"
     with source.open() as stream:
         return reference_trials(list(csv.DictReader(stream)))
 

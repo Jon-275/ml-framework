@@ -77,7 +77,7 @@ def test_changed_output_stops_each_mode(tmp_path: Path, mode: str) -> None:
 def test_missing_or_changed_serial_evidence_is_refused(key: str) -> None:
     from examples.capacity_summary import reference_trials
 
-    root = Path(__file__).resolve().parents[1] / "docs/roadmap/enhancements"
+    root = Path(__file__).resolve().parents[1] / "engineering/roadmap/enhancements"
     with (root / "stages.csv").open() as stream:
         records = list(csv.DictReader(stream))
     with pytest.raises(ValueError):
@@ -91,7 +91,7 @@ def test_paired_publication_and_thresholds() -> None:
 
     from examples.capacity_summary import summary
 
-    root = Path(__file__).resolve().parents[1] / "docs/roadmap/enhancements"
+    root = Path(__file__).resolve().parents[1] / "engineering/roadmap/enhancements"
     with (root / "alternatives.csv").open() as stream:
         records = list(csv.DictReader(stream))
     assert summary(records, "alternatives") == (root / "alternatives-summary.csv").read_text()
