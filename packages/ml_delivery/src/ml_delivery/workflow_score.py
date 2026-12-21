@@ -70,6 +70,10 @@ def inspect_batch(spec: WorkflowSpec, source: bytes) -> dict[str, int]:
     """Inspect approved inputs without opening any model or requiring labels."""
     if spec.mode != "score":
         raise ValueError("expected score mode")
+    if isinstance(spec.model, SavedModel) and spec.model.task == "forecasting":
+        from .workflow_forecast import inspect_batch as inspect_forecast
+
+        return inspect_forecast(spec, source)
     return batch_counts(len(_batch(spec, source)))
 
 
@@ -95,7 +99,11 @@ def score(
     ):
         raise ValueError("unverified model")
     if spec.model.task == "forecasting":
-        raise ValueError("expected a tabular model")
+        from .workflow_forecast import score as forecast_score
+
+        return forecast_score(
+            spec, source, fit_spec=fit_spec, bundle=bundle, model_digest=model_digest
+        )
     original = fit_spec.data
     data = spec.data
     if (
