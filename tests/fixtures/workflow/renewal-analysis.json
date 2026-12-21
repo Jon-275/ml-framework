@@ -1,0 +1,128 @@
+{
+  "schema_version": "analysis.v1",
+  "analysis_id": "analysis-fit",
+  "run_id": "fit",
+  "task": "classification",
+  "mode": "fit_and_evaluate",
+  "run_status": "committed",
+  "decision": {
+    "question": "Does usage improve next-day renewal ranking?",
+    "verdict": "eligible_for_review",
+    "summary": "Eligible for review. ROC AUC rose from 0.500000 with training prevalence to 0.861001. Gain 0.361001, one-sided 95% lower bound 0.324143.",
+    "owner": "Analysis reviewer",
+    "action": "Verify the sampling assumptions and test the proposed decision rule on a fresh authorized panel.",
+    "blockers": [],
+    "limitations": "The comparison did not record the sampling unit. Distinct accounts and calibrated probabilities cannot be inferred from it.",
+    "criteria": "The lower bound exceeds 0.02 and 145 minority events exceed the required 100."
+  },
+  "data": {
+    "design": "1,500 synthetic accounts from 1990-01-01 through 1994-02-08 UTC. Only sessions known by each daily cutoff. Next-day outcomes. Forward split after 1992-06-18, validation through 1993-04-14. Training median imputation and standardization. Fixed logistic regression, max_iter 300, random_state 42. Private scores cover all partitions.",
+    "source": 1500,
+    "rejected": 0,
+    "excluded": 0,
+    "train": 900,
+    "validation": 300,
+    "audit": 300,
+    "purged": 0,
+    "score": 0,
+    "delivered": 1500
+  },
+  "metrics": [
+    {
+      "id": "roc_auc",
+      "scope": "Validation only, row weighted",
+      "source": "fit.json / decision.gain",
+      "status": "available",
+      "reason": "Paired result",
+      "unit": "unitless",
+      "direction": "maximize",
+      "candidate": 0.8610011123470522,
+      "baseline": 0.5,
+      "gain": 0.36100111234705223,
+      "minimum_gain": 0.02,
+      "support": {
+        "rows": 300,
+        "units": 300,
+        "events": 145,
+        "series": null,
+        "groups": null
+      },
+      "uncertainty": {
+        "method": "One-sided 95% paired percentile, linear, capped at gain",
+        "level": 0.95,
+        "lower": 0.3241425783475783,
+        "upper": null,
+        "seed": "7953572441298064471",
+        "resample": "Sampling unit absent from comparison, reconstructed on unique synthetic rows",
+        "attempted": 1000,
+        "usable": 1000,
+        "omitted": 0
+      }
+    }
+  ],
+  "diagnostics": [
+    "155 positive and 145 negative validation rows. Event support here is the smaller class count.",
+    "AUC measures pair ordering. No fixed capacity, cost curve or supported subgroup supplied. Recheck after a change in usage or prevalence."
+  ],
+  "modules": {
+    "C01": {
+      "status": "available",
+      "detail": "Specification • 5e2daf43effb5d788647593e4ef4843ef63a1aa7bccc2e888b86ba086cede845"
+    },
+    "C02": {
+      "status": "available",
+      "detail": "Input • 99585478395fe8a9d8027a263372e610ca0b6929d15572c3d0cff49008e62dec"
+    },
+    "C03": {
+      "status": "available",
+      "detail": "Frozen membership • data"
+    },
+    "C04": {
+      "status": "available",
+      "detail": "Pipeline • data.design"
+    },
+    "C05": {
+      "status": "available",
+      "detail": "Model • 84145914beb71959a8a94d509f0d292d3bfbeafd237333a00576a3110d0155a4"
+    },
+    "C06": {
+      "status": "available",
+      "detail": "Matched analysis • metrics"
+    },
+    "C07": {
+      "status": "available",
+      "detail": "Decision • decision"
+    },
+    "C08": {
+      "status": "available",
+      "detail": "Commit • fit"
+    },
+    "C09": {
+      "status": "inapplicable",
+      "detail": "Fixed procedure, no external tuning"
+    },
+    "C10": {
+      "status": "inapplicable",
+      "detail": "No probability calibration requested"
+    },
+    "C11": {
+      "status": "inapplicable",
+      "detail": "No validated explanation requested"
+    },
+    "C12": {
+      "status": "inapplicable",
+      "detail": "No dated reference comparison"
+    }
+  },
+  "reproduction": {
+    "config": "5e2daf43effb5d788647593e4ef4843ef63a1aa7bccc2e888b86ba086cede845",
+    "input": "99585478395fe8a9d8027a263372e610ca0b6929d15572c3d0cff49008e62dec",
+    "model": "84145914beb71959a8a94d509f0d292d3bfbeafd237333a00576a3110d0155a4",
+    "runtime": "db742880454f58fd8e5730126991864da650bf98b6f2119933669bb80863ed6e · elapsed unavailable",
+    "inventory": [
+      "analysis.json",
+      "diagnostics.json"
+    ],
+    "usage": "Synthetic method review only. No activation, outreach, assignment or causal claims."
+  }
+}

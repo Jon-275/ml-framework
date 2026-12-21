@@ -1,0 +1,697 @@
+{
+  "$defs": {
+    "Count": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "Decision": {
+      "additionalProperties": false,
+      "description": "Recommendation for review. A decision cannot activate a model.",
+      "properties": {
+        "action": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "title": "Action",
+          "type": "string"
+        },
+        "blockers": {
+          "items": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Blockers",
+          "type": "array"
+        },
+        "criteria": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "title": "Criteria",
+          "type": "string"
+        },
+        "limitations": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "title": "Limitations",
+          "type": "string"
+        },
+        "owner": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "title": "Owner",
+          "type": "string"
+        },
+        "question": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "title": "Question",
+          "type": "string"
+        },
+        "summary": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "title": "Summary",
+          "type": "string"
+        },
+        "verdict": {
+          "$ref": "#/$defs/Verdict"
+        }
+      },
+      "required": [
+        "question",
+        "verdict",
+        "summary",
+        "owner",
+        "action",
+        "blockers",
+        "limitations",
+        "criteria"
+      ],
+      "title": "Decision",
+      "type": "object"
+    },
+    "Direction": {
+      "enum": [
+        "maximize",
+        "minimize",
+        "target",
+        "descriptive"
+      ],
+      "type": "string"
+    },
+    "Dispositions": {
+      "additionalProperties": false,
+      "description": "Disjoint row counts. Delivery is a separate coverage measure.",
+      "properties": {
+        "audit": {
+          "$ref": "#/$defs/Count"
+        },
+        "delivered": {
+          "$ref": "#/$defs/Count"
+        },
+        "design": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "title": "Design",
+          "type": "string"
+        },
+        "excluded": {
+          "$ref": "#/$defs/Count"
+        },
+        "purged": {
+          "$ref": "#/$defs/Count"
+        },
+        "rejected": {
+          "$ref": "#/$defs/Count"
+        },
+        "score": {
+          "$ref": "#/$defs/Count"
+        },
+        "source": {
+          "$ref": "#/$defs/Count"
+        },
+        "train": {
+          "$ref": "#/$defs/Count"
+        },
+        "validation": {
+          "$ref": "#/$defs/Count"
+        }
+      },
+      "required": [
+        "design",
+        "source",
+        "rejected",
+        "excluded",
+        "train",
+        "validation",
+        "audit",
+        "purged",
+        "score",
+        "delivered"
+      ],
+      "title": "Dispositions",
+      "type": "object"
+    },
+    "Fraction": {
+      "exclusiveMaximum": 1,
+      "exclusiveMinimum": 0,
+      "type": "number"
+    },
+    "Measure": {
+      "enum": [
+        "roc_auc",
+        "average_precision",
+        "brier",
+        "log_loss",
+        "mae",
+        "rmse",
+        "bias",
+        "mase",
+        "silhouette",
+        "adjusted_rand",
+        "stability",
+        "total_variation"
+      ],
+      "type": "string"
+    },
+    "MetricRecord": {
+      "additionalProperties": false,
+      "description": "One unrounded metric, with the source, panel scope and denominator.",
+      "properties": {
+        "baseline": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Baseline"
+        },
+        "candidate": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Candidate"
+        },
+        "direction": {
+          "$ref": "#/$defs/Direction"
+        },
+        "gain": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Gain"
+        },
+        "id": {
+          "$ref": "#/$defs/Measure"
+        },
+        "minimum_gain": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Minimum Gain"
+        },
+        "reason": {
+          "$ref": "#/$defs/Reason"
+        },
+        "scope": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "title": "Scope",
+          "type": "string"
+        },
+        "source": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "title": "Source",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "available",
+            "missing",
+            "undefined",
+            "suppressed",
+            "inapplicable"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "support": {
+          "$ref": "#/$defs/Support"
+        },
+        "uncertainty": {
+          "$ref": "#/$defs/Uncertainty"
+        },
+        "unit": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "title": "Unit",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "scope",
+        "source",
+        "status",
+        "reason",
+        "unit",
+        "direction",
+        "candidate",
+        "baseline",
+        "gain",
+        "minimum_gain",
+        "support",
+        "uncertainty"
+      ],
+      "title": "MetricRecord",
+      "type": "object"
+    },
+    "Module": {
+      "additionalProperties": false,
+      "description": "A reference to approved evidence or the reason for its absence.",
+      "properties": {
+        "detail": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "title": "Detail",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "available",
+            "missing",
+            "blocked",
+            "inapplicable",
+            "suppressed"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "status",
+        "detail"
+      ],
+      "title": "Module",
+      "type": "object"
+    },
+    "Modules": {
+      "additionalProperties": false,
+      "description": "Exactly one result per stage, including stages outside the requested mode.",
+      "properties": {
+        "C01": {
+          "$ref": "#/$defs/Module"
+        },
+        "C02": {
+          "$ref": "#/$defs/Module"
+        },
+        "C03": {
+          "$ref": "#/$defs/Module"
+        },
+        "C04": {
+          "$ref": "#/$defs/Module"
+        },
+        "C05": {
+          "$ref": "#/$defs/Module"
+        },
+        "C06": {
+          "$ref": "#/$defs/Module"
+        },
+        "C07": {
+          "$ref": "#/$defs/Module"
+        },
+        "C08": {
+          "$ref": "#/$defs/Module"
+        },
+        "C09": {
+          "$ref": "#/$defs/Module"
+        },
+        "C10": {
+          "$ref": "#/$defs/Module"
+        },
+        "C11": {
+          "$ref": "#/$defs/Module"
+        },
+        "C12": {
+          "$ref": "#/$defs/Module"
+        }
+      },
+      "required": [
+        "C01",
+        "C02",
+        "C03",
+        "C04",
+        "C05",
+        "C06",
+        "C07",
+        "C08",
+        "C09",
+        "C10",
+        "C11",
+        "C12"
+      ],
+      "title": "Modules",
+      "type": "object"
+    },
+    "Name": {
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,95}$",
+      "type": "string"
+    },
+    "Reason": {
+      "enum": [
+        "Paired result",
+        "Descriptive only",
+        "Descriptive only, two seeds",
+        "Descriptive only, correlated series",
+        "Only one class",
+        "Labels immature",
+        "Missing labels",
+        "Missing reference",
+        "Zero scale",
+        "Insufficient support",
+        "Privacy",
+        "Not requested",
+        "Not applicable"
+      ],
+      "type": "string"
+    },
+    "Reproduction": {
+      "additionalProperties": false,
+      "description": "Approved references for replay. Supplied predictions may have no fitted model.",
+      "properties": {
+        "config": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Config",
+          "type": "string"
+        },
+        "input": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Input",
+          "type": "string"
+        },
+        "inventory": {
+          "items": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Inventory",
+          "type": "array"
+        },
+        "model": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "title": "Model",
+          "type": "string"
+        },
+        "runtime": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "title": "Runtime",
+          "type": "string"
+        },
+        "usage": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "title": "Usage",
+          "type": "string"
+        }
+      },
+      "required": [
+        "config",
+        "input",
+        "model",
+        "runtime",
+        "inventory",
+        "usage"
+      ],
+      "title": "Reproduction",
+      "type": "object"
+    },
+    "Support": {
+      "additionalProperties": false,
+      "description": "Counts on one measurement scope. Unknown counts stay null.",
+      "properties": {
+        "events": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "groups": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rows": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "series": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "units": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "rows",
+        "units",
+        "events",
+        "series",
+        "groups"
+      ],
+      "title": "Support",
+      "type": "object"
+    },
+    "Uncertainty": {
+      "additionalProperties": false,
+      "description": "An interval or a named absence with complete resampling counts.",
+      "properties": {
+        "attempted": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "level": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Fraction"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lower": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Lower"
+        },
+        "method": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "title": "Method",
+          "type": "string"
+        },
+        "omitted": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resample": {
+          "maxLength": 2048,
+          "minLength": 1,
+          "title": "Resample",
+          "type": "string"
+        },
+        "seed": {
+          "anyOf": [
+            {
+              "pattern": "^(0|[1-9][0-9]{0,19})$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Seed"
+        },
+        "upper": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Upper"
+        },
+        "usable": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "method",
+        "level",
+        "lower",
+        "upper",
+        "seed",
+        "resample",
+        "attempted",
+        "usable",
+        "omitted"
+      ],
+      "title": "Uncertainty",
+      "type": "object"
+    },
+    "Verdict": {
+      "enum": [
+        "eligible_for_review",
+        "retain_baseline",
+        "blocked",
+        "unavailable"
+      ],
+      "type": "string"
+    }
+  },
+  "$id": "urn:ml-platform:contracts:analysis:v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Committed analysis, independent of any presentation and its publication status.",
+  "properties": {
+    "analysis_id": {
+      "$ref": "#/$defs/Name"
+    },
+    "data": {
+      "$ref": "#/$defs/Dispositions"
+    },
+    "decision": {
+      "$ref": "#/$defs/Decision"
+    },
+    "diagnostics": {
+      "items": {
+        "maxLength": 2048,
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Diagnostics",
+      "type": "array"
+    },
+    "metrics": {
+      "items": {
+        "$ref": "#/$defs/MetricRecord"
+      },
+      "title": "Metrics",
+      "type": "array"
+    },
+    "mode": {
+      "enum": [
+        "fit_and_evaluate",
+        "compare",
+        "score",
+        "monitor"
+      ],
+      "title": "Mode",
+      "type": "string"
+    },
+    "modules": {
+      "$ref": "#/$defs/Modules"
+    },
+    "reproduction": {
+      "$ref": "#/$defs/Reproduction"
+    },
+    "run_id": {
+      "$ref": "#/$defs/Name"
+    },
+    "run_status": {
+      "const": "committed",
+      "title": "Run Status",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": "analysis.v1",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "task": {
+      "enum": [
+        "classification",
+        "regression",
+        "clustering",
+        "forecasting"
+      ],
+      "title": "Task",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "analysis_id",
+    "run_id",
+    "task",
+    "mode",
+    "run_status",
+    "decision",
+    "data",
+    "metrics",
+    "diagnostics",
+    "modules",
+    "reproduction"
+  ],
+  "title": "AnalysisRecord",
+  "type": "object"
+}

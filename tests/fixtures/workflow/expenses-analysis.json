@@ -1,0 +1,130 @@
+{
+  "schema_version": "analysis.v1",
+  "analysis_id": "analysis-example-expenses",
+  "run_id": "example-expenses",
+  "task": "regression",
+  "mode": "compare",
+  "run_status": "committed",
+  "decision": {
+    "question": "Should the new monthly expense estimate replace the operating estimate?",
+    "verdict": "blocked",
+    "summary": "Hold the decision. Mean absolute error fell from USD 5 to USD 2 per business unit. Gain USD 3, one-sided 95% lower bound USD 3.",
+    "owner": "Analysis reviewer",
+    "action": "Obtain at least four additional independent units and repeat on an authorized panel.",
+    "blockers": [
+      "Six independent units contributed. Ten are required."
+    ],
+    "limitations": "More months from the same businesses cannot close this gap.",
+    "criteria": "The lower bound clears USD 1. All six rows and the group minimum of five units pass."
+  },
+  "data": {
+    "design": "January 2025. One monthly estimate per business at January 1 UTC. Outcomes closed February 1, mature February 10. Two supplied USD predictions. No transformations or model selection.",
+    "source": 6,
+    "rejected": 0,
+    "excluded": 0,
+    "train": 0,
+    "validation": 6,
+    "audit": 0,
+    "purged": 0,
+    "score": 0,
+    "delivered": 0
+  },
+  "metrics": [
+    {
+      "id": "mae",
+      "scope": "Matched validation, equal business weights",
+      "source": "expense.json / gain",
+      "status": "available",
+      "reason": "Paired result",
+      "unit": "USD",
+      "direction": "minimize",
+      "candidate": 2,
+      "baseline": 5,
+      "gain": 3,
+      "minimum_gain": 1,
+      "support": {
+        "rows": 6,
+        "units": 6,
+        "events": null,
+        "series": null,
+        "groups": 1
+      },
+      "uncertainty": {
+        "method": "One-sided 95% paired percentile, lower order statistic",
+        "level": 0.95,
+        "lower": 3,
+        "upper": null,
+        "seed": "7",
+        "resample": "Whole businesses",
+        "attempted": 1000,
+        "usable": 1000,
+        "omitted": 0
+      }
+    }
+  ],
+  "diagnostics": [
+    "Every candidate overestimates by USD 2 and every incumbent by USD 5. Constant paired differences explain the zero bootstrap spread.",
+    "Only the overall group exists. Review signed errors after new outcomes arrive. No prediction intervals supplied."
+  ],
+  "modules": {
+    "C01": {
+      "status": "available",
+      "detail": "Specification • 2569182b1433d7c8b73806f2cb446ea8072709203d11ada18f7527def8fa454c"
+    },
+    "C02": {
+      "status": "available",
+      "detail": "Input • ccc9e2800897fa683b29235c841f9cfa6eb746027940d6e0a92c5cad381f53df"
+    },
+    "C03": {
+      "status": "available",
+      "detail": "Supplied panel membership • data"
+    },
+    "C04": {
+      "status": "inapplicable",
+      "detail": "Supplied panel, no development run"
+    },
+    "C05": {
+      "status": "inapplicable",
+      "detail": "Supplied panel, no development run"
+    },
+    "C06": {
+      "status": "available",
+      "detail": "Matched analysis • metrics"
+    },
+    "C07": {
+      "status": "blocked",
+      "detail": "Six independent units contributed. Ten are required."
+    },
+    "C08": {
+      "status": "available",
+      "detail": "Commit • example-expenses"
+    },
+    "C09": {
+      "status": "inapplicable",
+      "detail": "Fixed procedure, no external tuning"
+    },
+    "C10": {
+      "status": "inapplicable",
+      "detail": "No class probabilities"
+    },
+    "C11": {
+      "status": "inapplicable",
+      "detail": "No validated explanation requested"
+    },
+    "C12": {
+      "status": "inapplicable",
+      "detail": "No dated reference comparison"
+    }
+  },
+  "reproduction": {
+    "config": "2569182b1433d7c8b73806f2cb446ea8072709203d11ada18f7527def8fa454c",
+    "input": "ccc9e2800897fa683b29235c841f9cfa6eb746027940d6e0a92c5cad381f53df",
+    "model": "synthetic-budget-v2 versus synthetic-budget-v1",
+    "runtime": "Not recorded in assessment",
+    "inventory": [
+      "analysis.json",
+      "diagnostics.json"
+    ],
+    "usage": "Synthetic method review only. No activation, outreach, assignment or causal claims."
+  }
+}

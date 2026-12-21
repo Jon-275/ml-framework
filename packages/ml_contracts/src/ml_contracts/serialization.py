@@ -7,6 +7,7 @@ from importlib.resources import files
 
 from pydantic import JsonValue
 
+from .analysis import AnalysisRecord
 from .base import ContractBase
 from .data import DatasetSpec, DataSnapshotRef
 from .errors import ErrorEnvelope
@@ -22,6 +23,7 @@ from .simulation import SimulationInputs
 from .workflow import WorkflowSpec
 
 CONTRACT_TYPES: dict[str, type[ContractBase]] = {
+    "analysis": AnalysisRecord,
     "workflow": WorkflowSpec,
     "decision-spec": DecisionSpec,
     "field-mapping": FieldMapping,

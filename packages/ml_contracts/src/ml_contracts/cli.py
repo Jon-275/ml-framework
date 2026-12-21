@@ -35,9 +35,9 @@ def main(argv: list[str] | None = None) -> int:
                 output["activation_verified"] = False
             print(json.dumps(output))
     except ValidationError as error:
-        if args.kind == "workflow":
+        if args.kind in {"workflow", "analysis"}:
             print(
-                json.dumps({"valid": False, "error": "check the workflow schema and settings"}),
+                json.dumps({"valid": False, "error": f"check the {args.kind} schema and settings"}),
                 file=sys.stderr,
             )
             return 1
@@ -56,8 +56,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except (OSError, ValueError) as error:
         message = str(error)
-        if args.kind == "workflow":
-            message = "check workflow file access and JSON format"
+        if args.kind in {"workflow", "analysis"}:
+            message = f"check {args.kind} file access and JSON format"
         elif args.kind == "simulation" and args.command == "schema":
             message = "cannot read packaged simulation schema, check the installation"
         elif args.kind == "simulation" and isinstance(error, OSError):
