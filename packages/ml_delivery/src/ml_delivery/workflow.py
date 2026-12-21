@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict, dataclass, replace
+from html import escape
 from importlib.resources import files
 from pathlib import Path
 from typing import Any, Literal, Self
@@ -12,6 +13,41 @@ from ml_contracts.workflow import FitModel
 
 from .model_io import DraftPorts, draft_ports
 from .workflow_spec import RunSpec, resolve
+
+
+@dataclass(frozen=True)
+class AggregateTable:
+    """A small, static table drawn only from the authorized inspection."""
+
+    caption: str
+    rows: tuple[tuple[str, str], ...]
+
+    def _repr_html_(self) -> str:
+        """Offer screen readers row headers and a descriptive caption."""
+        body = "".join(
+            f'<tr><th scope="row">{escape(key)}</th><td>{escape(value)}</td></tr>'
+            for key, value in self.rows
+        )
+        return f"<table><caption>{escape(self.caption)}</caption><tbody>{body}</tbody></table>"
+
+
+@dataclass(frozen=True)
+class AccessibleFigure:
+    """Provisional membership counts with the underlying numbers in reading order."""
+
+    counts: tuple[tuple[str, int], ...]
+
+    def _repr_html_(self) -> str:
+        """Pair a noninteractive proportional strip with an equivalent table."""
+        colors = ("#115e59", "#245b91", "#945319", "#686868")
+        spans = "".join(
+            f'<span style="flex:{count};background:{color};height:1rem"></span>'
+            for (_, count), color in zip(self.counts, colors, strict=True)
+        )
+        table = AggregateTable(
+            "Provisional partition counts", tuple((name, str(n)) for name, n in self.counts)
+        )
+        return f'<div aria-hidden="true" style="display:flex">{spans}</div>' + table._repr_html_()
 
 
 @dataclass(frozen=True)
@@ -53,6 +89,29 @@ class Receipt:
     def require_config_id(self) -> str:
         """Return the checked identifier for this design."""
         return self.require_valid().config_id
+
+    def training_profile(self) -> AggregateTable:
+        """Summarize only the training partition of a valid check."""
+        if not self.data_valid:
+            raise ValueError("check the data before requesting a training summary")
+        profile = self.details["training_profile"]
+        rows = [("Training rows", str(profile["rows"]))]
+        if profile.get("withheld"):
+            rows.append(("Feature summary", "Withheld for low support"))
+        else:
+            for feature in profile["features"]:
+                rows.append((feature["field"], "Constant" if feature["constant"] else "Varies"))
+            rows.append(("Monthly coverage", profile["coverage"]["status"]))
+        return AggregateTable("Training coverage", tuple(rows))
+
+    def split_view(self) -> AccessibleFigure:
+        """Return provisional membership, never outcomes or row identities."""
+        if not self.data_valid:
+            raise ValueError("check the data before requesting split counts")
+        counts = self.details["split_counts"]
+        return AccessibleFigure(
+            tuple((key, counts[key]) for key in ("train", "validation", "audit", "purged"))
+        )
 
     def require_valid(self) -> Self:
         """Fail on a completed but invalid check, including an unavailable provider."""
