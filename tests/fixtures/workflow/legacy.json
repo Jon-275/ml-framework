@@ -1,0 +1,143 @@
+{
+  "audit": {
+    "blockers": [],
+    "candidate_loss": 0.022500000000000003,
+    "gain": 0.2275,
+    "groups": [
+      [
+        "all",
+        6
+      ]
+    ],
+    "lower_95": 0.2275,
+    "metric": "brier",
+    "panel_digest": "b56f22738b703af6bee4c56ccc088953e16d22de7d79ac2616f4f63c624d2f39",
+    "plan_digest": "8fed2d9ea0bb07ecb41b1ff706cf6cf5be7e4e6b23add77b2ca2f30c19828b55",
+    "receipt": "eca989ae037fd44be17a0d73303b9ceb09d41d6003d2e1fe3ddbd644ec35e482",
+    "reference_loss": 0.25,
+    "rows": 12,
+    "schema_version": "0.1.0",
+    "unit": "probability",
+    "units": 6
+  },
+  "electricity": {
+    "168": {
+      "audit": 504,
+      "baseline": 1.38771844852692,
+      "candidate": 1.5143406277761358,
+      "draws": 1000,
+      "events": 1512,
+      "excluded": [],
+      "gain": -0.12662217924921557,
+      "interval": "one-sided 95% paired linear capped",
+      "metric": "mase",
+      "reason": "no_improvement",
+      "threshold": 0.05,
+      "training": [
+        1008,
+        1512,
+        2016
+      ],
+      "units": 3,
+      "validation": {
+        "keys": "be33148d976f2ab2b76f5ca73ab5ac62120003f1f84d6f6d5394040676ce8c26",
+        "rows": 1512
+      },
+      "verdict": "retain"
+    },
+    "24": {
+      "audit": 72,
+      "baseline": 0.9968811116926387,
+      "candidate": 0.6806770094456805,
+      "draws": 1000,
+      "events": 216,
+      "excluded": [],
+      "gain": 0.316204102246958,
+      "interval": "one-sided 95% paired linear capped",
+      "metric": "mase",
+      "reason": "better_candidate",
+      "threshold": 0.05,
+      "training": [
+        2016,
+        2016,
+        2016
+      ],
+      "units": 3,
+      "validation": {
+        "keys": "7367c157517f54587dddb6c68cf41b8305e8a57c106b040cc71d703e18993450",
+        "rows": 216
+      },
+      "verdict": "eligible"
+    }
+  },
+  "expenses": {
+    "blockers": [
+      "insufficient independent units"
+    ],
+    "candidate_loss": 2.0,
+    "gain": 3.0,
+    "groups": [
+      [
+        "all",
+        6
+      ]
+    ],
+    "lower_95": 3.0,
+    "metric": "mae",
+    "panel_digest": "ccc9e2800897fa683b29235c841f9cfa6eb746027940d6e0a92c5cad381f53df",
+    "plan_digest": "2569182b1433d7c8b73806f2cb446ea8072709203d11ada18f7527def8fa454c",
+    "reference_loss": 5.0,
+    "rows": 6,
+    "schema_version": "0.1.0",
+    "unit": "usd",
+    "units": 6
+  },
+  "inventory": {
+    "aliases": {
+      "logistic-regression": "logistic-regression",
+      "logistic_regression": "logistic-regression",
+      "sklearn.logistic-regression": "logistic-regression"
+    },
+    "calls": "85f1dc2bcb0e601cd9b9655434922e14a1cffb83cd663dcf5a74c238e570276f",
+    "distributions": {
+      "direct": "36f69f98117cfb3f629bfb7806b5abce545d70864d50a419075ab863d45da8b3",
+      "rebuilt": "2f011736fb8b99e643240a6ba190f7f59ebcd3c94d58d38a4a8ccc41f88df617"
+    },
+    "imports": "186a6a8e1dd66b7e38e621af4f800f91ecc4a0db07e07e25d3d0a4711658a395"
+  },
+  "renewal": {
+    "average_precision": 0.8814756719212398,
+    "baseline": 0.5,
+    "candidate": 0.8610011123470522,
+    "draws": 1000,
+    "events": 145,
+    "gain": 0.36100111234705223,
+    "input": "99585478395fe8a9d8027a263372e610ca0b6929d15572c3d0cff49008e62dec",
+    "interval": "one-sided 95% paired linear capped",
+    "metric": "roc_auc",
+    "partitions": {
+      "audit": {
+        "keys": "879a614571e48967ce24033169d922f00502d1e8b100749354b92e5546f2405b",
+        "rows": 300
+      },
+      "purged": {
+        "keys": "019f9c1c4dee1b531a88aed9c6e356cd7eed71b1e37652e8bd3b70c43650b920",
+        "rows": 0
+      },
+      "train": {
+        "keys": "892606b2393e8f485899e99965c9c462abefcdf87d110782befe23541e3c27f6",
+        "rows": 900
+      },
+      "validation": {
+        "keys": "202d8549cdb8e85792c97dab022e6c2e13ad83d2eaf5f34f0470f45c21ed04ee",
+        "rows": 300
+      }
+    },
+    "positive_rows": 155,
+    "reason": "better_candidate",
+    "split": "de88f6e4dd475e3eeb4899b87262a905514926c8248c786e124366982f67f7c7",
+    "threshold": 0.02,
+    "units": 300,
+    "verdict": "eligible"
+  }
+}
