@@ -148,7 +148,14 @@ def record_window(root: Path, panel: Signals, *, expected_generation: int | None
     """Append one authorized revision. Duplicate acknowledgments reopen the current head."""
     path = _path(root)
     stream = panel.stream()
-    with closing(connect_sqlite(path, isolation_level=None, synchronous="FULL")) as db, db:
+    with (
+        closing(connect_sqlite(path, isolation_level=None, synchronous="FULL", wal=False)) as db,
+        db,
+    ):
+        # Keep passive verification free of WAL sidecars in the stopped backup.
+        # An earlier local WAL file must transition under SQLite's exclusive lock.
+        if db.execute("PRAGMA journal_mode=DELETE").fetchone() != ("delete",):
+            raise ValueError("monitor journal transition unavailable")
         db.execute("BEGIN IMMEDIATE")
         db.execute(
             "CREATE TABLE IF NOT EXISTS heads(stream TEXT PRIMARY KEY,"

@@ -70,6 +70,21 @@ def test_s08(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert signal["analysis_id"] == results[1]["analysis_id"]
     assert "0.665" in json.dumps(signal) and "private-sentinel" not in json.dumps(signal)
 
+    from shutil import copytree
+
+    from ml_delivery.workflow_restore import authorize_restore, checkpoint
+
+    work = Path("unused").absolute()
+    assert session.status(request_id="watch").state == "succeeded"
+    key, digest = checkpoint(work)
+    backup = work.rename(tmp_path / "backup")
+    copytree(backup, work)
+    grant = tmp_path / "grant"
+    authorize_restore(work, expected_key=key, expected_digest=digest, authority=grant)
+    monkeypatch.setenv("ML_WORKFLOW_RESTORE_AUTHORITY", str(grant))
+    assert session.verify(run_id=pointer).state == "succeeded"
+    assert checkpoint(work) == (key, digest)
+
     ledger = Path("unused/workflow-data/monitor.sqlite")
     ledger.rename(ledger.with_suffix(".lost"))
     assert session.status(request_id="watch").state == "output_failed"
