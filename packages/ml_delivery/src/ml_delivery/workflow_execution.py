@@ -164,11 +164,19 @@ def _inspect(design: RunSpec, payload: bytes) -> FrozenInputs:
             from .workflow_monitor import inspect_window
             from .workflow_score import inspect_batch
 
-            counts = (
-                inspect_window(spec, payload)
-                if spec.mode == "monitor"
-                else inspect_batch(spec, payload)
-            )
+            if spec.mode != "monitor":
+                counts = inspect_batch(spec, payload)
+            elif spec.model.task == "forecasting":
+                from ml_contracts.workflow import Disabled
+
+                from .workflow_forecast import inspect_batch as inspect_grid
+
+                counts = inspect_grid(
+                    spec.model_copy(update={"mode": "score", "monitoring": Disabled(mode="none")}),
+                    payload,
+                )
+            else:
+                counts = inspect_window(spec, payload)
         else:
             counts = _family(spec).inspect_design(spec, payload)
         return FrozenInputs(
@@ -836,7 +844,7 @@ def _observe(path: Path, spec: WorkflowSpec, source: bytes, fit: WorkflowSpec, m
     config = WorkflowSpec.model_validate_json(saved.read("config.json", frozen_batch.config_bytes))
     analysis = saved.verified(scored.analysis, run_id=plan.score_run)
     if not (
-        binding.runtime == _runtime()
+        binding.runtime == _runtime(forecast=spec.model.task == "forecasting")
         and binding.source == sha256(source).hexdigest()
         and binding.config == config.digest() == analysis.reproduction.config
         and analysis.mode == "score"
@@ -844,6 +852,17 @@ def _observe(path: Path, spec: WorkflowSpec, source: bytes, fit: WorkflowSpec, m
         and fitted.model == scored.model == model == analysis.reproduction.model
     ):
         raise ValueError("changed window ancestry")
+    if spec.model.task == "forecasting":
+        from .workflow_forecast_monitor import observe
+
+        return observe(
+            spec,
+            source,
+            prior.read("predictions.json", fitted.predictions),
+            config,
+            saved.read("predictions.json", scored.predictions),
+            model,
+        )
     return monitor(
         spec,
         source,

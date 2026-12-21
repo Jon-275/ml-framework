@@ -59,6 +59,27 @@ def test_families(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         == fit.analysis_id
     )
 
+    from tests.test_workflow_50 import _plan
+
+    policy = _plan(0).model_dump(mode="json")
+    policy.update(
+        reference_start="2025-01-14T23:00:00Z",
+        reference_end="2025-01-28T23:00:00Z",
+        observe_start="2025-01-28T23:00:00Z",
+        observe_end="2025-01-29T00:00:00Z",
+        as_of="2025-02-05T00:00:00Z",
+        min_units=3,
+        reference_run=fit.run_id,
+        score_run=run.run_id,
+    )
+    doc.update(mode="monitor", monitoring=policy)
+    monitor = Workflow.from_draft(doc, workspace="work")
+    result = monitor.run(request_id="watch").require_success()
+    verified = session.verify(run_id=result.require_run_id())
+    assert verified.details["split_counts"]["score"] == 504
+    assert verified.decision and verified.decision["verdict"] == "unavailable"
+    assert "shifts" not in verified.details and "withheld" in verified.decision["summary"].lower()
+
 
 @pytest.mark.parametrize("name", ["clustering", "regression"])
 def test_numeric_modes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str) -> None:

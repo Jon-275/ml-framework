@@ -1178,7 +1178,7 @@ def _monitor_report(
     run_id: str, spec: WorkflowSpec, signals: Signals, runtime: str, elapsed: float
 ) -> AnalysisRecord:
     """Expose supported aggregate shifts only, with neither cell counts nor a model verdict."""
-    enough = signals.units >= signals.plan.min_units
+    enough = signals.units >= max(spec.output.min_cell, signals.plan.min_units)
     shifts = (
         (
             f"Input total variation {signals.input_shift:.12g}. "
