@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
@@ -185,3 +186,89 @@ def make_preprocessor(dataset: DatasetSpec) -> ColumnTransformer:
             )
         )
     return ColumnTransformer(transforms, remainder="drop", sparse_threshold=1.0)
+
+
+def _ordered(frame: pd.DataFrame, features: tuple[str, ...]) -> pd.DataFrame:
+    """Allow only the declared features and restore the order used at fit."""
+    if frame.empty or not frame.columns.is_unique or set(frame.columns) != set(features):
+        raise ValueError("FEATURE_MISMATCH: provide every declared feature exactly once")
+    return frame[list(features)]
+
+
+def _state_digest(pipeline: ColumnTransformer, schema: str) -> str:
+    """Bind the fitted statistics, learned categories and column layout to the recipe."""
+    from ml_contracts import canonical_digest
+
+    state: dict[str, Any] = {
+        "schema": schema,
+        "inputs": pipeline.feature_names_in_.tolist(),
+        "outputs": pipeline.get_feature_names_out().tolist(),
+        "sparse": bool(pipeline.sparse_output_),
+    }
+    branches = pipeline.named_transformers_
+    if "numeric" in branches:
+        numeric = branches["numeric"]
+        state.update(
+            medians=numeric["impute"].statistics_.tolist(),
+            means=numeric["scale"].mean_.tolist(),
+            scales=numeric["scale"].scale_.tolist(),
+        )
+    if "categorical" in branches:
+        encoder = branches["categorical"]["encode"]
+        state.update(
+            categories=[items.tolist() for items in encoder.categories_],
+            unknown=encoder.handle_unknown,
+        )
+    return canonical_digest(state)
+
+
+@dataclass(frozen=True)
+class FittedTransform:
+    """The training-only transformer and its reproducible feature provenance."""
+
+    pipeline: ColumnTransformer
+    features: tuple[str, ...]
+    schema: str
+    digest: str
+
+    def _inputs(self, frame: pd.DataFrame) -> pd.DataFrame:
+        """Reject changed learned values or a different input schema."""
+        if (
+            self.digest != _state_digest(self.pipeline, self.schema)
+            or tuple(self.pipeline.feature_names_in_) != self.features
+        ):
+            raise ValueError("FEATURE_MISMATCH: learned state changed")
+        return _ordered(frame, self.features)
+
+    def transform(self, frame: pd.DataFrame) -> Any:
+        """Apply the saved fold pipeline without refitting or extending its categories."""
+        from .threads import single_threaded
+
+        with single_threaded():
+            return self.pipeline.transform(self._inputs(frame))
+
+    def unknown_counts(self, frame: pd.DataFrame) -> dict[str, int]:
+        """Count ignored categorical levels after the same schema rules and imputation."""
+        import numpy as np
+
+        inputs = self._inputs(frame)
+        counts = {}
+        for name, branch, columns in self.pipeline.transformers_:
+            if name == "categorical":
+                encoded = branch[:-1].transform(inputs[columns])
+                levels = branch["encode"].categories_
+                for i, (column, known) in enumerate(zip(columns, levels, strict=True)):
+                    counts[column] = int((~np.isin(encoded[:, i], known)).sum())
+        return counts
+
+
+def fit_fold(train: pd.DataFrame, dataset: DatasetSpec) -> FittedTransform:
+    """Learn a new transformation from the authorized fold's projected features only."""
+    from .training_steps import fit_features
+
+    dataset = validated_training_dataset(dataset)
+    features = dataset.features
+    pipeline = make_preprocessor(dataset)
+    fit_features(_ordered(train, features), pipeline.fit)
+    schema = dataset.digest()
+    return FittedTransform(pipeline, features, schema, _state_digest(pipeline, schema))
