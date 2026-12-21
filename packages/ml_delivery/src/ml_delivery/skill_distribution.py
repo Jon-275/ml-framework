@@ -171,11 +171,21 @@ def _bundles(record: Record) -> dict[str, dict[str, str]]:
     return result
 
 
-def _inspect(root: Path, old: Record, new: Record) -> None:
+def _inspect(root: Path, old: Record, new: Record, catalog: dict[str, Files]) -> None:
     """Check all touched paths, the managed inventory and visible external scopes."""
     owned = _bundles(old)
+    # Absence from the receipt cannot grant ownership, even in the other layout.
+    recognized = {
+        f"{folder}/{key.split('/')[0]}"
+        for folder in set(HOSTS.values())
+        for files in catalog.values()
+        for key in files
+    }
+    for target in sorted(recognized - owned.keys()):
+        if _path(root, target).exists():
+            raise ValueError("Found unowned analyst bundle")
     targets = owned.keys() | _bundles(new).keys()
-    for target in sorted(targets):
+    for target in sorted(owned):
         if _tree(_path(root, target)) != owned.get(target, {}):
             raise ValueError("Changed or unowned target")
     data = _read(_path(root, ".devloop/manifest.json"))
@@ -249,7 +259,7 @@ def plan(
             version if version is not None else old["version"],
             catalog,
         )
-        _inspect(root, old, new)
+        _inspect(root, old, new, catalog)
         changes = {
             p: [old["files"].get(p), new["files"].get(p)]
             for p in sorted(old["files"].keys() | new["files"].keys())
@@ -270,12 +280,7 @@ def verify(project: Path) -> Record:
     with _lock(root):
         catalog = _catalog()
         record = _ready(root, catalog)
-        _inspect(root, record, record)
-        # A deleted receipt cannot turn a partially installed project into a clean one.
-        every = _receipt(set(HOSTS), record["version"], catalog)
-        for target in sorted(_bundles(every).keys() - _bundles(record).keys()):
-            if _path(root, target).exists():
-                raise ValueError("Found unowned analyst bundle")
+        _inspect(root, record, record, catalog)
         return {"state": "verified" if record["hosts"] else "absent", "qualified": False, **record}
 
 
@@ -349,7 +354,7 @@ def _recover(root: Path, plan_id: str, catalog: dict[str, Files]) -> Record:
                     raise ValueError("Transaction content changed")
     if {p.name for p in pending.iterdir()} != expected:
         raise ValueError("Unrecognized transaction file")
-    _inspect(root, current, current)
+    _inspect(root, current, current, catalog)
     with TemporaryDirectory(dir=root / STATE) as cleanup:
         pending.rename(Path(cleanup) / "complete")
     return {"state": "committed" if committed else "restored", "qualified": False, **current}
@@ -373,7 +378,7 @@ def apply(project: Path, plan_id: str) -> Record:
         new = next((r for r in candidates if _id(root, old, r) == plan_id), None)
         if new is None:
             raise ValueError("Unknown or stale plan")
-        _inspect(root, old, new)
+        _inspect(root, old, new, catalog)
         if old == new:
             return {"state": "unchanged", "qualified": False, **old}
         pending = _prepare(root, old, new, catalog[new["version"]])
@@ -386,7 +391,7 @@ def apply(project: Path, plan_id: str) -> Record:
                 staged = pending / f"new-{i}"
                 if staged.exists():
                     _move(staged, live)
-            _inspect(root, new, new)
+            _inspect(root, new, new, catalog)
             _move(pending / "receipt", root / STATE / "receipt.json")
         except (OSError, ValueError):
             _recover(root, plan_id, catalog)

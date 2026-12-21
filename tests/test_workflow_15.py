@@ -291,3 +291,36 @@ def test_reviewed_bytes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(dist, "__file__", str(tmp_path / "skill_distribution.py"))
     with pytest.raises(ValueError, match="Unreviewed"):
         dist._catalog()
+
+
+@pytest.mark.parametrize(("prior", "other"), [("codex", "claude"), ("claude", "codex")])
+@pytest.mark.parametrize("receipt_lost", [True, False])
+def test_shared_ownership_inventory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prior: str, other: str, receipt_lost: bool
+) -> None:
+    """A conflict in either physical layout blocks a new plan and a stale plan."""
+    from ml_delivery import skill_distribution as dist
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    project = tmp_path / "project"
+    project.mkdir()
+    stale = dist.plan(project, [other])
+    if receipt_lost:
+        dist.apply(project, dist.plan(project, [prior])["plan_id"])
+        assert dist.verify(project)["state"] == "verified"
+        (project / ".ml-skills/receipt.json").unlink()
+    else:
+        folder = ".agents" if prior == "codex" else ".claude"
+        item = project / folder / "skills/ml-design/SKILL.md"
+        item.parent.mkdir(parents=True)
+        item.write_bytes(b"local")
+    before = snapshot(project), set(project.rglob("*"))
+    with pytest.raises(ValueError, match="unowned"):
+        dist.plan(project, [other])
+    assert (snapshot(project), set(project.rglob("*"))) == before
+    with pytest.raises(ValueError, match="unowned"):
+        dist.apply(project, stale["plan_id"])
+    assert (snapshot(project), set(project.rglob("*"))) == before
+    with pytest.raises(ValueError, match="unowned"):
+        dist.verify(project)
+    assert (snapshot(project), set(project.rglob("*"))) == before
