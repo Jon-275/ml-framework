@@ -1,0 +1,427 @@
+"""Inspect frozen rows and return tabular evidence to the sole execution coordinator."""
+
+from __future__ import annotations
+
+import json
+import math
+from dataclasses import dataclass
+from datetime import timedelta
+from hashlib import sha256
+
+import numpy as np
+import pandas as pd
+from ml_contracts import DatasetSpec, canonical_digest
+from ml_contracts.analysis import (
+    AnalysisRecord,
+    Decision,
+    Dispositions,
+    Measures,
+    MetricRecord,
+    Module,
+    Modules,
+    Reproduction,
+    Support,
+    Uncertainty,
+    direction_for,
+)
+from ml_contracts.csv_format import parse_cell, parse_csv
+from ml_contracts.data import ColumnSpec, SplitSpec
+from ml_contracts.features import FeatureSpec
+from ml_contracts.promotion import decide, workflow_seed
+from ml_contracts.workflow import Evaluation, FitModel, Partition, WorkflowSpec
+from ml_framework.algorithm_catalog import Descriptor
+from ml_framework.data import Member, Membership, partition, row_key
+from ml_framework.preprocessing import fit_fold
+from ml_framework.promotion_evidence import FloatArray
+from ml_framework.threads import single_threaded
+
+from .intake import _instant
+from .tabular_runner import regression_plan
+
+
+def _encode(value: object) -> bytes:
+    """Use a stable nonexecutable representation for model state and paired scores."""
+    return json.dumps(value, allow_nan=False, sort_keys=True, separators=(",", ":")).encode()
+
+
+@dataclass(frozen=True)
+class _Inputs:
+    """Ordered, target-free numeric features, authorized labels and site identities."""
+
+    plan: Descriptor
+    rule: Evaluation
+    dataset: DatasetSpec
+    roster: Membership
+    frame: pd.DataFrame
+    sites: tuple[str, ...]
+    labels: dict[str, float]
+
+    def mask(self, stage: str) -> list[int]:
+        """Return positions relative to retained observations."""
+        return [i for i, m in enumerate(self.kept) if m.stage == stage]
+
+    @property
+    def kept(self) -> tuple[Member, ...]:
+        """Drop only rows purged by the approved split."""
+        return tuple(m for m in self.roster.members if m.stage != "purged")
+
+    def outcomes(self, stage: str) -> FloatArray:
+        """Open only the requested observed outcome panel."""
+        return np.array([self.labels[m.key] for m in self.kept if m.stage == stage], dtype=float)
+
+
+def _inputs(spec: WorkflowSpec, source: bytes) -> _Inputs:
+    """Check exact types, keys, elapsed availability and every source disposition."""
+    spec = WorkflowSpec.model_validate_json(spec.model_dump_json())
+    model, rule, split, data = spec.model, spec.evaluation, spec.split, spec.data
+    if not (
+        isinstance(model, FitModel)
+        and isinstance(rule, Evaluation)
+        and isinstance(split, Partition)
+        and not data.totals
+        and spec.execution.schedule is None
+        and spec.explanation.method == "none"
+    ):
+        raise ValueError("unsupported tabular workflow")
+    plan = regression_plan(model)
+    if not (
+        data.key == (data.entity, data.time)
+        and split.strategy == "temporal"
+        and spec.purpose.horizon_hours > 0
+        and data.target
+    ):
+        raise ValueError("expected dated site costs")
+    features = [f for f in data.fields if f.role == "feature"]
+    if any(f.dtype != "float" for f in features) or any(f.role == "key" for f in data.fields):
+        raise ValueError("use numeric feature columns and site keys")
+    dataset = DatasetSpec(
+        dataset_id=data.dataset,
+        primary_key=data.key,
+        time_column=data.time,
+        # Forward holdout predicts another date at observed sites. Split whole
+        # site-days, then sample complete site histories in paired inference.
+        entity_columns=data.key,
+        columns=tuple(
+            ColumnSpec(name=f.column, dtype=f.dtype, nullable=False, availability="at_origin")
+            for f in data.fields
+            if f.role != "target"
+        ),
+        features=tuple(f.column for f in features),
+        split=SplitSpec(
+            strategy="temporal",
+            validation_fraction=split.validation_fraction,
+            test_fraction=split.audit_fraction,
+            seed=split.seed,
+        ),
+    )
+    fields = {f.column: f.source for f in data.fields}
+    columns = set(fields.values()) | {f.available_at for f in features}
+    if data.mature_at:
+        columns.add(data.mature_at)
+    table = parse_csv(source, columns=sorted(columns))
+    if len(table.rows) != data.expected_rows:
+        raise ValueError("wrong source row count")
+    rows = []
+    timings = {}
+    numeric = FeatureSpec(name="value", dtype="float")
+    raw_rows = dict(zip(table.row_numbers, table.records(), strict=True))
+    for ordinal, raw in raw_rows.items():
+        site = raw[fields[data.entity]]
+        origin = _instant(raw[fields[data.time]])
+        mature = _instant(raw[data.mature_at]) if data.mature_at else origin
+        if (
+            not site.strip()
+            or mature > data.cutoff
+            or mature < origin + timedelta(hours=spec.purpose.horizon_hours)
+            or any(_instant(raw[f.available_at]) > origin for f in features)
+        ):
+            raise ValueError("invalid site or timing")
+        row = {
+            data.entity: site,
+            data.time: origin,
+            **{f.column: parse_cell(numeric, raw[f.source]) for f in features},
+        }
+        key = row_key(tuple(row[k] for k in data.key))
+        timings[key] = (ordinal, mature)
+        rows.append(row)
+    frame = pd.DataFrame(rows)
+    roster = partition(frame, dataset, timings, split.gap_hours)
+    ordered = roster.select(frame, dataset, "train", "validation", "audit")
+    labels = {}
+    if data.target:
+        for m in roster.members:
+            if m.stage in ("train", "validation"):
+                y = parse_cell(numeric, raw_rows[m.source_row][fields[data.target]])
+                if not isinstance(y, float):
+                    raise ValueError("missing numeric outcome")
+                labels[m.key] = y
+    return _Inputs(
+        plan,
+        rule,
+        dataset,
+        roster,
+        ordered[list(dataset.features)],
+        tuple(ordered[data.entity]),
+        labels,
+    )
+
+
+def inspect_design(spec: WorkflowSpec, source: bytes) -> dict[str, int]:
+    """Inspect a complete source without fitting or accessing storage."""
+    return _inputs(spec, source).roster.counts
+
+
+def _panel(data: _Inputs, candidate: FloatArray, baseline: FloatArray) -> bytes:
+    """Emit one record per retained key. Only validation carries outcomes."""
+    rows = []
+    for member, site, new, old in zip(data.kept, data.sites, candidate, baseline, strict=True):
+        rows.append(
+            dict(
+                key=member.key,
+                unit=site,
+                partition=member.stage,
+                label=data.labels.get(member.key) if member.stage == "validation" else None,
+                candidate=float(new),
+                baseline=float(old),
+            )
+        )
+    return _encode(dict(counts=data.roster.counts, rows=rows))
+
+
+def verify_panel(spec: WorkflowSpec, source: bytes, panel: bytes, counts: dict[str, int]) -> None:
+    """Reconcile authenticated bytes against membership and label scope without refitting."""
+    data = _inputs(spec, source)
+    try:
+        rows = json.loads(panel)["rows"]
+        methods = []
+        for name in ("candidate", "baseline"):
+            values = [row[name] for row in rows]
+            if any(type(x) not in (int, float) or not math.isfinite(x) for x in values):
+                raise ValueError("invalid score")
+            methods.append(np.array(values))
+        if counts != data.roster.counts or panel != _panel(data, methods[0], methods[1]):
+            raise ValueError("unmatched observations")
+    except (KeyError, TypeError, OverflowError) as exc:
+        raise ValueError("invalid prediction panel") from exc
+
+
+def _descriptive() -> Uncertainty:
+    """A descriptive comparison has no confidence claim."""
+    return Uncertainty(
+        method="Descriptive only",
+        level=None,
+        lower=None,
+        upper=None,
+        seed=None,
+        resample="No resampling",
+        attempted=0,
+        usable=0,
+        omitted=0,
+    )
+
+
+def _regression(
+    data: _Inputs, panel: bytes, model_id: str, spec: WorkflowSpec
+) -> tuple[tuple[MetricRecord, ...], Decision, tuple[str, ...]]:
+    """Use paired site histories to measure validation loss in the original units."""
+    rule = data.rule
+    if rule.alpha is None:
+        raise ValueError("missing inference rule")
+    rows = [r for r in json.loads(panel)["rows"] if r["partition"] == "validation"]
+    units, group = np.unique([r["unit"] for r in rows], return_inverse=True)
+    residuals = np.array(
+        [[r[name] - r["label"] for r in rows] for name in ("candidate", "baseline")]
+    )
+    absolute = np.abs(residuals)
+    mae = absolute.mean(axis=1)
+    gain = float(mae[1] - mae[0])
+    panel_id = sha256(panel).hexdigest()
+    prior = canonical_digest({"median": rows[0]["baseline"]})
+    seed = workflow_seed(panel_id, model_id, prior)
+    support = Support(rows=len(rows), units=len(units), events=None, series=None, groups=1)
+    interval = _descriptive()
+    if len(units) > 1:
+        rng = np.random.Generator(np.random.PCG64(seed))
+        sums = np.bincount(group, weights=absolute[1] - absolute[0])
+        counts = np.bincount(group)
+        draws = np.empty(rule.bootstrap_resamples)
+        for i in range(len(draws)):
+            index = rng.integers(0, len(units), len(units))
+            draws[i] = sums[index].sum() / counts[index].sum()
+        interval = Uncertainty(
+            method="Paired percentile, linear, capped at gain",
+            level=1 - rule.alpha,
+            lower=min(gain, float(np.quantile(draws, rule.alpha))),
+            upper=None,
+            seed=str(seed),
+            resample=f"Whole sites, PCG64, NumPy {np.__version__}, "
+            f"sorted order {canonical_digest(units.tolist())}",
+            attempted=len(draws),
+            usable=len(draws),
+            omitted=0,
+        )
+    metrics = []
+    scores = {
+        "mae": mae,
+        "rmse": np.sqrt((residuals**2).mean(axis=1)),
+        "bias": residuals.mean(axis=1),
+    }
+    for name in (rule.primary, *rule.secondary):
+        new, old = map(float, scores[name])
+        metrics.append(
+            MetricRecord(
+                id=name,
+                scope="Validation, row weighted",
+                source=panel_id,
+                status="available",
+                reason="Paired result",
+                unit="USD",
+                direction=direction_for(name),
+                candidate=new,
+                baseline=old,
+                gain=None if name == "bias" else old - new,
+                minimum_gain=rule.minimum_improvement if name == "mae" else None,
+                support=support,
+                uncertainty=interval if name == "mae" else _descriptive(),
+            )
+        )
+    evidence = Measures(
+        panel_digest=panel_id,
+        rule_digest=rule.digest(),
+        candidate_digest=model_id,
+        reference_digest=prior,
+        config_id=spec.digest(),
+        metrics=tuple(metrics),
+        **data.roster.counts,
+    )
+    decision = decide(
+        evidence,
+        rule,
+        question=spec.purpose.question,
+        owner=spec.purpose.reviewer,
+        min_cell=spec.output.min_cell,
+    )
+    lo, hi = np.quantile(residuals[0], [0.05, 0.95])
+    spread = float(np.ptp(np.quantile(data.outcomes("train"), [0.25, 0.75])))
+    notes = (
+        f"Signed error in USD (prediction minus actual), 5th percentile {lo:.6g}, "
+        f"95th percentile {hi:.6g}. Positive errors overstate costs.",
+        f"Validation MAE / training interquartile range {mae[0] / spread:.6g}."
+        if spread
+        else "Scaled error unavailable because training spread is zero.",
+        "The uncertainty calculation assumes independent sites. Shared shocks can weaken it.",
+    )
+    return tuple(metrics), decision, notes
+
+
+def execute(
+    spec: WorkflowSpec, source: bytes, *, run_id: str, config_id: str, runtime_digest: str
+) -> tuple[bytes | None, bytes, AnalysisRecord]:
+    """Fit on frozen training rows, reconstruct numeric state and check prediction parity."""
+    if spec.digest() != config_id:
+        raise ValueError("configuration changed")
+    data = _inputs(spec, source)
+    train = data.mask("train")
+    features = fit_fold(data.frame.iloc[train], data.dataset)
+    matrix = np.asarray(features.transform(data.frame), dtype=float)
+    scaler = features.pipeline.named_transformers_["numeric"]["scale"]
+    state = dict(
+        descriptor=data.plan.fingerprint,
+        features=list(data.dataset.features),
+        center=scaler.mean_.tolist(),
+        scale=scaler.scale_.tolist(),
+    )
+    model = data.plan.build()
+    with single_threaded():
+        y = data.outcomes("train")
+        model.fit(matrix[train], y)
+        state.update(
+            weights=model.coef_.tolist(),
+            intercept=float(model.intercept_),
+            median=float(np.median(y)),
+        )
+        bundle = _encode(state)
+        saved = json.loads(bundle)
+        x = (data.frame[saved["features"]].to_numpy() - saved["center"]) / saved["scale"]
+        predicted = x @ np.array(saved["weights"]) + saved["intercept"]
+        if not np.array_equal(predicted, model.predict(matrix)):
+            raise ValueError("restored Ridge scores differ")
+        panel = _panel(data, predicted, np.full(len(x), saved["median"]))
+    model_id = sha256(bundle).hexdigest()
+    metrics, decision, notes = _regression(data, panel, model_id, spec)
+    design = (
+        f"{spec.purpose.population}. Forward validation by date. "
+        f"Ridge versus training median with {data.plan.model.parameters.model_dump_json()}. "
+        "Numeric inputs standardized on training data. Costs in USD."
+    )
+    counts = data.roster.counts
+    source_id = sha256(source).hexdigest()
+    identity = canonical_digest(
+        [
+            run_id,
+            config_id,
+            runtime_digest,
+            model_id,
+            source_id,
+            sha256(panel).hexdigest(),
+            decision.digest(),
+        ]
+    )
+    skip = Module(status="inapplicable", detail="Not requested.")
+    modules = Modules(
+        C01=Module(status="available", detail=config_id),
+        C02=Module(status="available", detail=source_id),
+        C03=Module(status="available", detail=data.roster.digest),
+        C04=Module(status="available", detail=features.digest),
+        C05=Module(status="available", detail=model_id),
+        C06=Module(status="available", detail="metrics"),
+        C07=Module(
+            status="blocked" if decision.verdict == "blocked" else "available",
+            detail=data.rule.digest(),
+        ),
+        C08=Module(status="available", detail=run_id),
+        C09=skip,
+        C10=skip,
+        C11=skip,
+        C12=skip,
+    )
+    return (
+        bundle,
+        panel,
+        AnalysisRecord(
+            schema_version="analysis.v1",
+            analysis_id=identity,
+            run_id=run_id,
+            task=data.plan.model.task,
+            mode="fit_and_evaluate",
+            run_status="committed",
+            decision=decision,
+            metrics=metrics,
+            diagnostics=notes,
+            modules=modules,
+            data=Dispositions(
+                design=design,
+                source=spec.data.expected_rows,
+                rejected=0,
+                excluded=0,
+                score=0,
+                delivered=len(data.kept),
+                **counts,
+            ),
+            reproduction=Reproduction(
+                config=config_id,
+                input=source_id,
+                model=model_id,
+                runtime=runtime_digest,
+                inventory=(
+                    "config.json",
+                    "source.csv",
+                    "bundle.bin",
+                    "predictions.json",
+                    "analysis.json",
+                    "inventory.json",
+                ),
+                usage=spec.purpose.intended_use + ". No activation or customer decisions.",
+            ),
+        ),
+    )
