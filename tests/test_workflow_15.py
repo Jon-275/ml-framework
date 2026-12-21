@@ -110,8 +110,8 @@ def test_host_dist(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     original = dist._catalog()
     current = dist.VERSION
     upgraded = {name: data + b"\n" for name, data in original[current].items()}
-    monkeypatch.setattr(dist, "_catalog", lambda: {**original, "0.5.0": upgraded})
-    update = dist.plan(root, ["codex"], version="0.5.0")
+    monkeypatch.setattr(dist, "_catalog", lambda: {**original, "0.6.0": upgraded})
+    update = dist.plan(root, ["codex"], version="0.6.0")
     for stop in range(1, 19):
         with monkeypatch.context() as patch:
             interrupt(patch, stop)
@@ -131,7 +131,7 @@ def test_host_dist(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         with pytest.raises(KeyboardInterrupt):
             dist.apply(root, update["plan_id"])
     assert dist.apply(root, update["plan_id"])["state"] == "committed"
-    assert dist.verify(root)["version"] == "0.5.0"
+    assert dist.verify(root)["version"] == "0.6.0"
     dist.apply(root, dist.plan(root, ["codex"], version=current)["plan_id"])
     assert snapshot(root) == before
     dist.apply(root, dist.plan(root, ["codex"], remove=True)["plan_id"])
@@ -289,6 +289,9 @@ def test_reviewed_bytes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
             assert b"restricted" in template
         elif name in ("ml-score", "ml-compare", "ml-analyze"):
             assert b"Stop without calling a tool." in dist._catalog()["0.3.0"][name + "/SKILL.md"]
+            assert b"restricted" in template
+        elif name == "ml-monitor":
+            assert b"Stop without calling a tool." in dist._catalog()["0.4.0"][name + "/SKILL.md"]
             assert b"restricted" in template
         elif name not in ("ml-design", "ml-check-data"):
             assert b"Stop without calling a tool." in template

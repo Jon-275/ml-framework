@@ -1,7 +1,16 @@
 ---
 name: ml-monitor
-description: "Reserved for ml-monitor. This operation is unavailable."
+description: "Check distribution shifts and local alerts between an approved reference and a verified later batch. Skip training, deployment, job scheduling and unsupported claims about outcomes."
 ---
 
-Stop without calling a tool. This resource has no enabled operation.
-The [shared contract](contract.md) defines the requirements for future use.
+# Review a monitoring window
+
+Read the [shared contract](contract.md). Stop without a restricted operator broker. Ask for the approved reference, scored batch, half-open dates, policy and destination if any are unclear. Only use the exact approved window and input revision.
+
+For an authorized new observation use the bound configuration and request ID.
+
+```json
+{"skill":"ml-monitor","operation":"run","path":"window.yaml","request_id":"observe01"}
+```
+
+Check **status** by the original request ID after a lost reply. Use **inspect** by run ID for an existing window. Require verified monitoring evidence. Describe supported aggregate input and score shifts separately. Withhold small groups and individual values. An alert calls for investigation. Missing or immature outcomes cannot establish accuracy or clear an incident. Refer a changed reference or late correction to the operator. Never acknowledge an alert, contact anyone or change policy.

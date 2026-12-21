@@ -128,7 +128,7 @@ def _check(design: RunSpec) -> WorkflowSpec:
     spec = design.spec()
     if spec.execution.schedule is not None:
         raise ValueError("UNSUPPORTED_OPERATION")
-    if isinstance(spec.model, SavedModel) and spec.mode == "score":
+    if isinstance(spec.model, SavedModel) and spec.mode in ("score", "monitor"):
         return spec
     if (
         isinstance(spec.model, FitModel)
@@ -161,9 +161,14 @@ def _inspect(design: RunSpec, payload: bytes) -> FrozenInputs:
         isinstance(spec.model, FitModel) and spec.model.task != "classification"
     ):
         if isinstance(spec.model, SavedModel):
+            from .workflow_monitor import inspect_window
             from .workflow_score import inspect_batch
 
-            counts = inspect_batch(spec, payload)
+            counts = (
+                inspect_window(spec, payload)
+                if spec.mode == "monitor"
+                else inspect_batch(spec, payload)
+            )
         else:
             counts = _family(spec).inspect_design(spec, payload)
         return FrozenInputs(
@@ -363,13 +368,16 @@ def analyze(data: Prepared, claim: RequestReceipt) -> ExecutionInventory:
             from .workflow_score import score
 
             prior, old, model = _pinned(data.workspace, data.spec.model.artifact_run)
-            scores = score(
-                data.spec,
-                data.source,
-                fit_spec=old,
-                bundle=prior.read("bundle.bin", model),
-                model_digest=model,
-            )
+            if data.spec.mode == "monitor":
+                scores = _observe(data.workspace, data.spec, data.source, old, model)
+            else:
+                scores = score(
+                    data.spec,
+                    data.source,
+                    fit_spec=old,
+                    bundle=prior.read("bundle.bin", model),
+                    model_digest=model,
+                )
         else:
             from .workflow_model import fit_bundle, predict_panel
 
@@ -531,6 +539,13 @@ def _verify_inputs(path: Path, row: RequestReceipt, out: Outputs) -> None:
         if plan.digest() != saved.watermark or PAIRS.dump_json(rows) != panel:
             raise ValueError("inconsistent panel")
     else:
+        if selected.mode == "monitor":
+            if not isinstance(selected.model, SavedModel):
+                raise ValueError("missing reference")
+            _, fit, model = _pinned(path, selected.model.artifact_run)
+            if out.model != model or panel != _observe(path, selected, source, fit, model):
+                raise ValueError("changed window")
+            return
         io.read("bundle.bin", out.model)
         io.check_panel(panel, saved.counts)
         spec = WorkflowSpec.model_validate_json(config)
@@ -583,7 +598,25 @@ def lookup(
         or record.reproduction.input != row.binding.source
     ):
         raise ValueError("inconsistent analysis identity")
+    shifts: dict[str, object] = {}
     try:
+        if record.mode == "monitor":
+            from ml_framework.monitoring import Signals
+
+            from .workflow_monitor import commit_window
+
+            raw = io.read("predictions.json", out.predictions)
+            window = Signals.model_validate_json(raw)
+            if (window.model_digest, window.source_digest, window.config_id) != (
+                out.model,
+                row.binding.source,
+                row.binding.config,
+            ):
+                raise ValueError("changed monitor identity")
+            if op == "run":
+                commit_window(path / "workflow-data", raw)
+            if window.units >= max(out.min_cell, window.plan.min_units):
+                shifts["shifts"] = {"input": window.input_shift, "score": window.score_shift}
         if publish is not None:
             io.publish(out.analysis, run_id=out.run_id, request_id=publish)
         presentation = io.verify(out.analysis, run_id=out.run_id)
@@ -607,6 +640,7 @@ def lookup(
             split_counts=counts,
             mode=record.mode,
             metrics=projection["metrics"],
+            **shifts,
             locators=["workflow-data/" + loc for loc in presentation.locators],
             manifest_digest=presentation.manifest_digest,
             snapshot=row.binding.snapshot,
@@ -614,7 +648,15 @@ def lookup(
             progress=100,
             created_at=row.created_at.isoformat(),
             checks=["analysis", "presentation"]
-            + (["private inputs", "model", "predictions"] if op == "verify" else []),
+            + (
+                [
+                    "private inputs",
+                    *(["model"] if out.model and record.mode != "monitor" else []),
+                    "predictions",
+                ]
+                if op == "verify"
+                else []
+            ),
         ),
         state="succeeded",
         request_id=publish if op == "report" else request_id or row.binding.request_id,
@@ -768,3 +810,41 @@ def _family(spec: WorkflowSpec) -> TaskPlan:
 
         return workflow_tabular
     raise ValueError("unsupported fitted family")
+
+
+def _observe(path: Path, spec: WorkflowSpec, source: bytes, fit: WorkflowSpec, model: str) -> bytes:
+    """Check both committed ancestors without reopening executable model content."""
+    from ml_contracts.workflow import Monitor
+
+    from .workflow_monitor import monitor
+
+    plan = spec.monitoring
+    if not isinstance(plan, Monitor):
+        raise ValueError("missing window")
+    reference = current(path, run_id=plan.reference_run)
+    batch = current(path, run_id=plan.score_run)
+    prior, fitted = _inventory(path, reference)
+    saved, scored = _inventory(path, batch)
+    binding = batch.binding
+    frozen_batch = FrozenInputs.model_validate_json(saved.read("inventory.json", binding.snapshot))
+    config = WorkflowSpec.model_validate_json(saved.read("config.json", frozen_batch.config_bytes))
+    analysis = saved.verified(scored.analysis, run_id=plan.score_run)
+    if not (
+        binding.runtime == _runtime()
+        and binding.source == sha256(source).hexdigest()
+        and binding.config == config.digest() == analysis.reproduction.config
+        and analysis.mode == "score"
+        and analysis.reproduction.input == binding.source
+        and fitted.model == scored.model == model == analysis.reproduction.model
+    ):
+        raise ValueError("changed window ancestry")
+    return monitor(
+        spec,
+        source,
+        fit_spec=fit,
+        fit_source=prior.read("source.csv", reference.binding.source),
+        fit_panel=prior.read("predictions.json", fitted.predictions),
+        score_spec=config,
+        score_panel=saved.read("predictions.json", scored.predictions),
+        model_digest=model,
+    )

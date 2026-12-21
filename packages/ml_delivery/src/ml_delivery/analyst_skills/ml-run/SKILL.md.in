@@ -1,9 +1,9 @@
 ---
 name: ml-run
-description: "Preview or run a fixed renewal classifier, submit one durable job, check progress, or handle an explicit cancellation or retry. Skip unrelated requests, scheduling and deployment."
+description: "Preview or run an approved classification, regression, clustering or forecasting design, submit one durable job, check progress, or handle an explicit cancellation or retry. Skip unrelated requests, scheduling and deployment."
 ---
 
-# Run or track renewal work
+# Run or track a model fit
 
 Read the [shared contract](contract.md). Stop without the restricted operator broker. Use one typed adapter request per authorized action. Never run a shell, start a worker or schedule a job from chat.
 

@@ -34,6 +34,7 @@ OPERATIONS = {
     "ml-report": {"inspect", "report", "status"},
     "ml-verify": {"verify"},
     "ml-score": {"run", "status"},
+    "ml-monitor": {"run", "status", "inspect"},
     "ml-analyze": {"inspect"},
     "ml-compare": {"run", "compare", "status"},
 }
@@ -259,7 +260,12 @@ def _bind(
             from .workflow_execution import _check
 
             design = _check(spec)
-            allowed = {"ml-run": "fit_and_evaluate", "ml-score": "score", "ml-compare": "compare"}
+            allowed = {
+                "ml-run": "fit_and_evaluate",
+                "ml-score": "score",
+                "ml-monitor": "monitor",
+                "ml-compare": "compare",
+            }
             if design.mode != allowed.get(data["skill"]):
                 raise NotImplementedError
             argv.extend(("--request-id", _id(data["request_id"])))
@@ -558,9 +564,19 @@ def _published(result: Record, op: str) -> Record:
 
     details = result["details"]
     _require(result["evidence_status"] == "verified" and result["timed_out"] is False)
+    shifts = {}
+    if "shifts" in details:
+        values = details["shifts"]
+        _require(
+            details["mode"] == "monitor"
+            and values.keys() == {"input", "score"}
+            and all(type(x) is float and 0 <= x <= 1 for x in values.values())
+        )
+        shifts["shifts"] = values
     _require(
         details.keys()
         == {
+            *shifts,
             "checks",
             "manifest_digest",
             "metrics",
@@ -577,7 +593,7 @@ def _published(result: Record, op: str) -> Record:
     report = result["report_id"]
     _require(bool(re.fullmatch("report-" + _DIGEST, report)))
     mode = details["mode"]
-    _require(mode in {"fit_and_evaluate", "compare", "score"})
+    _require(mode in {"fit_and_evaluate", "compare", "score", "monitor"})
     if mode == "compare":
         _require(result["artifact_id"] is None)
     else:
@@ -590,13 +606,19 @@ def _published(result: Record, op: str) -> Record:
         _require(bool(re.fullmatch(_DIGEST, digest)))
     checks = ["analysis", "presentation"]
     if op == "verify":
-        checks.extend(("private inputs", "model", "predictions"))
+        checks.extend(
+            (
+                "private inputs",
+                *(["model"] if mode not in ("monitor", "compare") else []),
+                "predictions",
+            )
+        )
     _require(details["checks"] == checks)
     locators = [f"workflow-data/presentations/{report}/report.{ext}" for ext in ("json", "md")]
     _require(details["locators"] == locators)
     counts = details["split_counts"]
     expected = {"train", "validation", "audit", "purged"}
-    if mode == "score":
+    if mode in ("score", "monitor"):
         expected.add("score")
     _require(counts.keys() == expected)
     _counts(list(counts.values()))
@@ -648,6 +670,7 @@ def _published(result: Record, op: str) -> Record:
             withheld_blockers=withheld,
             mode=mode,
             metrics=projected,
+            **shifts,
             omitted_metrics=len(metrics) - len(projected),
         ),
         "next_action": "Review the verified report and all limitations locally.",
@@ -682,10 +705,13 @@ def _execution(result: Record, data: Record, grant: Grant) -> Record:
         if op in ("run", "compare"):
             expected_mode = {
                 "ml-score": "score",
+                "ml-monitor": "monitor",
                 "ml-compare": "compare",
                 "ml-run": "fit_and_evaluate",
             }
             _require(result["details"]["mode"] == expected_mode.get(data["skill"]))
+        if data["skill"] == "ml-monitor":
+            _require(result["details"]["mode"] == "monitor")
         return _published(result, op)
     _require(op in ("submit", "status", "wait", "cancel", "retry"))
     _require(
