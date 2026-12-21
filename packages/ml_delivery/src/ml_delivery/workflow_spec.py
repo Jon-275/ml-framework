@@ -77,7 +77,8 @@ def _scalar(event: events.ScalarEvent, path: str = "") -> Scalar:
     token = event.value
     _text(token)
     if event.style is not None:
-        return token
+        # JSON writers can encode a non-BMP scalar as two UTF-16 escapes.
+        return token.encode("utf-16-le", "surrogatepass").decode("utf-16-le")
     if token in ("true", "false", "null") or _NUMBER.fullmatch(token):
         value: Scalar = json.loads(token)
         if isinstance(value, float) and not math.isfinite(value):

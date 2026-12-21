@@ -134,3 +134,14 @@ from ml_delivery.workflow_spec import resolve
 assert resolve(sys.stdin.buffer.read(), kind='json').algorithm == 'logistic-regression'
 """
     subprocess.run([sys.executable, "-I", "-c", program], input=DRAFT.read_bytes(), check=True)
+
+
+def test_unicode_round_trip() -> None:
+    """Canonical output must remain a valid input for text beyond the BMP."""
+    from ml_delivery.workflow_spec import resolve
+
+    data = json.loads(DRAFT.read_bytes())
+    data["purpose"]["population"] = "Synthetic accounts 🌎"
+    parsed = resolve(data)
+    assert resolve(parsed.canonical, kind="json").canonical == parsed.canonical
+    assert resolve(json.dumps(data).encode(), kind="json").config_id == parsed.config_id
