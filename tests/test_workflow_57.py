@@ -22,6 +22,7 @@ def test_s08(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         .require_success()
     )
     spec, raw = _batch()
+    raw = raw.replace(b"b007", b"private-sentinel")
     doc = spec.model_dump(mode="json")
     doc["model"]["artifact_run"] = fit.require_run_id()
     Path("batch.csv").write_bytes(raw)
@@ -39,6 +40,25 @@ def test_s08(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     doc.update(mode="monitor", monitoring=policy)
     config = root / "window.json"
     config.write_text(json.dumps(doc))
+    from unittest.mock import patch
+
+    from ml_delivery import workflow_monitor
+
+    session = Workflow.open(workspace="unused")
+    monitor = Workflow.from_draft(doc, workspace="unused")
+    with patch.object(workflow_monitor, "commit_window", side_effect=OSError("disk full")):
+        stopped = monitor.run(request_id="watch")
+    assert stopped.state == "output_failed"
+    pointer = stopped.require_run_id()
+    with pytest.raises(ValueError):
+        session.report(run_id=pointer, request_id="recover")
+    with pytest.raises(ValueError):
+        session.verify(run_id=pointer)
+    assert session.status(run_id=pointer).state == "output_failed"
+    assert session.status(job_id=stopped.require_job_id()).state == "output_failed"
+    assert not Path("unused/workflow-data/monitor.sqlite").exists()
+    restored = monitor.run(request_id="watch").require_success()
+    assert restored.run_id == pointer and session.verify(run_id=pointer).state == "succeeded"
     results = [
         request(root, config, "ml-monitor", "run", path="window.json", request_id="watch")
         for _ in range(2)
@@ -48,4 +68,11 @@ def test_s08(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert signal["details"]["split_counts"]["score"] == 8
     assert signal["decision"]["verdict"] == "unavailable"
     assert signal["analysis_id"] == results[1]["analysis_id"]
-    assert "0.665" in json.dumps(signal) and "b007" not in json.dumps(signal)
+    assert "0.665" in json.dumps(signal) and "private-sentinel" not in json.dumps(signal)
+
+    ledger = Path("unused/workflow-data/monitor.sqlite")
+    ledger.rename(ledger.with_suffix(".lost"))
+    assert session.status(request_id="watch").state == "output_failed"
+    with pytest.raises(ValueError):
+        session.verify(run_id=pointer)
+    assert not ledger.exists()

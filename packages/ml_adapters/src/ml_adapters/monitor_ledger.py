@@ -3,7 +3,7 @@
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
-from sqlite3 import Connection
+from sqlite3 import Connection, Error
 from typing import Literal
 
 from ml_contracts.base import ContractBase, Digest, canonical_digest
@@ -99,7 +99,7 @@ def _readback(db: Connection, stream: str) -> tuple[list[Signals], Receipt]:
         (stream,),
     ):
         panel = Signals.model_validate_json(payload)
-        if n != len(history) + 1 or identity != panel.digest():
+        if panel.stream() != stream or n != len(history) + 1 or identity != panel.digest():
             raise ValueError("damaged window receipt")
         history.append(panel)
     receipt = _project(stream, history)
@@ -113,8 +113,8 @@ def _readback(db: Connection, stream: str) -> tuple[list[Signals], Receipt]:
     return history, receipt
 
 
-def record_window(root: Path, panel: Signals, *, expected_generation: int | None = None) -> Receipt:
-    """Append one authorized revision. Duplicate acknowledgments reopen the current head."""
+def _path(root: Path) -> Path:
+    """Disallow replaced paths before a read or commit."""
     path = root / "monitor.sqlite"
     if (
         not root.is_dir()
@@ -122,6 +122,31 @@ def record_window(root: Path, panel: Signals, *, expected_generation: int | None
         or any(Path(str(path) + suffix).is_symlink() for suffix in ("", "-wal", "-shm", "-journal"))
     ):
         raise ValueError("invalid monitor root")
+    return path
+
+
+def verified_window(root: Path, panel: Signals) -> Receipt:
+    """Require the precise authorized window and intact history without repairing it."""
+    path = _path(root)
+    if not path.is_file():
+        raise ValueError("missing monitor ledger")
+    try:
+        with closing(connect_sqlite(path, read_only=True)) as db:
+            db.execute("BEGIN")
+            pin = (panel.plan.reference_run, panel.model_digest, panel.reference)
+            if db.execute("SELECT * FROM anchors WHERE run=?", pin[:1]).fetchone() != pin:
+                raise ValueError("changed monitor anchor")
+            history, receipt = _readback(db, panel.stream())
+            if panel not in history:
+                raise ValueError("missing monitor observation")
+            return receipt
+    except Error as exc:
+        raise ValueError("unavailable monitor ledger") from exc
+
+
+def record_window(root: Path, panel: Signals, *, expected_generation: int | None = None) -> Receipt:
+    """Append one authorized revision. Duplicate acknowledgments reopen the current head."""
+    path = _path(root)
     stream = panel.stream()
     with closing(connect_sqlite(path, isolation_level=None, synchronous="FULL")) as db, db:
         db.execute("BEGIN IMMEDIATE")

@@ -291,6 +291,14 @@ def _accept(
     key = binding.workspace
     if operation == "submit":
         queued = control.bind_request(path, binding, authorize=lambda b: b.workspace == key)
+        if spec.mode == "monitor":
+            queued = control.request_status(
+                path, key, job_id=queued.job_id, authorize=lambda b: b == binding
+            )
+        if queued.state == "analysis_committed":
+            from dataclasses import replace
+
+            return replace(publish_result(path, queued), operation="submit")
         return progress(queued, "submit", path)
     with control.model_job_lock(path):
         owner = "o-" + uuid4().hex
@@ -302,6 +310,12 @@ def _accept(
             lease_until=datetime.now(UTC) + timedelta(seconds=spec.execution.max_seconds),
         )
         if current.owner != owner:
+            if spec.mode == "monitor":
+                latest = control.request_status(
+                    path, key, job_id=current.job_id, authorize=lambda b: b == binding
+                )
+                if latest.state == "analysis_committed":
+                    return publish_result(path, latest)
             return lookup(path, "run", request_id=request_id)
         return BaseRun().execute(path, current)
 
@@ -615,6 +629,7 @@ def lookup(
     ):
         raise ValueError("inconsistent analysis identity")
     shifts: dict[str, object] = {}
+    delivery_pending = record.mode == "monitor"
     try:
         if record.mode == "monitor":
             from ml_framework.monitoring import Signals
@@ -629,8 +644,12 @@ def lookup(
                 row.binding.config,
             ):
                 raise ValueError("changed monitor identity")
-            if op == "run":
+            from ml_adapters.monitor_ledger import verified_window
+
+            if op == "run" and publish is not None:
                 commit_window(path / "workflow-data", raw)
+            verified_window(path / "workflow-data", window)
+            delivery_pending = False
             if window.units >= max(out.min_cell, window.plan.min_units):
                 shifts["shifts"] = {"input": window.input_shift, "score": window.score_shift}
         if publish is not None:
@@ -643,7 +662,15 @@ def lookup(
     except (ValueError, OSError, LookupError):
         if op not in ("status", "run", "worker", "wait"):
             raise ValueError("verified presentation unavailable") from None
-        return progress(row, op, path, output_failed=True)
+        failed = progress(row, op, path, output_failed=True)
+        if delivery_pending:
+            from dataclasses import replace
+
+            return replace(
+                failed,
+                next_action="Check alerts and replay the original monitoring request.",
+            )
+        return failed
     projection = io.projection(out.analysis, run_id=out.run_id)
     counts = {k: projection["data"][k] for k in ("train", "validation", "audit", "purged")}
     if record.mode in ("score", "monitor"):
