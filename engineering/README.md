@@ -87,3 +87,48 @@ Run the [renewal example](../docs/data.md) and the
 [paired comparison](../examples/compare_predictions.py) in separate
 private directories. The [boundary checks](../tests/test_workflow_03.py)
 exercise the paired calculation with training and workspace imports denied.
+
+### Check a workflow change
+
+Use the table below to review a change to the evidence boundary. The owner
+names describe responsibilities. The release check in the last column
+must hold before exposing the capability to callers. This table does
+not certify availability in an installed version.
+
+| Owner or mode | Responsibility | Required check |
+|---|---|---|
+| BaseRun | Coordinate authorized stages | One request binds one immutable input and at most one current writer |
+| ModelIO | Open inputs and publish outputs | Refuse links, stale inputs and unowned files |
+| Model | Learn and predict with a fitted bundle | Reload with the same feature order and reproduce the scores |
+| ModelReport | Render a verified projection | Deny training imports, raw labels and unpublished cells |
+| fit_and_evaluate | Fit on training data | Hold validation and reserved outcomes out of preprocessing |
+| score | Apply an identified model | Verify the artifact and input mapping before prediction |
+| compare | Assess matched predictions | Refuse a missing key or inconsistent unit before computing gain |
+| monitor | Compare fixed windows | Keep drift separate from quality until outcomes mature |
+
+| Capability | Owner | Required check |
+|---|---|---|
+| C01 | Delivery settings | Reject duplicate names before normalization |
+| C02 | Delivery intake | Assign a disposition to every source ordinal |
+| C03 | Framework split | Seal disjoint partitions and count purged rows |
+| C04 | Framework preprocessing | Change validation values without changing fitted features |
+| C05 | Framework catalog | Resolve aliases by task before loading a provider |
+| C06 | Framework evaluation | Match the complete panel and resample independent units |
+| C07 | Contract policy | Block decisions with missing evidence or insufficient support |
+| C08 | Execution and presentation ledgers | Replay the original receipt and reject changed inputs |
+| C09 | Delivery selection | Keep every trial inside development and require a complete search |
+| C10 | Framework calibration | Exclude calibration records from fitting and model selection |
+| C11 | Framework explanations | Verify the bundle and restrict local contributions |
+| C12 | Framework monitoring | Require comparable populations and ordered windows |
+
+| Analyst skill | Entry point | Required check |
+|---|---|---|
+| S01 | ml-design | Confirm the decision and show settings before saving |
+| S02 | ml-check-data | Require separate data access and disclose only approved counts |
+| S03 | ml-run | Submit once and recover acceptance by request ID |
+| S04 | ml-score | Require the authorized fitted artifact and reconcile keys |
+| S05 | ml-analyze | Use verified evidence without fitting a replacement |
+| S06 | ml-compare | Require matching keys, targets and cutoffs |
+| S07 | ml-report | Reproduce the view without rereading labels |
+| S08 | ml-monitor | Separate drift alerts from evidence about outcomes |
+| S09 | ml-verify | Withhold success for a missing or altered manifest |

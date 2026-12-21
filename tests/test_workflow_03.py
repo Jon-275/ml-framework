@@ -17,6 +17,10 @@ def guard(event, args):
     }:
         raise ImportError("unexpected operational or training import: " + args[0])
 
+class Guard:
+    def find_spec(self, fullname, *args):
+        guard('import', (fullname,))
+sys.meta_path.insert(0, Guard())
 sys.addaudithook(guard)
 """
 
@@ -25,6 +29,7 @@ def test_arch(tmp_path: Path) -> None:
     """Execute supplied predictions with a tripwire, checking that the tripwire works."""
     for expression, denied in [
         ("import sklearn", True),
+        ("import importlib; importlib.import_module('ml_delivery')", True),
         ("import ml_delivery.runner", True),
         (
             """from ml_framework.assessment import example, compare
@@ -57,3 +62,32 @@ def test_engineering_map_names_real_entry_points(name: str) -> None:
         (ROOT / "engineering/README.md").read_text().partition("## Choose the evidence boundary")[2]
     )
     assert table.count(f"`{name}`") == 1
+
+
+def test_owner_and_gate_map() -> None:
+    """Assert ownership per record, with a named minimum gate for each extension point."""
+    table = (
+        (ROOT / "engineering/README.md").read_text().split("## Choose the evidence boundary")[-1]
+    )
+    for entry, owner in {
+        "run_experiment": "ml_delivery/src/ml_delivery/runner",
+        "compare": "ml_framework/src/ml_framework/assessment",
+        "export_scores": "ml_delivery/src/ml_delivery/intake",
+        "audit_brief": "ml_delivery/src/ml_delivery/brief",
+    }.items():
+        (row,) = [row for row in table.splitlines() if f"`{entry}`" in row]
+        assert f"(../packages/{owner}.py)" in row
+    rows = [row.split(" | ") for row in table.splitlines() if row.startswith("| ")]
+    ids = [f"C{i:02}" for i in range(1, 13)] + [f"S{i:02}" for i in range(1, 10)]
+    for key in ids + [
+        "fit_and_evaluate",
+        "score",
+        "monitor",
+        "compare",
+        "BaseRun",
+        "Model",
+        "ModelIO",
+        "ModelReport",
+    ]:
+        (record,) = [row for row in rows if row[0] == f"| {key}"]
+        assert len(record) == 3 and len(record[-1]) >= 20

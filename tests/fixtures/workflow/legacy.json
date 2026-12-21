@@ -103,7 +103,17 @@
       "direct": "36f69f98117cfb3f629bfb7806b5abce545d70864d50a419075ab863d45da8b3",
       "rebuilt": "2f011736fb8b99e643240a6ba190f7f59ebcd3c94d58d38a4a8ccc41f88df617"
     },
-    "imports": "186a6a8e1dd66b7e38e621af4f800f91ecc4a0db07e07e25d3d0a4711658a395"
+    "imports": "186a6a8e1dd66b7e38e621af4f800f91ecc4a0db07e07e25d3d0a4711658a395",
+    "workflow_calls_1_4": {
+      "ml_delivery.brief.audit_brief": "(workspace, digest, previous=None)",
+      "ml_delivery.intake.export_scores": "(workspace, directory, run_id, destination)",
+      "ml_delivery.intake.freeze_data": "(workspace, source, mapping, snapshot_id)",
+      "ml_delivery.intake.inspect_data": "(source, mapping)",
+      "ml_delivery.intake.load_decision": "(directory)",
+      "ml_delivery.intake.plan_decision": "(directory)",
+      "ml_delivery.runner.run_experiment": "(workspace, contract, policy, snapshot_id, run_id)",
+      "ml_framework.assessment.compare": "(plan, rows)"
+    }
   },
   "renewal": {
     "average_precision": 0.8814756719212398,

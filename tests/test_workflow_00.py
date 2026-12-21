@@ -27,3 +27,31 @@ def test_reject_changed_membership_and_missing_alias() -> None:
         assert_legacy(original, {**original, "aliases": {}})
     with pytest.raises(AssertionError):
         assert_legacy(membership(["a", "b"]), membership(["a", "c"]))
+
+
+def test_exact_policy() -> None:
+    """A changed acceptance threshold cannot hide inside forecast error tolerance."""
+    from tests.test_workflow_baseline import assert_legacy
+
+    with pytest.raises(AssertionError):
+        assert_legacy({"24": {"threshold": 0.05}}, {"24": {"threshold": 0.050000099}})
+
+
+@pytest.mark.parametrize(
+    "name", ["ml_delivery.intake.export_scores", "ml_delivery.brief.audit_brief"]
+)
+def test_keyword_callers(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A renamed positional parameter breaks existing keyword calls."""
+    import inspect
+    from importlib import import_module
+
+    from tests.test_workflow_baseline import assert_legacy, inventory
+
+    expected = json.loads(GOLDEN.read_bytes())["inventory"]
+    module, attr = name.rsplit(".", 1)
+    fn = getattr(import_module(module), attr)
+    params = list(inspect.signature(fn).parameters.values())
+    params[0] = params[0].replace(name="renamed")
+    monkeypatch.setattr(fn, "__signature__", inspect.Signature(params), raising=False)
+    with pytest.raises(AssertionError):
+        assert_legacy(expected, inventory())

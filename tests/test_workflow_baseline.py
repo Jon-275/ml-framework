@@ -45,12 +45,30 @@ def inventory() -> dict[str, JsonValue]:
             plain = [v.replace(annotation=inspect.Parameter.empty) for v in params]
             signatures[row["module"] + "." + row["name"]] = str(inspect.Signature(plain))
     assert len(signatures) == 128
+    additions: dict[str, JsonValue] = {}
+    for module, entries in (
+        (
+            "ml_delivery.intake",
+            "export_scores inspect_data freeze_data load_decision plan_decision",
+        ),
+        ("ml_delivery.brief", "audit_brief"),
+        ("ml_framework.assessment", "compare"),
+        ("ml_delivery.runner", "run_experiment"),
+    ):
+        for entry in entries.split():
+            fn = getattr(import_module(module), entry)
+            plain = [
+                v.replace(annotation=inspect.Parameter.empty)
+                for v in inspect.signature(fn).parameters.values()
+            ]
+            additions[f"{module}.{entry}"] = str(inspect.Signature(plain))
     aliases: dict[str, JsonValue] = {}
     for name in ["logistic_regression", "sklearn.logistic-regression", "logistic-regression"]:
         aliases[name] = resolve(name, "classification")[0].id
     dist = json.loads((ROOT / "engineering/distribution.json").read_bytes())
     return {
         "calls": canonical_digest(signatures),
+        "workflow_calls_1_4": additions,
         "aliases": aliases,
         "imports": hashlib.sha256((FIXTURES / "consumer-imports.csv").read_bytes()).hexdigest(),
         "distributions": {
@@ -258,13 +276,23 @@ def capture_legacy(root: Path, fixture: str) -> dict[str, JsonValue]:
             raise ValueError("unknown legacy fixture")
 
 
-def assert_legacy(expected: JsonValue, actual: JsonValue, *, forecast: bool = False) -> None:
+def assert_legacy(
+    expected: JsonValue, actual: JsonValue, *, forecast: bool = False, field: str = ""
+) -> None:
     """Compare continuous scores within family tolerances, all other values exactly."""
     if isinstance(expected, dict):
         assert isinstance(actual, dict) and expected.keys() == actual.keys()
         for key, value in expected.items():
-            assert_legacy(value, actual[key], forecast=forecast or key in ("24", "168"))
-    elif isinstance(expected, float):
+            assert_legacy(value, actual[key], forecast=forecast or key in ("24", "168"), field=key)
+    elif isinstance(expected, float) and field in {
+        "candidate",
+        "baseline",
+        "gain",
+        "average_precision",
+        "candidate_loss",
+        "reference_loss",
+        "lower_95",
+    }:
         assert isinstance(actual, float)
         assert math.isclose(
             actual,
@@ -273,4 +301,4 @@ def assert_legacy(expected: JsonValue, actual: JsonValue, *, forecast: bool = Fa
             rel_tol=1e-6 if forecast else 1e-10,
         )
     else:
-        assert actual == expected
+        assert type(actual) is type(expected) and actual == expected
