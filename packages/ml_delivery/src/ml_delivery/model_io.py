@@ -1,0 +1,195 @@
+"""Local descriptor-based draft access in an approved single-operator directory."""
+
+from __future__ import annotations
+
+import fcntl
+import os
+import re
+import stat
+import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from hashlib import sha256
+from pathlib import Path
+from typing import Literal
+
+from ml_contracts.base import ContractBase
+from ml_contracts.workflow import DraftReceipt
+
+from .workflow_spec import MAX_BYTES, resolve
+
+
+@contextmanager
+def _directory(path: Path) -> Iterator[int]:
+    """Open one directory at a time without traversing user-controlled links."""
+    if ".." in path.parts:
+        raise ValueError("choose an approved project directory")
+    absolute = path.absolute()
+    parts = absolute.parts[1:]
+    if sys.platform == "darwin" and parts[:1] in (("tmp",), ("var",)):
+        parts = ("private", *parts)
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open("/", flags)
+    try:
+        for part in parts:
+            child = os.open(part, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def _identity(fd: int) -> tuple[int, int]:
+    """Capture the filesystem and object number under the open descriptor."""
+    info = os.fstat(fd)
+    return info.st_dev, info.st_ino
+
+
+def _bytes(fd: int, name: str, limit: int, *, owner: tuple[int, int] | None = None) -> bytes:
+    """Check type and length before reading. Never block on a special file."""
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(name, flags, dir_fd=fd), "rb") as stream:
+        before = os.fstat(stream.fileno())
+        if not stat.S_ISREG(before.st_mode) or before.st_size > limit:
+            raise ValueError("use a regular file within the authorized size")
+        if owner is None and before.st_nlink != 1:
+            raise ValueError("refuse linked inputs")
+        if owner is not None and _identity(stream.fileno()) != owner:
+            raise ValueError("draft identity changed")
+        content = stream.read(limit + 1)
+        after = os.fstat(stream.fileno())
+        if len(content) != before.st_size or after.st_ctime_ns != before.st_ctime_ns:
+            raise ValueError("file changed during read")
+        return content
+
+
+def _write(fd: int, name: str, content: bytes) -> tuple[int, int]:
+    """Create and synchronize a private file without replacing any existing name."""
+    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW
+    with os.fdopen(os.open(name, flags, 0o600, dir_fd=fd), "wb") as stream:
+        stream.write(content)
+        stream.flush()
+        os.fsync(stream.fileno())
+        return _identity(stream.fileno())
+
+
+def _exists(fd: int, name: str) -> bool:
+    """Count inaccessible or dangling entries as occupied."""
+    try:
+        os.stat(name, dir_fd=fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return False
+    return True
+
+
+class _Claim(ContractBase):
+    """A prepared draft binds replay to the inode named by the original writer."""
+
+    receipt: DraftReceipt
+    owner: tuple[int, int]
+
+
+def _publish(fd: int, receipt: DraftReceipt, content: bytes) -> DraftReceipt:
+    """Serialize local writers, sync the identity first and recover only its own bytes."""
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    stem = ".workflow-" + sha256(receipt.request_id.encode()).hexdigest()
+    ledger = stem + ".claim"
+    staged = stem + ".pending"
+    if not _exists(fd, ledger):
+        if _exists(fd, receipt.alias):
+            raise ValueError("choose an unused draft name")
+        owner = _write(fd, staged, content)
+        claim = _Claim(receipt=receipt, owner=owner)
+        _write(fd, ledger, claim.model_dump_json().encode())
+        os.fsync(fd)
+    saved = _Claim.model_validate_json(_bytes(fd, ledger, 4096))
+    if saved.receipt != receipt:
+        raise ValueError("request already binds a different draft")
+    if not _exists(fd, receipt.alias):
+        if _bytes(fd, staged, MAX_BYTES, owner=saved.owner) != content:
+            raise ValueError("prepared bytes changed")
+        os.link(staged, receipt.alias, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
+        os.fsync(fd)
+    if _bytes(fd, receipt.alias, MAX_BYTES, owner=saved.owner) != content:
+        raise ValueError("draft bytes changed")
+    if _exists(fd, staged):
+        if _bytes(fd, staged, MAX_BYTES, owner=saved.owner) != content:
+            raise ValueError("staged draft changed")
+        os.unlink(staged, dir_fd=fd)
+    os.fsync(fd)
+    return saved.receipt
+
+
+@dataclass(frozen=True)
+class DraftPorts:
+    """Minimal set of granted file names. A missing grant always denies access."""
+
+    root: Path
+    identity: tuple[int, int]
+    config: str | None
+    data: str | None
+    output: str | None
+    data_limit: int
+
+    @contextmanager
+    def _open(self) -> Iterator[int]:
+        """Reject root substitution between validation and use."""
+        try:
+            with _directory(self.root) as fd:
+                if _identity(fd) != self.identity:
+                    raise ValueError("approved input directory changed")
+                yield fd
+                return
+        except OSError:
+            pass
+        raise ValueError("check local file permissions and request state")
+
+    def read(self, alias: str, scope: Literal["config", "data"]) -> bytes:
+        """Return only explicitly named settings or source bytes under their own cap."""
+        if scope == "config" and alias == self.config:
+            limit = MAX_BYTES
+        elif scope == "data" and alias == self.data:
+            limit = self.data_limit
+        else:
+            raise ValueError("file outside authorized scope")
+        with self._open() as fd:
+            return _bytes(fd, alias, limit)
+
+    def create(self, alias: str, canonical_bytes: bytes, request_id: str) -> DraftReceipt:
+        """Commit only a resolved workflow. A request ID is scoped to this root."""
+        if (
+            alias != self.output
+            or resolve(canonical_bytes, kind="json").canonical != canonical_bytes
+        ):
+            raise ValueError("select the authorized destination and a canonical draft")
+        receipt = DraftReceipt(
+            alias=alias, request_id=request_id, content=sha256(canonical_bytes).hexdigest()
+        )
+        with self._open() as fd:
+            return _publish(fd, receipt, canonical_bytes)
+
+
+def draft_ports(
+    root: Path,
+    *,
+    config: str | None = None,
+    data: str | None = None,
+    output: str | None = None,
+    data_limit: int = 0,
+) -> DraftPorts:
+    """Bind each grant to a single leaf under an existing local project directory."""
+    for alias, suffix in ((config, "yaml|json"), (data, "csv"), (output, "yaml|json")):
+        if alias is not None and not re.fullmatch(
+            r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,95}\.(" + suffix + ")", alias
+        ):
+            raise ValueError("choose a simple local filename")
+    if data is not None and not 0 < data_limit < sys.maxsize:
+        raise ValueError("declare a data read budget")
+    try:
+        with _directory(root) as fd:
+            return DraftPorts(root.absolute(), _identity(fd), config, data, output, data_limit)
+    except OSError:
+        pass
+    raise ValueError("choose an existing approved directory without symbolic links")
