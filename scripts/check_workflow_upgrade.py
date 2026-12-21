@@ -22,7 +22,7 @@ from scripts.check_enhancement import pinned_bytes
 from scripts.check_generation import PROBE as GENERATION
 from scripts.check_generation import ProfileBuild, copy_stopped, fingerprint, qualify_profiles
 from scripts.qualify_candidate import run, stage, wheel
-from scripts.verify_install import HISTORICAL_PACKAGES, PROBE, WORKFLOW_PACKAGES
+from scripts.verify_install import HISTORICAL_PACKAGES, WORKFLOW_PACKAGES, profile_probe
 from tests.test_consumer_interfaces import exercise_imports
 from tests.test_workflow_baseline import FIXTURES, assert_legacy, capture_legacy, inventory
 
@@ -238,7 +238,7 @@ def _software(root: Path, env: str, build: ProfileBuild, kind: str) -> tuple[Pat
         run(root, *uv, "venv", "--python", sys.executable, root / env)
     run(root, *uv, "pip", "sync", "--python", python, "--no-build", requirement)
     run(root, *uv, "pip", "check", "--python", python)
-    probe = run(root, python, "-BI", "-c", PROBE, json.dumps(dict.fromkeys(members, build.version)))
+    probe = run(root, python, "-BI", "-c", *profile_probe(dict.fromkeys(members, build.version)))
     inventory: dict[str, str] = json.loads(probe.stdout)["inventory"]
     actual: dict[str, str] = {canonicalize_name(k): v for k, v in inventory.items()}
     if len(actual) != len(inventory) or actual != expected:

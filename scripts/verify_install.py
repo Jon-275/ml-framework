@@ -32,7 +32,7 @@ WORKFLOW_PROFILES = {
 }
 
 CHECKOUT_PROFILES = WORKFLOW_PROFILES
-PROBE = """
+_COMMON = """
 import importlib, importlib.metadata as md, importlib.util, json, pathlib, resource, sys, time
 start = time.perf_counter()
 expected = json.loads(sys.argv[1])
@@ -62,27 +62,6 @@ if "ml_framework" in expected:
         raise AssertionError("Accepted a different assessment")
 if "ml_delivery" in expected:
     import tempfile
-    from ml_delivery import Workflow
-    from ml_delivery.skill_distribution import VERSION, _catalog
-    from ml_delivery.job_providers import reviewed_inventory
-    from ml_adapters.snapshots import ApprovedBatchSource
-    from ml_framework.diagnostics import tail_rate
-    from ml_reporting.text import render_text
-    assert len(_catalog()[VERSION]) == 18
-    assert not reviewed_inventory(())
-    assert tail_rate((1.0,2.0),1.5).above == 1
-    assert callable(render_text) and callable(ApprovedBatchSource)
-    assert Workflow.draft(template="renewal", workspace="dry").preview().config_id
-    assert not pathlib.Path("dry").exists()
-    fixture=pathlib.Path(sys.argv[2])
-    from ml_delivery.workflow_spec import resolve
-    profile=resolve(fixture.read_bytes())
-    if importlib.util.find_spec("statsforecast") is None:
-        assert profile.readiness == "missing", profile.readiness
-    else:
-        assert profile.readiness == "ready", profile.readiness
-        from ml_framework.forecast_models import TrailingMean
-        assert callable(TrailingMean)
     from contextlib import closing
     from ml_delivery import assessment as audit
     from ml_contracts.sqlite import connect_sqlite
@@ -104,11 +83,52 @@ if set(expected) == {"ml_contracts", "ml_framework"}:
     assert "pandas" not in sys.modules
     for name in ("ml_delivery", "ml_adapters", "ml_http", "sklearn", "duckdb"):
         assert importlib.util.find_spec(name) is None, name
+"""
+_INVENTORY = """
 inventory = {d.name: d.version for d in md.distributions()}
 assert not any(k.lower().startswith(("gtm-", "gtm_")) for k in inventory)
 print(json.dumps(dict(inventory=inventory, seconds=time.perf_counter()-start,
     peak_bytes=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss*(1 if sys.platform=="darwin" else 1024))))
 """
+
+
+PROBE = _COMMON + _INVENTORY
+_WORKFLOW_CHECKS = """
+if "ml_delivery" in expected:
+    from ml_delivery import Workflow
+    from ml_delivery.skill_distribution import VERSION, _catalog
+    from ml_delivery.job_providers import reviewed_inventory
+    from ml_adapters.snapshots import ApprovedBatchSource
+    from ml_framework.diagnostics import tail_rate
+    from ml_reporting.text import render_text
+    assert len(_catalog()[VERSION]) == 18
+    assert not reviewed_inventory(())
+    assert tail_rate((1.0,2.0),1.5).above == 1
+    assert callable(render_text) and callable(ApprovedBatchSource)
+    assert Workflow.draft(template="renewal", workspace="dry").preview().config_id
+    assert not pathlib.Path("dry").exists()
+    fixture=pathlib.Path(sys.argv[2])
+    from ml_delivery.workflow_spec import resolve
+    profile=resolve(fixture.read_bytes())
+    if importlib.util.find_spec("statsforecast") is None:
+        assert profile.readiness == "missing", profile.readiness
+    else:
+        assert profile.readiness == "ready", profile.readiness
+        from ml_framework.forecast_models import TrailingMean
+        assert callable(TrailingMean)
+"""
+
+
+def profile_probe(packages: dict[str, str]) -> tuple[str | Path, ...]:
+    """Pair the installed generation with only the checks and inputs it supports."""
+    expected = json.dumps(packages)
+    if "ml_delivery" in packages and "ml_reporting" in packages:
+        return (
+            _COMMON + _WORKFLOW_CHECKS + _INVENTORY,
+            expected,
+            ROOT / "tests/fixtures/workflow/forecast.yaml",
+        )
+    return PROBE, expected
 
 
 def run(*args: str | Path, cwd: Path = ROOT, expected: int = 0) -> str:
@@ -206,9 +226,7 @@ def verify(folder: Path) -> None:
                     binary / "python",
                     "-I",
                     "-c",
-                    PROBE,
-                    json.dumps(packages),
-                    ROOT / "tests/fixtures/workflow/forecast.yaml",
+                    *profile_probe(packages),
                     cwd=folder,
                 )
             )
