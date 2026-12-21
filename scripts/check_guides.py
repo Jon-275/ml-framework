@@ -13,7 +13,7 @@ from scripts.check_enhancement import artifacts
 from scripts.verify_install import ROOT
 
 GUIDES = {
-    ROOT / "docs/workflow.md": "0fdf7ffdc2b5f608c03248d3638611031d157b37379f0a3c94a58d07059c552c",
+    ROOT / "docs/workflow.md": "fbc97dc15b8391fd1447abac867c9698e7be339109ad21edeb1a1e2c341d77ae",
     ROOT / "docs/lab.md": "fd8135f42a913e057bb5e6403a0dc9dfd21ecfdbfbe5244ae60b8c00f22c31c4",
     ROOT / "docs/forecast.md": "2a6982475989154e2496d827f12a904e42385e0461c5cf3d5211084ab365b99f",
     ROOT / "docs/audit.md": "281b15c82955b569ac5025c8bbc77f6513937ab7f6818304388e595dfec52a08",
@@ -141,6 +141,165 @@ def workflow(cwd: Path, binary: Path) -> None:
         else:
             require(result["data_valid"] is None, "no data during preview")
     require((cwd / folder / "model.yaml").is_file(), "workflow saved")
+
+
+# Run only fixed probes and repository-reviewed packaged notebooks. No Markdown execution.
+_PROOF = """
+import hashlib, json
+print(json.dumps(dict(
+    receipt=confirmed.to_dict(),
+    markdown=hashlib.sha256(confirmed.report().markdown.encode()).hexdigest()
+)))
+"""
+_PYTHON = (
+    """
+import sys
+from ml_delivery import Workflow
+workspace, request, path = sys.argv[1:]
+if path:
+    design = Workflow.load(path, workspace=workspace)
+    design.validate().require_valid()
+    design.check_data().require_valid()
+    design.run(request_id=request).require_success()
+session = Workflow.open(workspace=workspace)
+saved = session.status(request_id=request).require_success()
+confirmed = session.verify(run_id=saved.require_run_id()).require_success()
+"""
+    + _PROOF
+)
+
+_KERNEL = """
+import hashlib, json, os, sys
+from pathlib import Path
+from importlib.resources import files
+from nbclient import NotebookClient
+from nbformat import reads, v4, validate
+
+name, expected, restart, proof = sys.argv[1:]
+home = Path.cwd() / ".guide"
+for key in ("IPYTHONDIR","JUPYTER_CONFIG_DIR","JUPYTER_DATA_DIR","JUPYTER_RUNTIME_DIR"):
+    os.environ[key] = str(home / key)
+os.environ["JUPYTER_PATH"] = os.environ["JUPYTER_DATA_DIR"]
+directory = Path(os.environ["JUPYTER_PATH"]) / "kernels" / "guide"
+directory.mkdir(exist_ok=True, parents=True)
+(directory / "kernel.json").write_text(json.dumps(dict(
+    argv=[sys.executable, "-I", "-m", "ipykernel_launcher", "-f", "{connection_file}"],
+    display_name="guide", language="python",
+)))
+raw = files("ml_delivery").joinpath("notebooks", name+".ipynb").read_bytes()
+if hashlib.sha256(raw).hexdigest() != expected:
+    raise ValueError("notebook differs from reviewed copy")
+book = reads(raw.decode(),4)
+validate(book)
+if restart:
+    book.cells = [c for c in book.cells if c.id == "reconnect"]
+if not book.cells or any(c.get("outputs") or c.get("execution_count") for c in book.cells):
+    raise ValueError("expected clear notebook")
+book.cells.append(v4.new_code_cell(proof))
+client = NotebookClient(book, kernel_name="guide", timeout=180, store_widget_state=False)
+done = client.execute(cwd=str(Path.cwd()))
+print(done.cells[-1].outputs[-1].text)
+"""
+
+# The fixture is synthetic. Compare opaque digests, never return private prediction rows.
+_PANEL = """
+import json, hashlib
+from pathlib import Path
+from ml_delivery.workflow_execution import _inventory, current
+path = Path("work/renewal").absolute()
+io, out = _inventory(path, current(path, request_id="renewal01"))
+rows = json.loads(io.read("predictions.json", out.predictions))["rows"]
+def digest(fields):
+    values = [[r[k] for k in fields] for r in rows]
+    return hashlib.sha256(json.dumps(values, allow_nan=False).encode()).hexdigest()
+print(json.dumps(dict(membership=digest(("key","unit","partition")),
+                      predictions=digest(("candidate","baseline")))))
+"""
+
+
+def workflow_guides(cwd: Path, binary: Path) -> dict[str, Any]:
+    """Reopen one run across installed clients and recover it from a new kernel."""
+    workflow(cwd, binary)
+    project = cwd / "work/design/decisions/renewal-review"
+    work = "work/renewal"
+    prefix = ("workflow", "--json")
+
+    def probe(source: str, *args: str) -> dict[str, Any]:
+        return dict(json.loads(run(project, binary / "python", "-BI", "-c", source, *args).stdout))
+
+    def notebook(name: str, *, restart: bool = False) -> dict[str, Any]:
+        path = ROOT / "examples/notebooks" / f"{name}.ipynb"
+        proof = _PROOF
+        if name == "monitor":
+            proof = (
+                "confirmed = session.verify(run_id=saved.require_run_id()).require_success()\n"
+                + proof
+            )
+        elif name == "start":
+            proof = "import json\nprint(json.dumps(dict(config_id=saved.require_config_id())))"
+        return probe(
+            _KERNEL,
+            name,
+            hashlib.sha256(path.read_bytes()).hexdigest(),
+            "yes" if restart else "",
+            proof,
+        )
+
+    def command(*args: str, code: int = 0) -> dict[str, Any]:
+        return dict(cli(project, binary, work, *prefix, *args, code=code))
+
+    edit = notebook("start")
+    result = command("run", "model.yaml", "--request-id", "renewal01")
+    original = command("verify", "--run-id", result["run_id"])
+    receipt = probe(_PYTHON, work, "renewal01", "model.yaml")
+    require(receipt["receipt"] == original and notebook("renewal") == receipt, "renewal readback")
+    require(
+        command("preview", "revised.yaml", "--against", "model.yaml")["config_id"]
+        == edit["config_id"],
+        "saved edit",
+    )
+    conflict = command("run", "revised.yaml", "--request-id", "renewal01", code=2)
+    require(conflict["code"] == "CONFLICT", "changed request")
+    submit = ("submit", "revised.yaml", "--request-id", "job02")
+    job = command(*submit)["job_id"]
+    require(command(*submit)["job_id"] == job, "submission replay")
+    command("worker", "--once")
+    done = command("wait", "--job-id", job, "--timeout", "60")
+    require(done["state"] == "succeeded" and done["config_id"] == edit["config_id"], "worker")
+    require(done["run_id"] != original["run_id"], "distinct edited run")
+    watch = notebook("monitor")
+    for key in ("reference01", "score01", "observe01"):
+        verified = probe(_PYTHON, "work/monitor", key, "")
+        observed = cli(
+            project,
+            binary,
+            "work/monitor",
+            *prefix,
+            "verify",
+            "--run-id",
+            verified["receipt"]["run_id"],
+        )
+        require(observed == verified["receipt"], "monitor ancestry")
+        if key == "observe01":
+            require(verified == watch, "monitor readback")
+    panel = probe(_PANEL)
+    for file in ("model.yaml", "example.csv"):
+        (project / file).unlink()
+    require(notebook("renewal", restart=True) == receipt, "fresh kernel recovery")
+    require(command("verify", "--run-id", result["run_id"]) == original, "source-free recovery")
+    return dict(
+        **panel,
+        counts=original["details"]["split_counts"],
+        decision=original["decision"],
+        shifts=watch["receipt"]["details"]["shifts"],
+        monitor=watch["receipt"]["decision"],
+        config=original["config_id"],
+    )
+
+
+def compare_guides(direct: dict[str, Any], rebuilt: dict[str, Any]) -> None:
+    """Across independent builds compare stable evidence, excluding new run identities."""
+    require(direct == rebuilt, "membership, prediction, decision and monitoring parity")
 
 
 def forecast(cwd: Path, binary: Path) -> None:
@@ -350,8 +509,13 @@ def main() -> None:
     for path, digest in GUIDES.items():
         reviewed(path.read_text(), digest)
     check_build(build)
+    evidence = []
     for mode in ("direct", "rebuilt"):
         exercise(build, mode)
+        with TemporaryDirectory() as temp:
+            evidence.append(workflow_guides(Path(temp), build / f"{mode}-notebook/bin"))
+        print(mode, "installed workflow guides passed", flush=True)
+    compare_guides(*evidence)
     print("All installed guide checks passed")
 
 
