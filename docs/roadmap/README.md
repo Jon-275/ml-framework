@@ -191,9 +191,9 @@ ci_seconds and published review rounds in rounds per version. Blank means unknow
 ## Publication record
 
 On 2026-12-19 UTC the owner consolidated the nine development stages
-from 0.1.2 through 0.9.0 into [v1.0.0](https://github.com/Jon-275/ml-framework/releases/tag/v1.0.0)
+from 0.1.2 through 0.9.0 into [v1.0.0](stable.md)
 in the private repository. This publication decision is separate from the earlier
-consumer signature waiver. The release tag resolves to `ef80989fa6c68e02eb1071ba31c87224e9641c9a`.
+consumer signature waiver. The release tag pointed to `ef80989fa6c68e02eb1071ba31c87224e9641c9a`.
 The [verification record](stable.md) followed the package revision. Consumer pins
 and deployment permissions are unchanged.
 

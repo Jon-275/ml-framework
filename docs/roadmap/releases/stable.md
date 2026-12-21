@@ -73,13 +73,14 @@ or delivery records disagree.
 
 ## Verified releases
 
-Each tag identifies the exact source used to build five wheels and five
-source archives. The linked records describe local checks before publication.
+Only 1.4.0 is available from GitHub Releases. Earlier downloads and tags
+have been retired. Use the build commits for source and retain the original
+packages and matching workspace backups for recovery. The linked records describe local checks before publication.
 Their references to 1.1.0 as current reflect that earlier date.
 
-| Download | Build | Integration | Qualification and migration |
+| Version | Build | Integration | Qualification and migration |
 | --- | --- | --- | --- |
-| [v1.1.1](https://github.com/Jon-275/ml-framework/releases/tag/v1.1.1) | [`570c258`](https://github.com/Jon-275/ml-framework/commit/570c2580de4ca3b8d87c0e688ccd76bbe89d5a0c) | [#19](https://github.com/Jon-275/ml-framework/pull/19) | [1.1.1 record](1.1.1.md) |
-| [v1.2.0](https://github.com/Jon-275/ml-framework/releases/tag/v1.2.0) | [`af50eb5`](https://github.com/Jon-275/ml-framework/commit/af50eb58fda2e321b206d31fc2bd97e3fa684620) | [#20](https://github.com/Jon-275/ml-framework/pull/20) | [1.2.0 record](1.2.0.md) |
-| [v1.3.0](https://github.com/Jon-275/ml-framework/releases/tag/v1.3.0) | [`d44fc2e`](https://github.com/Jon-275/ml-framework/commit/d44fc2e4de089c214f1ac4a0fbbd478e47c1e7c3) | [#21](https://github.com/Jon-275/ml-framework/pull/21) | [1.3.0 record](1.3.0.md) |
+| 1.1.1 | [`570c258`](https://github.com/Jon-275/ml-framework/commit/570c2580de4ca3b8d87c0e688ccd76bbe89d5a0c) | [#19](https://github.com/Jon-275/ml-framework/pull/19) | [1.1.1 record](1.1.1.md) |
+| 1.2.0 | [`af50eb5`](https://github.com/Jon-275/ml-framework/commit/af50eb58fda2e321b206d31fc2bd97e3fa684620) | [#20](https://github.com/Jon-275/ml-framework/pull/20) | [1.2.0 record](1.2.0.md) |
+| 1.3.0 | [`d44fc2e`](https://github.com/Jon-275/ml-framework/commit/d44fc2e4de089c214f1ac4a0fbbd478e47c1e7c3) | [#21](https://github.com/Jon-275/ml-framework/pull/21) | [1.3.0 record](1.3.0.md) |
 | [v1.4.0](https://github.com/Jon-275/ml-framework/releases/tag/v1.4.0) | [`b54e6b6`](https://github.com/Jon-275/ml-framework/commit/b54e6b68f2ef4bc6537cfed663e54ec0efafd5cf) | [#22](https://github.com/Jon-275/ml-framework/pull/22) | [1.4.0 record](1.4.0.md) |

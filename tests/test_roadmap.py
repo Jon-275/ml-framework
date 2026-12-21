@@ -364,3 +364,17 @@ def test_extra_active_installation_links_are_rejected(extra: str) -> None:
     page = (ROOT / "docs/roadmap/README.md").read_text()
     with pytest.raises(AssertionError, match="designated stable guide"):
         check_installation_route(page.replace("Follow the guide", extra + "\nFollow the guide"))
+
+
+def test_roadmap_links_only_to_available_release_downloads() -> None:
+    """Keep historical evidence readable after earlier GitHub downloads retire."""
+    roadmap = ROOT / "docs/roadmap"
+    release_url = "https://github.com/Jon-275/ml-framework/releases/tag/"
+    linked = {
+        url
+        for page in roadmap.rglob("*.md")
+        for url in re.findall(
+            r"https://github\.com/Jon-275/ml-framework/releases/tag/v[\d.]+", page.read_text()
+        )
+    }
+    assert linked == {release_url + "v1.4.0"}
