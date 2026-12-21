@@ -1,7 +1,7 @@
 # Check a renewal design before fitting
 
 Use this checkout with the [source setup](install.md#run-the-examples-from-source).
-The example asks whether yesterday’s activity can improve tomorrow’s
+The example asks whether activity known at observation time can improve tomorrow’s
 renewal ranking. It checks the design and the source data. It stops
 before training, scheduling or release.
 
@@ -34,7 +34,7 @@ lost, repeat the identical request. A name conflict stops the write.
 
 Check the 24-hour horizon, the outcome date and the availability of each
 feature at observation time. The example uses logistic regression with
-300 iterations and compares against training prevalence. Neither command
+a limit of 300 iterations and compares against training prevalence. Neither command
 opens the CSV. A missing provider or different installed version stops
 validation. The data check currently supports renewal classification.
 
