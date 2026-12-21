@@ -569,7 +569,14 @@ def _project(
             )
             _require(type(counts) is dict and bool(counts) == valid)
             if valid:
-                _require(counts.keys() == {"train", "validation", "audit", "purged"})
+                parts = {"train", "validation", "audit", "purged"}
+                if (
+                    spec.spec().model.task == "forecasting"
+                    and spec.spec().mode == "fit_and_evaluate"
+                    and counts.get("excluded")
+                ):
+                    parts.add("excluded")
+                _require(counts.keys() == parts)
                 _counts(list(counts.values()))
                 _require(sum(counts.values()) == spec.spec().data.expected_rows)
             public = {
@@ -660,6 +667,8 @@ def _published(result: Record, op: str) -> Record:
         expected.add("score")
     if mode == "fit_and_evaluate" and "calibration" in counts:
         expected.add("calibration")
+    if mode == "fit_and_evaluate" and counts.get("excluded"):
+        expected.add("excluded")
     _require(counts.keys() == expected)
     _counts(list(counts.values()))
     from ml_contracts.analysis import MetricRecord

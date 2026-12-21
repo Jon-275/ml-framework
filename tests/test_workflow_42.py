@@ -122,3 +122,34 @@ def test_forecast_execution(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     )
     assert run.require_success().details["split_counts"]["audit"] == 504
     assert run.report_id and run.decision
+
+
+@pytest.mark.parametrize(("size", "flat", "excluded"), [(1008, 336, 840), (1680, 0, 1008)])
+def test_exclusions(tmp_path: Path, size: int, flat: int, excluded: int) -> None:
+    """Account for each omitted observation in the same way across clients."""
+    from dataclasses import replace
+
+    from ml_delivery import Workflow
+    from ml_delivery.agent_adapter import dispatch
+    from tests.test_workflow_16 import Recorder, request
+
+    spec = design(size)
+    draft = tmp_path / "config.json"
+    draft.write_text(spec.model_dump_json())
+    (tmp_path / spec.data.source).write_bytes(source(size, flat_until=flat))
+    flow = Workflow.load(str(draft), workspace=str(tmp_path / "work"))
+    checked = flow.check_data().require_valid()
+    counts = checked.details["split_counts"]
+    assert sum(counts.values()) == spec.data.expected_rows
+    assert counts["excluded"] == excluded
+    assert dict(checked.split_view().counts) == counts
+    assert "excluded" in checked.split_view()._repr_html_()
+    raw = request("check-data", path=draft.name)
+    broker = Recorder(tmp_path, raw)
+    broker.grant = replace(broker.grant, config_id=spec.digest())
+    broker.approve_source(spec.data.source)
+    result = dispatch(raw, broker=broker)
+    assert result["data_valid"] and result["details"]["split_counts"] == counts
+    if flat:
+        receipt = flow.run(request_id="short").require_success()
+        assert receipt.details["split_counts"] == counts

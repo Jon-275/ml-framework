@@ -60,6 +60,7 @@ class AccessibleFigure:
             "validation": "#245b91",
             "audit": "#945319",
             "purged": "#686868",
+            "excluded": "#8c4c29",
         }
         spans = "".join(
             f'<span style="flex:{count};background:{colors[name]};height:1rem"></span>'
@@ -187,6 +188,8 @@ class Receipt:
         if "calibration" in counts:
             stages.append("calibration")
         stages.extend(("validation", "audit", "purged"))
+        if "excluded" in counts:
+            stages.append("excluded")
         return AccessibleFigure(tuple((key, counts[key]) for key in stages))
 
     def require_valid(self) -> Self:

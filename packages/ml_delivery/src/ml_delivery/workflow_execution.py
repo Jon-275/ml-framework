@@ -685,6 +685,8 @@ def lookup(
         return failed
     projection = io.projection(out.analysis, run_id=out.run_id)
     counts = {k: projection["data"][k] for k in ("train", "validation", "audit", "purged")}
+    if projection["data"].get("excluded"):
+        counts["excluded"] = projection["data"]["excluded"]
     if "calibration" in projection["data"]:
         counts["calibration"] = projection["data"]["calibration"]
     if record.mode in ("score", "monitor"):

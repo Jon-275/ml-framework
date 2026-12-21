@@ -176,3 +176,29 @@ def test_missing_denominator_is_unknown() -> None:
     _, rows = inspect_supplied(spec, raw)
     record = analysis("pair", spec, raw, PANELS.dump_json(rows), "1" * 64)
     assert record.metrics[0].reason != "Zero scale"
+
+
+def test_forecast_dependency(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Comparison works without the extra, but fitting still binds its exact version."""
+    from importlib.metadata import PackageNotFoundError, version
+
+    from ml_delivery import Workflow, workflow_execution
+    from tests.test_workflow_42 import design, source
+
+    def missing(name: str) -> str:
+        if name == "statsforecast":
+            raise PackageNotFoundError(name)
+        return version(name)
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(workflow_execution, "version", missing)
+    doc, raw = panel("forecasting")
+    Path("expenses.csv").write_bytes(raw)
+    app = Workflow.from_draft(doc, workspace="work")
+    assert app.submit(request_id="provided").require_job_id()
+    forecast = design()
+    Path(forecast.data.source).write_bytes(source())
+    with pytest.raises(PackageNotFoundError):
+        Workflow.from_draft(forecast.model_dump(mode="json"), workspace="work").submit(
+            request_id="fit"
+        )

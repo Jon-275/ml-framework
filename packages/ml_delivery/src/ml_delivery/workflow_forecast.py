@@ -127,14 +127,18 @@ def _prepare(spec: WorkflowSpec, source: bytes) -> _Design:
     train = size * min(ends[0], plan.training_window)
     validation = size * len(ends) * forecast.horizon
     audit = plan.audit_steps * (size + len(excluded))
+    omitted = len(frame) - train - validation - audit
+    counts = dict(train=train, validation=validation, audit=audit, purged=0)
+    if omitted:
+        counts["excluded"] = omitted
     return _Design(
         dataset,
         forecast,
         plan,
         algorithm,
         frame,
-        dict(train=train, validation=validation, audit=audit, purged=0),
-        len(frame) - train - validation - audit,
+        counts,
+        omitted,
     )
 
 
