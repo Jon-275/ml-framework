@@ -276,7 +276,7 @@ def installed_trial(
         upgraded, after = _software(root, "upgrade", candidate, kind)
         if clean != after:
             raise ValueError("clean and upgraded inventories disagree")
-        for mode in ("interrupt", "upgrade", "reopen", "reopen"):
+        for mode in ("interrupt", "upgrade"):
             run(root, upgraded, "-BI", GENERATION, mode, *args, json.dumps([old, after]))
         current = fingerprint(root / "current")
         copy_stopped(backup, root / "restored", saved)
@@ -286,6 +286,10 @@ def installed_trial(
         run(root, restored, "-BI", GENERATION, "restore", *args)
         if fingerprint(backup) != saved or fingerprint(root / "current") != current:
             raise ValueError("quiesce and reconcile effects")
+        # The restored writer must retry the pending operation first. All three
+        # delivery attempts share one receipt, including across both generations.
+        for _ in range(2):
+            run(root, upgraded, "-BI", GENERATION, "reopen", *args, json.dumps([old, after]))
         result[kind] = _seal(saved)
     return result
 
