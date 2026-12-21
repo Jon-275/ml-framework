@@ -171,7 +171,7 @@ def _binding(
     design: RunSpec,
     snapshot: FrozenInputs,
     request_id: str,
-    operation: Literal["run", "submit"],
+    operation: Literal["run", "submit", "compare"],
 ) -> RequestBinding:
     """Commit all inputs affecting either the fit or intended disclosure."""
     spec = _check(design)
@@ -197,6 +197,19 @@ def start(workflow: Workflow, request_id: str, operation: Literal["run", "submit
     spec = _check(design)
     source = workflow._inputs.read(spec.data.source, "data")
     snapshot = _inspect(design, source)
+    return _accept(path, design, source, snapshot, request_id, operation)
+
+
+def _accept(
+    path: Path,
+    design: RunSpec,
+    source: bytes,
+    snapshot: FrozenInputs,
+    request_id: str,
+    operation: Literal["run", "submit", "compare"],
+) -> Receipt:
+    """Bind the exact frozen input under the same claim path for every operation."""
+    spec = _check(design)
     _binding("pending", design, snapshot, request_id, operation)
     _prepare(path)
     key = _key(path)
@@ -231,7 +244,7 @@ def frozen(workspace: Path, claim: RequestReceipt) -> Prepared:
     if current(workspace, job_id=claim.job_id) != claim:
         raise StaleClaim("claim changed")
     binding = claim.binding
-    if binding.operation not in ("run", "submit") or claim.state != "running":
+    if binding.operation not in ("run", "submit", "compare") or claim.state != "running":
         raise ValueError("not a renewal claim")
     io = _ports(workspace, binding.workspace)
     saved = FrozenInputs.model_validate_json(io.read("inventory.json", binding.snapshot))
@@ -239,7 +252,12 @@ def frozen(workspace: Path, claim: RequestReceipt) -> Prepared:
     design = resolve(io.read("config.json", saved.config_bytes), kind="json")
     if (
         _binding(_key(workspace), design, saved, binding.request_id, binding.operation) != binding
-        or _inspect(design, source) != saved
+        or (
+            _paired_snapshot(design, source)
+            if binding.operation == "compare"
+            else _inspect(design, source)
+        )
+        != saved
     ):
         raise ValueError("changed workflow inputs")
     return Prepared(design.spec(), source, saved, io)
@@ -253,7 +271,13 @@ def analyze(data: Prepared, claim: RequestReceipt) -> ExecutionInventory:
     b = claim.binding
     began = monotonic()
     model: str | None = None
-    if isinstance(data.spec.model, Pair):
+    if b.operation == "compare":
+        from .workflow_compare import rankings
+
+        predictions = io.write("predictions.json", data.source)
+        panel = io.read("predictions.json", predictions)
+        record = rankings(claim.run_id, data.spec, panel, b.runtime)
+    elif isinstance(data.spec.model, Pair):
         from .workflow_compare import PAIRS, supplied
         from .workflow_compare import analysis as compare_analysis
 
@@ -404,7 +428,10 @@ def _verify_inputs(path: Path, row: RequestReceipt, out: Outputs) -> None:
     source = io.read("source.csv", b.source)
     config = io.read("config.json", saved.config_bytes)
     panel = io.read("predictions.json", out.predictions)
-    if out.model is None:
+    if b.operation == "compare":
+        if panel != source or _paired_snapshot(resolve(config, kind="json"), source) != saved:
+            raise ValueError("inconsistent saved pair")
+    elif out.model is None:
         from .workflow_compare import PAIRS, supplied
 
         plan, rows = supplied(WorkflowSpec.model_validate_json(config), source)
@@ -507,3 +534,72 @@ def display_report(receipt: ExecutionReceipt) -> str:
     row = current(root, run_id=receipt.require_run_id())
     io, out = _inventory(root, row)
     return io.markdown(out.analysis, run_id=out.run_id)
+
+
+def _paired_snapshot(design: RunSpec, payload: bytes) -> FrozenInputs:
+    """Use both pinned model references and the shared population for request identity."""
+    from .workflow_compare import SavedPair
+
+    pair = SavedPair.model_validate_json(payload)
+    return FrozenInputs(
+        config_bytes=sha256(design.canonical).hexdigest(),
+        source=sha256(payload).hexdigest(),
+        watermark=pair.digest(),
+        counts=pair.counts,
+    )
+
+
+def compare_saved(path: Path, run_id: str, against: str, request_id: str) -> Receipt:
+    """Accept only comparable fixed-model runs. Use their original authorized panels."""
+    from dataclasses import replace
+
+    from .workflow_compare import SavedPair
+
+    if run_id == against:
+        raise ValueError("choose distinct runs")
+    sources = []
+    for handle in (run_id, against):
+        row = current(path, run_id=handle)
+        io, out = _inventory(path, row)
+        b = row.binding
+        if not out.model:
+            raise ValueError("expected a fitted model")
+        io.verified(out.analysis, run_id=handle)
+        snapshot = FrozenInputs.model_validate_json(io.read("inventory.json", b.snapshot))
+        design = resolve(io.read("config.json", snapshot.config_bytes), kind="json")
+        spec = design.spec()
+        if not (
+            isinstance(spec.model, FitModel)
+            and spec.model.task == "classification"
+            and spec.tuning.mode == "fixed"
+            and spec.calibration.mode == "none"
+            and spec.digest() == b.config
+            and snapshot.source == b.source
+        ):
+            raise ValueError("incompatible saved model")
+        panel = io.read("predictions.json", out.predictions)
+        io.check_panel(panel, snapshot.counts)
+        sources.append((design, snapshot, out.model, panel))
+    (left, x, candidate, a), (right, y, reference, batch) = sources
+    if (
+        x.source != y.source
+        or x.counts != y.counts
+        or candidate == reference
+        or left.spec().model_dump(exclude={"model"}) != right.spec().model_dump(exclude={"model"})
+    ):
+        raise ValueError("saved runs do not share an evaluation design")
+    pair = SavedPair(
+        run=run_id,
+        against=against,
+        candidate=candidate,
+        reference=reference,
+        left=a.decode(),
+        right=batch.decode(),
+        original=x.source,
+        counts=x.counts,
+    )
+    raw = pair.model_dump_json().encode()
+    return replace(
+        _accept(path, left, raw, _paired_snapshot(left, raw), request_id, "compare"),
+        operation="compare",
+    )

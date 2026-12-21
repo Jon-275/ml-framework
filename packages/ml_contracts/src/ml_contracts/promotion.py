@@ -631,6 +631,7 @@ def decide(
     question: str = "Does the candidate improve on the baseline?",
     owner: str = "Reviewer",
     min_cell: int = 1,
+    reference_name: str | None = None,
 ) -> Decision:
     """Apply workflow review gates to saved evidence. Never change operational state."""
     rule = Evaluation.model_validate(rule)
@@ -644,6 +645,8 @@ def decide(
     ranking = rule.primary == "roc_auc"
     name = "ROC AUC" if ranking else "mean absolute error in USD"
     comparator = "the constant training rate" if ranking else "the supplied operating estimate"
+    if reference_name is not None:
+        comparator = reference_name
     floor = rule.minimum_improvement
     criteria = (
         f"The one-sided lower bound for gain in {name} against {comparator} must be "

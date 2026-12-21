@@ -34,6 +34,9 @@ def add_workflow(sub: argparse._SubParsersAction[EnvelopeArgumentParser]) -> Non
         cmd = verbs.add_parser(verb, help="execute a fixed local renewal design")
         cmd.add_argument("path")
         cmd.add_argument("--request-id", required=True)
+    pair = verbs.add_parser("compare", help="compare saved validation panels")
+    for arg in ("--run-id", "--against", "--request-id"):
+        pair.add_argument(arg, required=True)
     worker = verbs.add_parser("worker", help="serve the local queue until stopped")
     worker.add_argument("--once", action="store_true")
     for verb in ("wait", "cancel", "retry"):
@@ -69,6 +72,10 @@ def _call(args: argparse.Namespace) -> Receipt:
     """Execute exactly the selected operation through the same Python interface."""
     workspace = str(args.workspace)
     session = Workflow.open(workspace=workspace)
+    if args.operation == "compare":
+        return session.compare(
+            run_id=args.run_id, against=args.against, request_id=args.request_id
+        ).require_success()
     if args.operation == "wait":
         return session.wait(job_id=args.job_id, timeout=args.timeout)
     if args.operation == "worker":

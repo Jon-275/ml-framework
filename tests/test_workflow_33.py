@@ -58,3 +58,29 @@ def test_compare(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (report,) = [p for p in paths if p.suffix == ".json" and p.name != "manifest.json"]
     metric = json.loads(report.read_bytes())["analysis"]["metrics"][0]
     assert metric["gain"] == metric["uncertainty"]["lower"] == 3
+
+
+def test_saved_pair(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Reconcile two frozen predictions with no CSV or live estimator dependency."""
+    from ml_delivery import Workflow
+    from ml_delivery.intake_example import init_decision
+
+    init_decision(tmp_path / "renewal", rows=1500)
+    monkeypatch.chdir(tmp_path / "renewal")
+    design = Workflow.draft(template="renewal", workspace="work")
+    left = design.run(request_id="left").require_run_id()
+    right = (
+        design.edit(field="model.parameters.max_iter", value=400)
+        .run(request_id="right")
+        .require_run_id()
+    )
+    Path("example.csv").unlink()
+    session = Workflow.open(workspace="work")
+    result = session.compare(run_id=left, against=right, request_id="match").require_success()
+    assert result.decision and result.decision["verdict"] == "retain_baseline"
+    assert result.artifact_id is None and result.run_id not in (left, right)
+    assert session.compare(run_id=left, against=right, request_id="match").run_id == result.run_id
+    with pytest.raises(ValueError):
+        session.compare(run_id=right, against=left, request_id="match")
+    with pytest.raises(ValueError):
+        session.compare(run_id=left, against=left, request_id="same")

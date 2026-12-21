@@ -16,10 +16,10 @@ from ml_contracts.analysis import (
     Support,
     Uncertainty,
 )
-from ml_contracts.base import canonical_digest
+from ml_contracts.base import ContractBase, Digest, canonical_digest
 from ml_contracts.csv_format import parse_csv
 from ml_contracts.promotion import decide
-from ml_contracts.workflow import Evaluation, Pair, WorkflowSpec
+from ml_contracts.workflow import Evaluation, Name, Pair, WorkflowSpec
 from ml_framework.assessment import Member, Plan, Prediction, compare_panel
 from pydantic import TypeAdapter
 
@@ -221,6 +221,97 @@ def analysis(
                 "analysis.json",
                 "inventory.json",
             ),
+            usage=spec.purpose.intended_use,
+        ),
+    )
+
+
+class SavedPair(ContractBase):
+    """Private snapshots of both already verified prediction sets. Never estimator bytes."""
+
+    run: Name
+    against: Name
+    candidate: Digest
+    reference: Digest
+    left: str
+    right: str
+    original: Digest
+    counts: dict[str, int]
+
+
+def rankings(run: str, spec: WorkflowSpec, source: bytes, runtime: str) -> AnalysisRecord:
+    """Compare on the predeclared validation estimand, clearly naming the saved reference."""
+    from ml_framework.assessment import compare_rankings
+
+    saved = SavedPair.model_validate_json(source)
+    rule = spec.evaluation
+    if not isinstance(rule, Evaluation):
+        raise ValueError("expected a paired evaluation")
+    measures = compare_rankings(
+        saved.left.encode(),
+        saved.right.encode(),
+        config_id=spec.digest(),
+        candidate=saved.candidate,
+        reference=saved.reference,
+        rule=rule,
+    )
+    decision = decide(
+        measures,
+        rule,
+        question="Does the first saved ranking improve on the second?",
+        owner=spec.purpose.reviewer,
+        min_cell=spec.output.min_cell,
+        reference_name=f"saved ranking {saved.against}",
+    )
+    skip = Module(status="inapplicable", detail="Saved predictions only.")
+    modules = Modules(
+        C01=Module(status="available", detail=spec.digest()),
+        C02=Module(status="available", detail=saved.original),
+        C03=Module(status="available", detail=measures.panel_digest),
+        C04=skip,
+        C05=skip,
+        C06=Module(status="available", detail="metrics"),
+        C07=Module(
+            status="blocked" if decision.verdict == "blocked" else "available", detail="decision"
+        ),
+        C08=Module(status="available", detail=run),
+        C09=skip,
+        C10=skip,
+        C11=skip,
+        C12=skip,
+    )
+    return AnalysisRecord(
+        schema_version="analysis.v1",
+        analysis_id="a-" + canonical_digest([run, measures.digest(), decision.digest(), runtime]),
+        run_id=run,
+        task="classification",
+        mode="compare",
+        run_status="committed",
+        decision=decision,
+        data=Dispositions(
+            design=f"Saved rankings {saved.run} and {saved.against}. "
+            "Identical cutoff and outcome vintage. Validation only.",
+            source=spec.data.expected_rows,
+            train=measures.train,
+            validation=measures.validation,
+            audit=measures.audit,
+            purged=measures.purged,
+            excluded=0,
+            rejected=0,
+            score=0,
+            delivered=measures.validation,
+        ),
+        metrics=measures.metrics,
+        diagnostics=(
+            "No retraining or audit disclosure. Treat post-selection comparisons as exploratory.",
+        ),
+        modules=modules,
+        reproduction=Reproduction(
+            config=spec.digest(),
+            input=sha256(source).hexdigest(),
+            model=saved.candidate,
+            runtime=runtime,
+            inventory=("config.json", "predictions.json", "analysis.json", "inventory.json"),
             usage=spec.purpose.intended_use,
         ),
     )

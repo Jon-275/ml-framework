@@ -8,7 +8,9 @@ from statistics import fmean
 from typing import Annotated, Literal, Self
 
 import numpy as np
+from ml_contracts.analysis import Measures
 from ml_contracts.base import Contract, Digest, Identifier, PositiveInt, canonical_digest, distinct
+from ml_contracts.workflow import Evaluation
 from pydantic import Field, TypeAdapter, model_validator
 
 from .timestamps import EvidenceTime
@@ -229,3 +231,53 @@ def compare_panel(plan: Plan, rows: tuple[Prediction, ...]) -> Assessment:
     if plan.model_digest == plan.reference_digest:
         raise ValueError("distinct prediction methods required")
     return compare(plan, rows)
+
+
+def compare_rankings(
+    left: bytes, right: bytes, *, config_id: str, candidate: str, reference: str, rule: Evaluation
+) -> Measures:
+    """Align two precomputed validation panels. Preserve exact keys, labels and units."""
+    from dataclasses import replace
+
+    from ml_contracts.promotion import workflow_seed
+
+    from .promotion_evidence import _aligned, _measurement, _Panel
+
+    if candidate == reference or rule.primary != "roc_auc" or rule.seed != "evidence_digest":
+        raise ValueError("distinct fixed ranking models required")
+    a, b = _Panel.model_validate_json(left), _Panel.model_validate_json(right)
+    aligned = _aligned(a, rule)
+    _aligned(b, rule)
+    indexed = {r.key: r for r in b.rows}
+    if (
+        a.counts != b.counts
+        or len(a.rows) != len(b.rows)
+        or any(
+            r.key not in indexed
+            or (r.label, r.unit, r.partition)
+            != (indexed[r.key].label, indexed[r.key].unit, indexed[r.key].partition)
+            for r in a.rows
+        )
+    ):
+        raise ValueError("mismatched prediction panels")
+    values = np.array(
+        [indexed[r.key].candidate for r in a.rows if r.partition == "validation"], dtype=np.float64
+    )
+    matched = replace(aligned, baseline=values)
+    digest = canonical_digest([config_id, a.digest(), b.digest()])
+    seed = workflow_seed(digest, candidate, reference)
+    metrics = tuple(
+        _measurement(m, matched, rule, seed, digest) for m in (rule.primary, *rule.secondary)
+    )
+    return Measures(
+        panel_digest=digest,
+        rule_digest=rule.digest(),
+        candidate_digest=candidate,
+        reference_digest=reference,
+        config_id=config_id,
+        metrics=metrics,
+        train=a.counts.train,
+        validation=a.counts.validation,
+        audit=a.counts.audit,
+        purged=a.counts.purged,
+    )

@@ -227,6 +227,12 @@ class Session:
 
         return lookup(self.workspace, "status", request_id=request_id, job_id=job_id, run_id=run_id)
 
+    def compare(self, *, run_id: str, against: str, request_id: str) -> Receipt:
+        """Compare two matching saved validation panels without fitting."""
+        from .workflow_execution import compare_saved
+
+        return compare_saved(self.workspace, run_id, against, request_id)
+
     def wait(self, *, job_id: str, timeout: int = 600) -> Receipt:
         """Wait without consuming any work or extending its deadline."""
         from .workflow_jobs import wait
