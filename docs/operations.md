@@ -2,7 +2,9 @@
 
 Use a private directory on a local filesystem with one trusted operator.
 Keep one writer per workspace. Treat model files, exports, logs and account
-keys as sensitive. Load fitted artifacts only from trusted sources.
+keys as sensitive. Load only verified models produced in this workspace.
+Loading a model can execute code. Never open downloaded or cross-workspace
+joblib files with a model loader, even if the checksum matches.
 
 ## Know what to retain
 

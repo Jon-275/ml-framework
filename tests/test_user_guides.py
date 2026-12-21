@@ -6,9 +6,32 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 GUIDE = ROOT / "docs"
 RECORDS = ROOT / "engineering/roadmap"
+
+
+def historical_reference(text: str) -> bool:
+    """Flag archived material and retired versions in links, prose or shell commands."""
+    if re.search(r"(?i)roadmap|changelog|engineering/|\b(?:previous|prior|older) release", text):
+        return True
+    versions = re.findall(r"(?i)\bv?(\d+\.\d+\.\d+)\b", text)
+    return any(version != "1.4.0" for version in versions)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "gh release download v1.3.0 -R Jon-275/ml-framework",
+        "[files](https://github.com/Jon-275/ml-framework/releases/download/v1.3.0/SHA256SUMS)",
+        "[history](../engineering/README.md)",
+    ],
+)
+def test_historical_references_are_rejected(extra: str) -> None:
+    """A working current download must not conceal an additional obsolete route."""
+    assert historical_reference((GUIDE / "install.md").read_text() + "\n" + extra)
 
 
 def test_reader_journey() -> None:
@@ -22,11 +45,7 @@ def test_reader_journey() -> None:
             continue
         visited.add(page)
         text = page.read_text()
-        assert not re.search(
-            r"(?i)roadmap|changelog|engineering/|"
-            r"\b(?:previous|prior|older) release|\b[01]\.[0-3]\.\d+",
-            text,
-        ), page
+        assert not historical_reference(text), page
         for link in re.findall(r"\]\(([^)]+)\)", text):
             if "://" in link:
                 continue

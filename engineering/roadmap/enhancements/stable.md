@@ -47,7 +47,7 @@ locked procedure below to reproduce the reviewed installations.
 Use a separate clean checkout of the original package source at
 `6c350c30d06393a88f7e390a8c6f24def2435f41`.
 Use the reviewed environment and a prepared uv cache. Set `manifest` to
-the absolute path of `docs/roadmap/enhancements/1.1.0.json` from main
+the absolute path of the [retained manifest](1.1.0.json) from main
 outside this checkout. Set `sha256` to the independent digest in the
 [1.1.0 record](1.1.0.md). Keep the prior release and candidate manifests separate.
 

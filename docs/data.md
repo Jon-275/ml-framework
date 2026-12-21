@@ -67,7 +67,12 @@ export and retry in a new directory.
 
 ## Use your own data
 
-Copy the generated decision directory into a fresh private workspace.
+Before importing real data, confirm the approved purpose, who can read
+the data, how long to keep it and how to dispose of it. Stop if any
+decision is missing. Exclude unrelated personal fields.
+
+Copy the generated decision directory into a fresh private workspace
+outside the source checkout.
 Keep the input file outside that directory. Replace example settings
 before running the same inspection with your own `--input` path.
 
@@ -80,9 +85,13 @@ before running the same inspection with your own `--input` path.
 | Totals | Enter the owner’s expected row count and independent totals. A total can fail even when every row passes. |
 | Scope | Define the purpose, permitted use, baseline, review rule, output and responsible people. Bind the mapping to the decision for score export. |
 
-Give changed data, time evidence or mappings a new snapshot ID. For
-Parquet inputs, store exactly the declared physical fields. Export an
-incidental pandas index with `index=False`. Name and declare it first if
-it identifies the record.
+Give changed data, time evidence or mappings a new snapshot ID.
+The `inspect-data` and `freeze-data` commands require UTF-8 CSV files.
+
+For Parquet, use the separate Python interface
+[`ml_adapters.FileSource`](../packages/ml_adapters/src/ml_adapters/snapshots.py).
+Store exactly the declared physical fields. Export an incidental pandas
+index with `index=False`. If it identifies a record, name it and declare
+it as a key first.
 
 [Read a model comparison](models.md) · [User guide](README.md)
