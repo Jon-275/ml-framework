@@ -1,0 +1,499 @@
+"""A narrow operator-side boundary for the local workflow namespace.
+
+Keep the broker outside the conversational host. It must authenticate the
+reader, restrict files and tools independently, enforce deadlines and approve
+disclosures across calls. A Python protocol cannot sandbox a client. There
+is intentionally no ambient subprocess or permissive fallback here.
+"""
+
+import json
+import re
+import stat
+from dataclasses import dataclass, fields
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+from importlib.resources import files
+from pathlib import Path
+from subprocess import SubprocessError
+from typing import Any, Protocol
+
+from .model_io import draft_ports
+from .workflow import Receipt, _changes
+from .workflow_spec import MAX_BYTES, RunSpec, resolve
+
+type Record = dict[str, Any]
+MAX_REPLY = 1024 * 1024
+MAX_PROJECTION = 16 * 1024
+OPERATIONS = {"ml-design": {"validate", "preview", "draft"}, "ml-check-data": {"check-data"}}
+ISSUES = frozenset(
+    """
+duplicate_key late_feature invalid_time immature_label count_mismatch invalid_value
+future_row total_mismatch invalid_split CSV_BLANK_COLUMN CSV_DUPLICATE_COLUMN CSV_ENCODING
+CSV_FIELD_COUNT CSV_FIELD_TOO_LONG CSV_MALFORMED CSV_MISSING_COLUMN CSV_NO_HEADER
+CSV_UNEXPECTED_COLUMN
+""".split()
+)
+
+
+@dataclass(frozen=True, kw_only=True)
+class Grant:
+    """Operator approval for one exact request, audience, project and design."""
+
+    project: Path
+    workspace: Path
+    executable: Path
+    reader: str
+    purpose: str
+    request_digest: str
+    config_id: str
+    expires: datetime
+    restricted: bool
+    source: str | None = None
+
+
+@dataclass(frozen=True)
+class Call:
+    """Only these fixed arguments and optional JSON bytes may cross into the worker."""
+
+    grant: Grant
+    argv: tuple[str, ...]
+    stdin: bytes
+    timeout: float
+
+
+@dataclass(frozen=True)
+class Reply:
+    """One bounded process response, never forwarded verbatim."""
+
+    code: int
+    stdout: bytes
+    stderr: bytes
+
+
+class Broker(Protocol):
+    """A separately restricted service. Never accept a broker from a host request."""
+
+    def current(self) -> Grant | None:
+        """Resolve an authenticated, unrevoked grant or deny the request."""
+        ...
+
+    def invoke(self, call: Call) -> Reply:
+        """Recheck grants and identities at use and commit in a closed private project.
+
+        Use the approved cwd, minimal environment, fixed argv and stdin, no
+        shell or additional tools. Enforce the deadline and MAX_REPLY while
+        reading. Only the config, approved prior or source and destination
+        named by this exact request may be accessible.
+        """
+        ...
+
+    def disclose(self, call: Call, payload: bytes) -> bool:
+        """Approve the exact aggregate disclosure including complementary cells and history."""
+        ...
+
+
+def _require(ok: bool) -> None:
+    """Reject a malformed envelope without echoing its content."""
+    if not ok:
+        raise ValueError("Invalid envelope")
+
+
+def _object(pairs: list[tuple[str, Any]]) -> Record:
+    """Detect repeated keys even deep in a supplied draft."""
+    data = dict(pairs)
+    _require(len(data) == len(pairs))
+    return data
+
+
+def _encode(value: object) -> bytes:
+    """Use one finite serialization for size checks and disclosure approval."""
+    return json.dumps(value, allow_nan=False, sort_keys=True).encode()
+
+
+def _load(payload: bytes, limit: int) -> Record:
+    """Require one bounded JSON object and reject nonfinite numeric tokens."""
+    _require(type(payload) is bytes and len(payload) <= limit)
+    value = json.loads(payload.decode(), object_pairs_hook=_object)
+    _require(type(value) is dict)
+    _encode(value)
+    return dict(value)
+
+
+def _live(broker: Broker, grant: Grant) -> float:
+    """Check revocation and the exact UTC deadline at each boundary."""
+    if (
+        broker.current() != grant
+        or grant.expires.utcoffset() != timedelta()
+        or grant.restricted is not True
+        or not grant.reader.strip()
+        or not grant.purpose.strip()
+    ):
+        raise PermissionError
+    seconds = (grant.expires - datetime.now(UTC)).total_seconds()
+    if seconds <= 0:
+        raise PermissionError
+    return min(60.0, seconds)
+
+
+def _alias(value: object) -> str:
+    """Allow only one simple local configuration filename."""
+    if isinstance(value, str) and re.fullmatch(
+        r"[A-Za-z0-9][A-Za-z0-9_-]{0,95}\.(json|yaml)", value
+    ):
+        return value
+    raise ValueError("Invalid alias")
+
+
+def _read(broker: Broker, grant: Grant, name: str) -> RunSpec:
+    """Use the existing descriptor reader and parser for authorized metadata."""
+    _live(broker, grant)
+    raw = draft_ports(grant.project, config=name).read(name, "config")
+    return resolve(raw, kind="json" if name.endswith(".json") else "yaml")
+
+
+def _bind(broker: Broker, grant: Grant, data: Record) -> tuple[Call, RunSpec, RunSpec | None]:
+    """Map one closed request to the existing CLI, never executing host-provided text."""
+    op = data["operation"]
+    if op not in OPERATIONS.get(data["skill"], set()):
+        raise NotImplementedError
+    if not (
+        grant.project.is_absolute()
+        and grant.workspace.is_absolute()
+        and grant.executable.is_absolute()
+        and grant.executable.name == "ml-delivery"
+    ):
+        raise PermissionError
+    argv = [str(grant.executable), "--workspace", str(grant.workspace), "workflow", "--json", op]
+    keys = {"operation", "skill"}
+    previous = None
+    stdin = b""
+    if op == "draft":
+        request_id = data["request_id"]
+        _require(
+            isinstance(request_id, str)
+            and bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,95}", request_id))
+        )
+        output = _alias(data["output"])
+        keys.update(("request_id", "output"))
+        if data.keys() == keys | {"template"} and data["template"] == "renewal":
+            spec = resolve(files("ml_delivery").joinpath("renewal.json").read_bytes(), kind="json")
+            argv.extend(("--template", "renewal"))
+        else:
+            _require(data.keys() == keys | {"draft"} and type(data["draft"]) is dict)
+            spec = resolve(data["draft"])
+            stdin = spec.canonical
+            argv.append("--stdin-json")
+        draft_ports(grant.project, output=output)
+        if (grant.project / output).is_symlink():
+            raise PermissionError
+        argv.extend(("--output", output, "--request-id", request_id))
+    else:
+        keys.add("path")
+        compare = op == "preview" and "against" in data
+        _require(data.keys() == (keys | {"against"} if compare else keys))
+        name = _alias(data["path"])
+        spec = _read(broker, grant, name)
+        argv.append(name)
+        if compare:
+            prior = _alias(data["against"])
+            previous = _read(broker, grant, prior)
+            argv.extend(("--against", prior))
+    if spec.config_id != grant.config_id:
+        raise PermissionError
+    if op == "check-data":
+        if spec.spec().data.source != grant.source:
+            raise PermissionError
+        _live(broker, grant)
+        info = (grant.project / spec.spec().data.source).lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise PermissionError
+    elif grant.source is not None:
+        raise PermissionError
+    return Call(grant, tuple(argv), stdin, _live(broker, grant)), spec, previous
+
+
+def _counts(values: list[Any]) -> None:
+    """Counts cannot be booleans, missing, negative or arbitrary text."""
+    _require(all(type(v) is int and 0 <= v < 2**63 for v in values))
+
+
+def _inspection(details: Record, valid: bool, spec: RunSpec) -> Record:
+    """Project a reconciled disposition table and typed mapping, omitting private profiles."""
+    _require(
+        details.keys()
+        == {
+            "total",
+            "accepted",
+            "rejected",
+            "excluded",
+            "field_mappings",
+            "exclusions",
+            "reconciliation",
+            "training_profile",
+            "split_counts",
+            "issues",
+            "omitted_issues",
+        }
+    )
+    reasons = details["exclusions"]
+    _require(type(reasons) is dict and reasons.keys() <= ISSUES and len(reasons) <= 20)
+    _counts([*reasons.values(), details["omitted_issues"]])
+    _require(valid == (not reasons) and all(reasons.values()))
+    issues = details["issues"]
+    _require(type(issues) is list and len(issues) == len(reasons))
+    _require({item["code"]: item["count"] for item in issues} == reasons)
+    _require(all(item.keys() == {"code", "count", "action"} for item in issues))
+    mapping = spec.spec().data
+    expected = [
+        {"field": f"data.fields[{i}]", "role": f.role, "type": f.dtype}
+        for i, f in enumerate(mapping.fields)
+    ]
+    _require(details["field_mappings"] == expected)
+    totals = {name: details[name] for name in ("total", "accepted", "rejected", "excluded")}
+    check = details["reconciliation"]
+    _require(
+        check.keys()
+        == {"ordinal_coverage", "expected_rows", "count_matches", "controls", "totals_match"}
+    )
+    _require(
+        check["expected_rows"] == mapping.expected_rows and check["controls"] == len(mapping.totals)
+    )
+    _counts([check["expected_rows"], check["controls"]])
+    _require(type(check["totals_match"]) in (bool, type(None)))
+    if totals["total"] is not None:
+        _counts(list(totals.values()))
+        _require(totals["accepted"] + totals["rejected"] + totals["excluded"] == totals["total"])
+        _require(
+            check["ordinal_coverage"] is True
+            and check["count_matches"] is (totals["total"] == mapping.expected_rows)
+        )
+    else:
+        _require(not valid and all(v is None for v in totals.values()))
+        _require(check["ordinal_coverage"] is False and check["count_matches"] is None)
+    split = details["split_counts"]
+    if valid:
+        _require(
+            totals["rejected"] == 0
+            and check["count_matches"]
+            and (not mapping.totals or check["totals_match"] is True)
+        )
+        _require(split.keys() == {"train", "validation", "audit", "purged"})
+        _counts(list(split.values()))
+        _require(sum(split.values()) == totals["accepted"] and details["omitted_issues"] == 0)
+    else:
+        _require(split is None)
+    return {
+        **totals,
+        "reconciliation": check,
+        "split_counts": split,
+        "field_mappings": expected,
+        "exclusions": reasons,
+        "omitted_issues": details["omitted_issues"],
+    }
+
+
+def _settings(details: Record, spec: RunSpec, previous: RunSpec | None) -> Record:
+    """Keep numeric design choices, validated provider status and a safe diff."""
+    _require(
+        details.keys()
+        == {
+            "effective",
+            "provider",
+            "changes",
+            "algorithm",
+            "parameters",
+            "budget",
+            "outputs",
+            "issues",
+            "source_digest",
+            "provenance",
+        }
+    )
+    doc = spec.document()
+    _require(
+        _encode(details["effective"]) == _encode(doc)
+        and details["source_digest"] == spec.source_digest
+    )
+    _require(details["provider"] == spec.readiness and details["algorithm"] == spec.algorithm)
+    _require(
+        details["parameters"] == dict(spec.parameters)
+        and details["budget"] == doc["execution"]
+        and details["outputs"] == doc["output"]
+    )
+    invalid = spec.readiness in ("missing", "version_mismatch")
+    issues = details["issues"]
+    _require(type(issues) is list and len(issues) == int(invalid))
+    if invalid:
+        _require(
+            issues[0]["code"] == spec.readiness and issues[0]["field"] == "model.implementation"
+        )
+    approved = {
+        "execution.threads",
+        "execution.memory_mib",
+        "execution.max_seconds",
+        "purpose.horizon_hours",
+        "model.parameters.max_iter",
+        "evaluation.minimum_improvement",
+        "split.validation_fraction",
+        "split.audit_fraction",
+    }
+    values = {leaf.path: leaf.value for leaf in spec.provenance if leaf.path in approved}
+    changes = details["changes"]
+    expected = _changes(previous.document(), doc) if previous else []
+    _require(_encode(changes) == _encode(expected))
+    safe = []
+    for change in changes:
+        _require(
+            change.keys() == {"path", "old", "new", "impact"}
+            and change["impact"] in {"training", "evaluation", "execution", "presentation"}
+        )
+        if change["path"] in values and type(change["old"]) in (int, float):
+            _require(_encode(change["new"]) == _encode(values[change["path"]]))
+            safe.append(change)
+    return {
+        "algorithm": spec.algorithm,
+        "provider": spec.readiness,
+        "settings": values,
+        "changes": safe,
+        "omitted_changes": len(changes) - len(safe),
+    }
+
+
+def _project(result: Record, data: Record, spec: RunSpec, previous: RunSpec | None) -> Record:
+    """Check the bound response and derive safe actions instead of returning free text."""
+    keys = {f.name for f in fields(Receipt)} - {"_details"} | {"details"}
+    _require(result.keys() == keys and result["schema"] == "workflow/response-1")
+    op = data["operation"]
+    _require(
+        result["operation"] == op
+        and result["state"] == "succeeded"
+        and result["timed_out"] is False
+        and result["config_id"] == spec.config_id
+        and result["request_id"] == data.get("request_id")
+        and type(result["next_action"]) is str
+    )
+    _require(
+        all(
+            result[key] is None
+            for key in (
+                "decision",
+                "job_id",
+                "attempt_id",
+                "run_id",
+                "artifact_id",
+                "schedule_id",
+                "report_id",
+                "analysis_id",
+            )
+        )
+    )
+    details = result["details"]
+    restrictions = result["limitations"]
+    valid = result["data_valid"]
+    _require(type(details) is dict and type(restrictions) is list)
+    _require(type(valid) is bool if op == "check-data" else valid is None)
+    if op == "draft":
+        _require(
+            details == {"locator": data["output"], "digest": sha256(spec.canonical).hexdigest()}
+        )
+        _require(not restrictions)
+        evidence = "verified"
+        public = {"locator": data["output"]}
+        action = "Review the saved design."
+    elif op == "check-data":
+        _require(
+            len(set(restrictions)) == len(restrictions)
+            and set(restrictions)
+            <= {"UNAVAILABLE_ROW_COVERAGE", "ROW_COUNT_ONLY", "TRAINING_COVERAGE_WITHHELD"}
+        )
+        public = _inspection(details, valid, spec)
+        evidence = "verified" if valid else "invalid"
+        action = "Review provisional splits." if valid else "Correct the issues before fitting."
+    else:
+        _require(restrictions == ([] if spec.readiness == "ready" else [spec.readiness]))
+        public = _settings(details, spec, previous)
+        evidence = "invalid" if spec.readiness in ("missing", "version_mismatch") else "unavailable"
+        action = "Check provider availability." if evidence == "invalid" else "Review the design."
+    _require(result["evidence_status"] == evidence)
+    return {**result, "details": public, "next_action": action}
+
+
+def _refuse(code: str) -> Record:
+    """Use fixed reason codes with no host, process or exception text."""
+    return {"kind": "error", "code": code, "next_action": "Review the request locally."}
+
+
+def dispatch(raw_json: bytes, *, broker: Broker) -> Record:
+    """Execute one approved operation or return a bounded refusal without retrying.
+
+    Supply exact UTF-8 JSON bytes and an independent operator broker. The
+    authenticated grant binds the original bytes, including destination and
+    request identity. A failed or ambiguous write requires local reconciliation.
+    """
+    phase = "ACCESS_DENIED"
+    try:
+        grant = broker.current()
+        if (
+            type(grant) is not Grant
+            or type(raw_json) is not bytes
+            or len(raw_json) > MAX_BYTES
+            or sha256(raw_json).hexdigest() != grant.request_digest
+        ):
+            raise PermissionError
+        _live(broker, grant)
+        phase = "INVALID_REQUEST"
+        data = _load(raw_json, MAX_BYTES)
+        call, spec, previous = _bind(broker, grant, data)
+        phase = "OPERATION_UNCONFIRMED"
+        try:
+            reply = broker.invoke(call)
+        except (OSError, SubprocessError, RuntimeError):
+            _live(broker, grant)
+            refused = _refuse("OPERATION_UNCONFIRMED")
+            if data["operation"] == "draft":
+                refused.update(
+                    request_id=data["request_id"],
+                    next_action="Check the local draft receipt before retrying.",
+                )
+            return refused
+        _live(broker, grant)
+        phase = "INVALID_RESPONSE"
+        _require(
+            type(reply) is Reply
+            and type(reply.code) is int
+            and type(reply.stdout) is bytes
+            and type(reply.stderr) is bytes
+            and len(reply.stdout) + len(reply.stderr) <= MAX_REPLY
+        )
+        if reply.code == 2 and not reply.stdout:
+            return _refuse("WORKFLOW_INVALID")
+        _require(reply.code == 0 and not reply.stderr)
+        result = _project(_load(reply.stdout, MAX_REPLY), data, spec, previous)
+        if data["operation"] == "draft":
+            saved = _read(broker, grant, data["output"])
+            _require(
+                saved.config_id == spec.config_id
+                and saved.source_digest == sha256(spec.canonical).hexdigest()
+            )
+        payload = _encode(result)
+        if len(payload) > MAX_PROJECTION:
+            return _refuse("LOCAL_REVIEW_REQUIRED")
+        if broker.disclose(call, payload) is not True:
+            raise PermissionError
+        _live(broker, grant)
+        return result
+    except PermissionError:
+        return _refuse("ACCESS_DENIED")
+    except NotImplementedError:
+        return _refuse("UNSUPPORTED_OPERATION")
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        AttributeError,
+        KeyError,
+        RuntimeError,
+        SubprocessError,
+        OverflowError,
+    ):
+        return _refuse(phase)
