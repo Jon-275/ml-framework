@@ -110,8 +110,8 @@ def test_host_dist(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     original = dist._catalog()
     current = dist.VERSION
     upgraded = {name: data + b"\n" for name, data in original[current].items()}
-    monkeypatch.setattr(dist, "_catalog", lambda: {**original, "0.2.0": upgraded})
-    update = dist.plan(root, ["codex"], version="0.2.0")
+    monkeypatch.setattr(dist, "_catalog", lambda: {**original, "0.3.0": upgraded})
+    update = dist.plan(root, ["codex"], version="0.3.0")
     for stop in range(1, 19):
         with monkeypatch.context() as patch:
             interrupt(patch, stop)
@@ -131,7 +131,7 @@ def test_host_dist(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         with pytest.raises(KeyboardInterrupt):
             dist.apply(root, update["plan_id"])
     assert dist.apply(root, update["plan_id"])["state"] == "committed"
-    assert dist.verify(root)["version"] == "0.2.0"
+    assert dist.verify(root)["version"] == "0.3.0"
     dist.apply(root, dist.plan(root, ["codex"], version=current)["plan_id"])
     assert snapshot(root) == before
     dist.apply(root, dist.plan(root, ["codex"], remove=True)["plan_id"])
@@ -284,7 +284,8 @@ def test_reviewed_bytes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
         header = template.split(b"---\n")[1].splitlines()
         assert len(header) == 2 and header[0] == f"name: {name}".encode()
         assert header[1].startswith(b"description:")
-        assert b"Stop without calling a tool." in template
+        if name not in ("ml-design", "ml-check-data"):
+            assert b"Stop without calling a tool." in template
     fake = tmp_path / "analyst_skills/ml-run"
     fake.mkdir(parents=True)
     (fake / "SKILL.md.in").write_text("---\nname: ml-run\nallowed-tools: Bash\n---")

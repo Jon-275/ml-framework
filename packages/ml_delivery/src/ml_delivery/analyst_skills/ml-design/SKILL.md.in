@@ -1,7 +1,20 @@
 ---
 name: ml-design
-description: "Reserved for ml-design. This operation is unavailable."
+description: "Draft or revise a local renewal ranking workflow, review defaults or compare two designs. Use for model settings only. Skip general design requests, data inspection and training."
 ---
 
-Stop without calling a tool. This resource has no enabled operation.
-The [shared contract](contract.md) defines the requirements for future use.
+# Design a renewal comparison
+
+Read the [shared contract](contract.md). Stop if it or the restricted operator broker is unavailable. The analyst adapter accepts one typed request at a time. Never invoke a shell or read the CSV.
+
+1. Confirm the approved project, observation unit, source alias, decision, label timing, baseline and success criterion. If someone says “Design a model from a field called closed,” ask “What counts as renewal, when is it known and what improvement matters?” Wait for the choices. Skip requests such as “Design a logo.”
+2. For an existing draft, request **validate** and then **preview** using only an authorized filename. Include an approved prior design as **against** for a comparison. Report the permitted changes, affected stage, defaults, omissions and limitations. An iteration limit alone gives no evidence of better ranking.
+3. When asked to save, confirm the destination and request ID. Supply the approved renewal template or one complete approved mapping. Never merge them. An example restricted request to the broker follows.
+
+```json
+{"skill":"ml-design","operation":"draft","template":"renewal","output":"model.yaml","request_id":"design1"}
+```
+
+4. Confirm the returned operation, request, locator and configuration ID. Validate and preview the saved file under separate grants. On denial or mismatch stop and withhold success. Preserve the request ID if the outcome is uncertain. Check the original receipt locally before any explicitly authorized identical replay. Never create a substitute request to resolve ambiguity.
+
+A saved draft does not check data, fit a model, register a schedule or grant permission for those actions.

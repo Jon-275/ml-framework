@@ -18,8 +18,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
-VERSION = "0.1.0"
-PIN = "9435c840d8f88dea9071215c8c32a02993964074fa461236dcb2822aa2a76e08"
+VERSION = "0.2.0"
+PIN = "46ec54fd06fa852a51b1e3ff07dc9237ed9c2d5bae5b3871875d1023c099bc89"
+PRIOR_PIN = "9435c840d8f88dea9071215c8c32a02993964074fa461236dcb2822aa2a76e08"
 AGENTS = ".agents/skills"
 CLAUDE = ".claude/skills"
 HOSTS = {"agy": AGENTS, "app": AGENTS, "claude": CLAUDE, "codex": AGENTS}
@@ -42,7 +43,18 @@ def _catalog() -> dict[str, Files]:
     """Pin all reviewed package bytes, including the common reference."""
     base = Path(__file__).with_name("analyst_skills")
     raw = {p.relative_to(base).as_posix(): p.read_bytes() for p in base.rglob("*") if p.is_file()}
-    if _hash(_bytes({name: _hash(data) for name, data in raw.items()})) != PIN:
+    current = _bundle(raw, PIN)
+    prior = raw.copy()
+    for name in ("ml-design", "ml-check-data"):
+        prior[name + "/SKILL.md.in"] = (
+            base.parent / "prior_skills" / "0.1.0" / (name + ".in")
+        ).read_bytes()
+    return {VERSION: current, "0.1.0": _bundle(prior, PRIOR_PIN)}
+
+
+def _bundle(raw: Files, pin: str) -> Files:
+    """Rebuild only a reviewed version from exact packaged source bytes."""
+    if _hash(_bytes({name: _hash(data) for name, data in raw.items()})) != pin:
         raise ValueError("Unreviewed bundle metadata or content")
     files = {}
     for name, data in raw.items():
@@ -52,7 +64,7 @@ def _catalog() -> dict[str, Files]:
             files[key.removesuffix("SKILL.md") + "references/contract.md"] = raw[
                 "references/contract.md"
             ]
-    return {VERSION: files}
+    return files
 
 
 @contextmanager

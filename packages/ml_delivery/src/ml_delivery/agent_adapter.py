@@ -27,6 +27,7 @@ MAX_PROJECTION = 16 * 1024
 OPERATIONS = {"ml-design": {"validate", "preview", "draft"}, "ml-check-data": {"check-data"}}
 ISSUES = frozenset(
     """
+repeated_entity invalid_calibration
 duplicate_key late_feature invalid_time immature_label count_mismatch invalid_value
 future_row total_mismatch invalid_split CSV_BLANK_COLUMN CSV_DUPLICATE_COLUMN CSV_ENCODING
 CSV_FIELD_COUNT CSV_FIELD_TOO_LONG CSV_MALFORMED CSV_MISSING_COLUMN CSV_NO_HEADER
@@ -240,9 +241,15 @@ def _inspection(details: Record, valid: bool, spec: RunSpec) -> Record:
     _counts([*reasons.values(), details["omitted_issues"]])
     _require(valid == (not reasons) and all(reasons.values()))
     issues = details["issues"]
-    _require(type(issues) is list and len(issues) == len(reasons))
-    _require({item["code"]: item["count"] for item in issues} == reasons)
-    _require(all(item.keys() == {"code", "count", "action"} for item in issues))
+    _require(type(issues) is list)
+    tallies: dict[str, int] = {}
+    for item in issues:
+        _require(type(item) is dict and item.keys() == {"code", "count", "action"})
+        _counts([item["count"]])
+        code = item["code"]
+        _require(code in reasons and item["count"] > 0 and type(item["action"]) is str)
+        tallies[code] = tallies.get(code, 0) + item["count"]
+    _require(tallies == reasons)
     mapping = spec.spec().data
     expected = [
         {"field": f"data.fields[{i}]", "role": f.role, "type": f.dtype}
@@ -252,7 +259,7 @@ def _inspection(details: Record, valid: bool, spec: RunSpec) -> Record:
     totals = {name: details[name] for name in ("total", "accepted", "rejected", "excluded")}
     check = details["reconciliation"]
     _require(
-        check.keys()
+        check.keys() - {"purges"}
         == {"ordinal_coverage", "expected_rows", "count_matches", "controls", "totals_match"}
     )
     _require(
@@ -277,11 +284,24 @@ def _inspection(details: Record, valid: bool, spec: RunSpec) -> Record:
             and check["count_matches"]
             and (not mapping.totals or check["totals_match"] is True)
         )
-        _require(split.keys() == {"train", "validation", "audit", "purged"})
+        expected_parts = {"train", "validation", "audit", "purged"}
+        calibration = spec.document()["calibration"]
+        if calibration["mode"] != "none":
+            expected_parts.add("calibration")
+            _require(split.get("calibration") == calibration["rows"])
+        _require(split.keys() == expected_parts)
         _counts(list(split.values()))
+        purges = check.get("purges", {})
+        _require(
+            type(purges) is dict
+            and purges.keys()
+            <= {"train_label_too_late", "validation_label_too_late", "calibration_label_too_late"}
+        )
+        _counts(list(purges.values()))
+        _require(all(purges.values()) and sum(purges.values()) == split["purged"])
         _require(sum(split.values()) == totals["accepted"] and details["omitted_issues"] == 0)
     else:
-        _require(split is None)
+        _require(split is None and "purges" not in check)
     return {
         **totals,
         "reconciliation": check,
@@ -410,7 +430,10 @@ def _project(result: Record, data: Record, spec: RunSpec, previous: RunSpec | No
         evidence = "verified" if valid else "invalid"
         action = "Review provisional splits." if valid else "Correct the issues before fitting."
     else:
-        _require(restrictions == ([] if spec.readiness == "ready" else [spec.readiness]))
+        expected_limits: list[str] = [] if spec.readiness == "ready" else [spec.readiness]
+        if spec.spec().mode != "fit_and_evaluate" or spec.spec().model.task != "classification":
+            expected_limits.append("INSPECTION_UNAVAILABLE")
+        _require(restrictions == expected_limits)
         public = _settings(details, spec, previous)
         evidence = "invalid" if spec.readiness in ("missing", "version_mismatch") else "unavailable"
         action = "Check provider availability." if evidence == "invalid" else "Review the design."
