@@ -33,11 +33,13 @@ class PresentationReceipt:
     run_id: str
 
 
-def report_id(digest: str) -> str:
+def report_id(digest: str, min_cell: int = 5) -> str:
     """Identify a single view before rendering, independently of the request key."""
     if not re.fullmatch("[0-9a-f]{64}", digest):
         raise ValueError("invalid analysis digest")
-    return "report-" + sha256(_encoded([digest, _VERSION, _AUDIENCE, _POLICY])).hexdigest()
+    return (
+        "report-" + sha256(_encoded([digest, _VERSION, _AUDIENCE, _POLICY, min_cell])).hexdigest()
+    )
 
 
 @dataclass(frozen=True)
@@ -49,6 +51,7 @@ class Presentation:
     digest: str
     json: bytes
     markdown: bytes
+    min_cell: int = 5
 
     @property
     def files(self) -> dict[str, bytes]:
@@ -62,10 +65,11 @@ class Presentation:
                 run_id=self.run_id,
                 analysis_id=self.analysis_id,
                 analysis_digest=self.digest,
-                report_id=report_id(self.digest),
+                report_id=report_id(self.digest, self.min_cell),
                 renderer=_VERSION,
                 audience=_AUDIENCE,
                 policy=_POLICY,
+                min_cell=self.min_cell,
                 entries=[
                     dict(path=name, size=len(data), sha256=sha256(data).hexdigest())
                     for name, data in self.files.items()
@@ -75,7 +79,7 @@ class Presentation:
 
     def receipt(self) -> PresentationReceipt:
         """Compute the expected receipt for comparison with the detached completion."""
-        name = report_id(self.digest)
+        name = report_id(self.digest, self.min_cell)
         return PresentationReceipt(
             name,
             sha256(self.manifest()).hexdigest(),
@@ -124,9 +128,16 @@ class PresentationLedger:
         key = self._key(request_id)
         if not re.fullmatch("[A-Za-z0-9][A-Za-z0-9_-]{0,95}", document.run_id):
             raise ValueError("invalid run")
-        name = report_id(document.digest)
+        name = report_id(document.digest, document.min_cell)
         with self._root.open() as fd:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            # A prior presentation constrains every later view of this exact analysis.
+            _local.save(
+                fd,
+                ".policy-" + document.digest,
+                sha256(_encoded([_AUDIENCE, _POLICY, document.min_cell])).hexdigest().encode(),
+                self._root.check,
+            )
             binding = (
                 document.run_id + ":" + name + ":" + document.receipt().manifest_digest
             ).encode()
@@ -159,7 +170,9 @@ class PresentationLedger:
         files = {**document.files, "manifest.json": document.manifest()}
         try:
             child = os.open(
-                report_id(document.digest), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd
+                report_id(document.digest, document.min_cell),
+                os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                dir_fd=fd,
             )
             try:
                 mode = os.fstat(child)

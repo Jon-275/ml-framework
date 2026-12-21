@@ -278,7 +278,11 @@ def _check_panel(data: bytes, expected_counts: dict[str, int]) -> None:
 
 
 def bind_ports(
-    root: Path, *, authorize: Callable[[], bool], trusted_bundle: str | None = None
+    root: Path,
+    *,
+    authorize: Callable[[], bool],
+    trusted_bundle: str | None = None,
+    min_cell: int = 5,
 ) -> ModelIO:
     """Bind a private workflow root and any service-verified reload pin to this execution."""
-    return ModelIO(root, authorize, _check_panel, trusted_bundle)
+    return ModelIO(root, authorize, _check_panel, trusted_bundle, min_cell)
