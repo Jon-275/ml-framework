@@ -79,6 +79,7 @@ def test_codex(tmp_path: Path) -> None:
     """Reject missing activation cases, identity drift, duplicate files and unrelated calls."""
     doc = rehearsal(tmp_path, "codex", "model-1")
     validate(doc, tmp_path, "codex")
+    delta: dict[str, object]
     for delta in (
         dict(version="unverified"),
         dict(cases=doc["cases"][:-1]),
