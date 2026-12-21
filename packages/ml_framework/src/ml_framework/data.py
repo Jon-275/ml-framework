@@ -7,7 +7,7 @@ import json
 import math
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Protocol
 
 import numpy as np
@@ -272,3 +272,136 @@ def scoring_spec(spec: DatasetSpec) -> DatasetSpec:
     payload["columns"] = [column for column in payload["columns"] if column["name"] != spec.target]
     payload["target"] = None
     return DatasetSpec.model_validate_json(json.dumps(payload))
+
+
+@dataclass(frozen=True)
+class Member:
+    """Bind an observed key to a stage and its recorded label delivery time."""
+
+    key: str
+    unit: str
+    observed: datetime
+    mature: datetime
+    source_row: int
+    stage: str
+    reason: str | None
+
+
+@dataclass(frozen=True)
+class Membership:
+    """Immutable split shared by inspection, fit, scoring and reconciliation."""
+
+    members: tuple[Member, ...]
+    digest: str
+
+    @property
+    def purges(self) -> dict[int, str]:
+        """Return a private map of rejected fold assignments by CSV record number."""
+        return {m.source_row: m.reason for m in self.members if m.reason}
+
+    @property
+    def counts(self) -> dict[str, int]:
+        """Account for every source record once, even when no purge was necessary."""
+        counts = {"purged": 0}
+        for member in self.members:
+            counts[member.stage] = counts.get(member.stage, 0) + 1
+        return counts
+
+    def select(self, frame: pd.DataFrame, spec: DatasetSpec, *stages: str) -> pd.DataFrame:
+        """Align the complete feature table by key before selecting the permitted rows."""
+        rows = normalize(frame, scoring_spec(spec))
+        positions = {key: i for i, key in enumerate(keys(rows, spec))}
+        if positions.keys() != {m.key for m in self.members}:
+            raise ValueError("incomplete partition coverage")
+        selected = [positions[m.key] for m in self.members if m.stage in stages]
+        if not selected:
+            raise ValueError("missing partition")
+        return rows.iloc[selected].reset_index(drop=True)
+
+
+class InvalidCalibration(ValueError):
+    """The requested development tail cannot support calibration."""
+
+
+def partition(
+    frame: pd.DataFrame,
+    spec: DatasetSpec,
+    maturities: dict[str, tuple[int, datetime]],
+    gap_hours: int = 0,
+    calibration_rows: int = 0,
+) -> Membership:
+    """Assign inspected target-free rows to disjoint folds and check elapsed maturity.
+
+    C02 verifies the outcome horizon and cutoff before passing each actual delivery
+    time. Use whole UTC origins for temporal folds or whole entities for group folds.
+    A row delivered exactly at the boundary minus the embargo is available.
+    """
+    time = spec.time_column
+    temporal = spec.split.strategy == "temporal"
+    if not time or not spec.entity_columns or spec.split.strategy not in ("temporal", "entity"):
+        raise ValueError("expected dated rows with temporal or entity groups")
+    if gap_hours < 0 or calibration_rows < 0 or (not temporal and (gap_hours or calibration_rows)):
+        raise ValueError("a gap or calibration tail requires temporal partitions")
+    if len({n for n, _ in maturities.values()}) != len(frame):
+        raise ValueError("incomplete source row coverage")
+    outer = scoring_spec(spec).model_copy(
+        update={"split": spec.split.model_copy(update={"label_horizon": 0})}
+    )
+    split = split_dataset(frame, outer)
+    stages = {"train": split.train}
+    if calibration_rows:
+        ordered = split.train.sort_values(time, kind="stable")
+        cut = len(ordered) - calibration_rows
+        if cut < 2 or ordered[time].iloc[cut - 1] == ordered[time].iloc[cut]:
+            raise InvalidCalibration
+        stages = {"train": ordered.iloc[:cut], "calibration": ordered.iloc[cut:]}
+    stages.update(validation=split.validation, audit=split.test)
+    members: list[Member] = []
+    assigned: dict[str, str] = {}
+    names = list(stages)
+    for i, (stage, part) in enumerate(stages.items()):
+        boundary = None
+        if temporal and stage != "audit":
+            boundary = stages[names[i + 1]][time].min().to_pydatetime()
+        periods: set[datetime | str] = set()
+        entities = part[list(spec.entity_columns)]
+        if entities.isna().any().any() or part[time].isna().any():
+            raise ValueError("missing observation time or entity")
+        for key, group, origin in zip(
+            keys(part, outer), entities.itertuples(index=False, name=None), part[time], strict=True
+        ):
+            if key not in maturities:
+                raise ValueError("incomplete partition coverage")
+            row, mature = maturities[key]
+            observed = origin.to_pydatetime()
+            if mature.tzinfo is None or mature < observed:
+                raise ValueError("invalid maturity time")
+            unit = row_key(group)
+            late = boundary is not None and (boundary - mature) // timedelta(hours=1) < gap_hours
+            if not late:
+                if assigned.setdefault(unit, stage) != stage:
+                    raise ValueError("entity overlap across partitions")
+                periods.add(observed if temporal else unit)
+            members.append(
+                Member(
+                    key,
+                    unit,
+                    observed,
+                    mature,
+                    row,
+                    "purged" if late else stage,
+                    f"{stage}_label_too_late" if late else None,
+                )
+            )
+        if len(periods) < (2 if stage == "train" else 1):
+            if calibration_rows and stage in ("train", "calibration"):
+                raise InvalidCalibration
+            raise ValueError("insufficient split support")
+    members.sort(key=lambda m: (m.observed, m.key))
+    digest = hashlib.sha256(
+        f"membership/1\n{spec.digest()}\n{gap_hours}\n{calibration_rows}\n".encode()
+    )
+    for m in members:
+        entry = row_key((m.key, m.unit, m.observed, m.mature, m.stage, m.reason))
+        digest.update(entry.encode() + b"\n")
+    return Membership(tuple(members), digest.hexdigest())
