@@ -655,3 +655,39 @@ def execute(
             ),
         ),
     )
+
+
+def apply_numeric(model: FitModel, frame: pd.DataFrame, bundle: bytes) -> list[int | float]:
+    """Apply a digest-verified private codebook or coefficient vector without fitting."""
+    plan = cluster_plan(model) if model.task == "clustering" else regression_plan(model)
+    try:
+        saved = json.loads(bundle)
+        size = len(frame.columns)
+        center, scale = (np.asarray(saved[name], dtype=float) for name in ("center", "scale"))
+        if (
+            saved["descriptor"] != plan.fingerprint
+            or saved["features"] != list(frame.columns)
+            or center.shape != (size,)
+            or scale.shape != (size,)
+            or np.any(scale <= 0)
+            or not np.isfinite(scale).all()
+        ):
+            raise ValueError("FEATURE_MISMATCH")
+        with single_threaded():
+            values = (frame.to_numpy(dtype=float) - center) / scale
+            if not np.isfinite(values).all():
+                raise ValueError("invalid transformed inputs")
+            if isinstance(model.parameters, Clusters):
+                from sklearn.metrics import pairwise_distances_argmin
+
+                centers = np.asarray(saved["centers"]["candidate"], dtype=float)
+                if centers.shape != (model.parameters.n_clusters, size):
+                    raise ValueError("invalid codebook")
+                return [int(v) for v in pairwise_distances_argmin(values, centers)]
+            weights = np.asarray(saved["weights"], dtype=float)
+            if weights.shape != (size,):
+                raise ValueError("invalid slope")
+            result = values @ weights + float(saved["intercept"])
+            return [float(v) for v in result]
+    except (KeyError, TypeError, OverflowError) as exc:
+        raise ValueError("invalid saved numeric state") from exc

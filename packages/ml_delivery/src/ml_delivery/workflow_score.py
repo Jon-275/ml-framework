@@ -1,4 +1,4 @@
-"""Apply a pinned, privately produced classifier to a complete outcome-free batch."""
+"""Apply a pinned, privately produced model to a complete outcome-free batch."""
 
 import io
 from decimal import Decimal, localcontext
@@ -8,7 +8,7 @@ import pandas as pd
 from ml_contracts import canonical_digest
 from ml_contracts.csv_format import parse_cell, parse_csv
 from ml_contracts.features import FeatureSpec
-from ml_contracts.scoring import ScoredBatch, ScoredRow, batch_counts
+from ml_contracts.scoring import ScoredBatch, ScoredRow, TabularBatch, TabularRow, batch_counts
 from ml_contracts.workflow import FitModel, SavedModel, WorkflowSpec
 from ml_framework import Model
 from ml_framework.algorithm_catalog import resolve_plan
@@ -93,7 +93,9 @@ def score(
         or len(bundle) <= 64
         or sha256(bundle).hexdigest() != model_digest
     ):
-        raise ValueError("unverified classifier")
+        raise ValueError("unverified model")
+    if spec.model.task == "forecasting":
+        raise ValueError("expected a tabular model")
     original = fit_spec.data
     data = spec.data
     if (
@@ -106,6 +108,37 @@ def score(
         or data.fields != tuple(f for f in original.fields if f.role != "target")
     ):
         raise ValueError("FEATURE_MISMATCH")
+    if spec.model.task in ("regression", "clustering"):
+        from .workflow_tabular import apply_numeric
+
+        batch_frame = _batch(spec, source)
+        if batch_frame[data.time].min() < original.cutoff:
+            raise ValueError("batch precedes fit cutoff")
+        features = [f.column for f in data.fields if f.role == "feature"]
+        values = apply_numeric(fit_spec.model, batch_frame[features], bundle)
+        records = tuple(
+            TabularRow(key=row_key(key), unit=unit, value=value)
+            for key, unit, value in zip(
+                batch_frame[list(data.key)].itertuples(index=False, name=None),
+                batch_frame[data.entity],
+                values,
+                strict=True,
+            )
+        )
+        return (
+            TabularBatch(
+                task=spec.model.task,
+                artifact_run=spec.model.artifact_run,
+                config_id=spec.digest(),
+                source_digest=sha256(source).hexdigest(),
+                model_digest=model_digest,
+                membership=canonical_digest([[r.key, r.unit] for r in records]),
+                counts=batch_counts(len(records)),
+                rows=records,
+            )
+            .model_dump_json()
+            .encode()
+        )
     dataset = expand(fit_spec).mapping.dataset
     frame = normalize(_batch(spec, source), scoring_spec(dataset))
     if frame[data.time].min() < original.cutoff:
