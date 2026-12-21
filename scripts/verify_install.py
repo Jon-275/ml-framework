@@ -200,6 +200,17 @@ def verify(folder: Path) -> None:
                     "installed",
                     cwd=folder,
                 )
+        location = folder / f"{build.name}-race"
+        location.mkdir(mode=0o700)
+        run(
+            sys.executable,
+            "-I",
+            ROOT / "scripts/check_reporting.py",
+            location,
+            folder / f"{build.name}-tabular/bin/python",
+            folder / f"{build.name}-reporting/bin/python",
+        )
+        summary[build.name + "-report-recovery"] = "matched"
     (folder / "inspection.json").write_text(json.dumps(summary, indent=2, sort_keys=True))
     print(folder / "inspection.json")
 

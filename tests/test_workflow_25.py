@@ -208,7 +208,7 @@ def test_report_lookup(tmp_path: Path) -> None:
     doc = Presentation("review", "analysis", "a" * 64, b"json", b"md")
     receipt = io.reports.ledger.publish(doc, "req")
     assert io.report_lookup("req") == ("review", receipt.report_id)
-    (path,) = tmp_path.glob(".presentation-*")
+    (path,) = tmp_path.rglob(".presentation-*")
     path.write_bytes(b"broken")
     with pytest.raises(ValueError):
         io.report_lookup("req")

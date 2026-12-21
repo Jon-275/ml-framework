@@ -78,7 +78,7 @@ class ModelIO:
         min_cell: int = 5,
     ) -> None:
         self._storage = _local.Root(root, authorize)
-        ledger = PresentationLedger(root, authorize)
+        ledger = PresentationLedger(root, authorize, nested=True)
         self._bundle = trusted_bundle
         self.check_panel = check_panel
         self.reports = ReportPorts(

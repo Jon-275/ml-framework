@@ -4,8 +4,9 @@ import fcntl
 import json
 import os
 import re
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from hashlib import sha256
 from pathlib import Path
 from secrets import token_hex
@@ -92,8 +93,33 @@ class Presentation:
 class PresentationLedger:
     """Stage, verify and seal each report under one cross-process workspace lock."""
 
-    def __init__(self, root: Path, authorize: Callable[[], bool]) -> None:
+    def __init__(self, root: Path, authorize: Callable[[], bool], *, nested: bool = False) -> None:
         self._root = _local.Root(root, authorize)
+        self._nested = nested
+
+    @contextmanager
+    def _open(self, *, create: bool = False) -> Iterator[int]:
+        """Give delivery and a separately mapped output root the same directory lock."""
+        with self._root.open() as parent:
+            if not self._nested:
+                yield parent
+                return
+            if create and not _local.exists(parent, "presentations"):
+                try:
+                    os.mkdir("presentations", mode=0o700, dir_fd=parent)
+                except FileExistsError:
+                    pass
+                os.fsync(parent)
+            child = os.open(
+                "presentations", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent
+            )
+            try:
+                status = os.fstat(child)
+                if status.st_uid != os.geteuid() or status.st_mode & 0o077:
+                    raise ValueError("INTEGRITY_ERROR")
+                yield child
+            finally:
+                os.close(child)
 
     def _complete(self, fd: int, document: Presentation) -> None:
         """Create the detached seal only after full inventory verification."""
@@ -110,7 +136,10 @@ class PresentationLedger:
     def lookup(self, request_id: str) -> tuple[str, str] | None:
         """Return a request pointer, requiring independent verification before display."""
         key = self._key(request_id)
-        with self._root.open() as fd:
+        with self._root.open() as parent:
+            if self._nested and not _local.exists(parent, "presentations"):
+                return None
+        with self._open() as fd:
             if not _local.exists(fd, key):
                 return None
             raw = _local.read(fd, key)
@@ -129,7 +158,7 @@ class PresentationLedger:
         if not re.fullmatch("[A-Za-z0-9][A-Za-z0-9_-]{0,95}", document.run_id):
             raise ValueError("invalid run")
         name = report_id(document.digest, document.min_cell)
-        with self._root.open() as fd:
+        with self._open(create=True) as fd:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             # A prior presentation constrains every later view of this exact analysis.
             _local.save(
@@ -192,9 +221,13 @@ class PresentationLedger:
         """A directory or manifest without an exact detached seal cannot certify success."""
         receipt = document.receipt()
         seal = _encoded(vars(receipt))
-        with self._root.open() as fd:
+        with self._open() as fd:
             if _local.read(fd, receipt.report_id + ".complete", len(seal)) != seal:
                 raise ValueError("INTEGRITY_ERROR")
             self._check_files(fd, document)
             self._root.check()
+            if self._nested:
+                return replace(
+                    receipt, locators=tuple("presentations/" + loc for loc in receipt.locators)
+                )
             return receipt

@@ -171,7 +171,7 @@ def test_display_requires_intact_completion(tmp_path: Path) -> None:
     io = bind_ports(tmp_path, authorize=lambda: True)
     digest = io.write("analysis.json", record.canonical())
     io.publish(digest, run_id=record.run_id, request_id="report")
-    (seal,) = tmp_path.glob("*.complete")
+    (seal,) = tmp_path.rglob("*.complete")
     seal.unlink()
     with pytest.raises(ValueError):
         io.projection(digest, run_id=record.run_id)
