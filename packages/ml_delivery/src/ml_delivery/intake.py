@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal, localcontext
@@ -74,6 +75,25 @@ def load_decision(directory: Path) -> DecisionPackage:
     output = _read(directory / "output.json", "output-spec", OutputSpec)
     operations = _read(directory / "operations.json", "operations-spec", OperationsSpec)
     mapping = _read(directory / "fields.json", "field-mapping", FieldMapping)
+    # Keep discovery lazy so earlier relationship errors still precede later file errors.
+    pairs = (
+        (
+            _read(directory / "models" / f"{name}.json", "model", ModelContract),
+            _read(directory / "policies" / f"{name}.json", "policy", PromotionPolicy),
+        )
+        for name in decision.model_ids
+    )
+    return checked_decision(decision, output, operations, mapping, pairs)
+
+
+def checked_decision(
+    decision: DecisionSpec,
+    output: OutputSpec,
+    operations: OperationsSpec,
+    mapping: FieldMapping,
+    pairs: Iterable[tuple[ModelContract, PromotionPolicy]],
+) -> DecisionPackage:
+    """Require one matching model and policy per declared ID in decision order."""
     if (
         mapping.horizon_days != decision.horizon_days
         or output.primary_key != mapping.dataset.primary_key
@@ -81,9 +101,7 @@ def load_decision(directory: Path) -> DecisionPackage:
         raise ValueError("decision horizon or output key differs from the mapping")
     models = []
     policies = []
-    for name in decision.model_ids:
-        model = _read(directory / "models" / f"{name}.json", "model", ModelContract)
-        policy = _read(directory / "policies" / f"{name}.json", "policy", PromotionPolicy)
+    for name, (model, policy) in zip(decision.model_ids, pairs, strict=True):
         if (
             model.model_id != name
             or model.dataset.digest() != mapping.dataset.digest()
