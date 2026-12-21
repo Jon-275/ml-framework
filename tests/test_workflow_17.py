@@ -93,3 +93,12 @@ def test_jupyter(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         {"path": "model.parameters.max_iter", "old": 300, "new": 400, "impact": "training"}
     ]
     assert not (project / "work").exists()
+    # Reuse identical design and input bytes in a different authorized project.
+    alternate = tmp_path / "alternate"
+    init_decision(alternate, rows=1500)
+    (alternate / "model.yaml").write_bytes((project / "model.yaml").read_bytes())
+    switched = read_notebook(START.read_text(), 4)
+    switched.cells[-1].source = "import os\nos.chdir('../alternate')\n" + switched.cells[-1].source
+    with pytest.raises(CellExecutionError, match="Project changed"):
+        NotebookClient(switched, kernel_name="test-workflow", timeout=60).execute(cwd=str(project))
+    assert not (alternate / "revised.yaml").exists()
