@@ -33,12 +33,14 @@ def test_preflight(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str) -
     assert not Path("work").exists()
 
 
-def test_disjoint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("gap", [0, 48])
+def test_disjoint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gap: int) -> None:
     """The same row cannot be reported as both fit and map evidence."""
     root = tmp_path / "project"
     init_decision(root, rows=1500)
     monkeypatch.chdir(root)
     doc = json.loads(DRAFT.read_bytes())
+    doc["split"]["gap_hours"] = gap
     doc["calibration"] = dict(
         mode="isotonic-clip-v1", partition="development_tail", rows=200, minimum_per_class=20
     )

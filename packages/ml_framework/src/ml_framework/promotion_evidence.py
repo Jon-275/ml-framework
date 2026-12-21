@@ -814,7 +814,6 @@ def evaluate(panel: bytes, rule: Evaluation, *, model_digest: str, config_id: st
     data = _aligned(saved, rule)
     digest = canonical_digest(
         {
-            "config": config_id,
             "rows": [
                 [r.key, r.unit, r.label, r.candidate, r.baseline]
                 for r in saved.rows
@@ -970,10 +969,12 @@ def assemble_analysis(
     calibration = Module(status="inapplicable", detail="No probability calibration requested.")
     extra = ""
     diagnostics: tuple[str, ...] = ()
+    mapped_rows = 0
     if isinstance(spec.calibration, Calibration):
         calibrated = _Panel.model_validate_json(panel)
         if not calibrated.calibration or calibrated.calibration.plan != spec.calibration:
             raise ValueError("CALIBRATION_INVALID")
+        mapped_rows = calibrated.counts.calibration
         if min(calibrated.counts.train, calibrated.counts.calibration) < spec.output.min_cell:
             extra = " Development stage counts withheld due to limited support."
         else:
@@ -1023,9 +1024,8 @@ def assemble_analysis(
         data=Dispositions(
             design=design,
             source=spec.data.expected_rows,
-            train=evidence.train
-            - (spec.calibration.rows if isinstance(spec.calibration, Calibration) else 0),
-            calibration=spec.calibration.rows if isinstance(spec.calibration, Calibration) else 0,
+            train=evidence.train - mapped_rows,
+            calibration=mapped_rows,
             validation=evidence.validation,
             audit=evidence.audit,
             purged=evidence.purged,

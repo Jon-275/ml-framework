@@ -266,7 +266,7 @@ def compare_rankings(
     matched = replace(aligned, baseline=values)
     digest = canonical_digest(
         [
-            config_id,
+            "saved-rankings",
             [
                 [r.key, r.unit, r.label, r.candidate, indexed[r.key].candidate]
                 for r in a.rows

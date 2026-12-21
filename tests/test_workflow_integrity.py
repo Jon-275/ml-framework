@@ -79,15 +79,16 @@ def test_seed_independent_of_bundle_and_audit() -> None:
     other["rows"][-1]["candidate"] = 0.7
     changed = json.dumps(other).encode()
     a = evaluate(original, rule, model_digest="a" * 64, config_id="c" * 64)
-    b = evaluate(changed, rule, model_digest="b" * 64, config_id="c" * 64)
+    b = evaluate(changed, rule, model_digest="b" * 64, config_id="e" * 64)
     assert a.candidate_digest != b.candidate_digest and a.metrics == b.metrics
     assert a.reference_digest == b.reference_digest
     x = compare_rankings(
         original, changed, config_id="c" * 64, candidate="a" * 64, reference="b" * 64, rule=rule
     )
     y = compare_rankings(
-        changed, original, config_id="c" * 64, candidate="d" * 64, reference="b" * 64, rule=rule
+        changed, original, config_id="e" * 64, candidate="d" * 64, reference="b" * 64, rule=rule
     )
+    assert x.config_id != y.config_id and x.panel_digest == y.panel_digest
     assert x.metrics == y.metrics
 
 
