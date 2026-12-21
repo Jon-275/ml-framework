@@ -67,6 +67,25 @@ class EstimatorParameters(Contract):
         return self.model_dump(exclude_unset=True, exclude={"schema_version"})
 
 
+class GaussianParameters(EstimatorParameters):
+    """Dense classifier drill, used only with its explicit descriptor."""
+
+    var_smoothing: PositiveFloat | None = None
+
+
+GAUSSIAN = algorithm_catalog.Algorithm(
+    id="gaussian-nb",
+    library="scikit-learn",
+    module="sklearn",
+    distributions=("scikit-learn",),
+    estimators={"classification": "sklearn.naive_bayes:GaussianNB"},
+    aliases={"sklearn.gaussian-nb": "classification"},
+    summary="Gaussian naive Bayes for dense numeric features",
+    search_spaces={"classification": algorithm_catalog.NotTuned("Explicit smoothing only.")},
+    defaults={"classification": {"var_smoothing": 1e-9}},
+)
+
+
 class LogisticParameters(EstimatorParameters):
     """Logistic regression parameters a contract may set."""
 
@@ -202,6 +221,8 @@ def published_parameters(algorithm_id: str, task: str) -> dict[str, Any]:
         ValueError: ``algorithm_id`` is not an id or old spelling for ``task``.
     """
     algorithm, resolved = algorithm_catalog.resolve(algorithm_id, task)
+    if algorithm is GAUSSIAN:
+        return dict(GAUSSIAN.defaults[resolved])
     return dict(PUBLISHED_PARAMETERS.get((algorithm.id, resolved), {}))
 
 
@@ -282,7 +303,12 @@ def make_classifier(algorithm: AlgorithmSpec, dataset: DatasetSpec) -> Classifie
                 algorithm_id, "classification", algorithm, dataset
             ),
         )
-    overrides = contract_overrides(algorithm, algorithm_id, "classification", CLASSIFIER_PARAMETERS)
+    contracts = CLASSIFIER_PARAMETERS
+    if algorithm_catalog.get(algorithm_id) is GAUSSIAN:
+        if any(item.dtype not in {"float", "integer"} for item in dataset.feature_specs()):
+            raise ValueError("GaussianNB requires dense numeric inputs.")
+        contracts = {algorithm_id: GaussianParameters}
+    overrides = contract_overrides(algorithm, algorithm_id, "classification", contracts)
     return cast(
         Classifier,
         training_steps.feature_pipeline(algorithm_id, "classification", dataset, overrides),

@@ -83,6 +83,8 @@ def forecaster_id(name: str) -> str:
             "prophet cannot be run by ml-delivery forecast-run or forecast-demo; use "
             f"{_choices('or')} ({_PROPHET_ROUTE})"
         )
+    if algorithm_id == TRAILING_MEAN.id and algorithm_catalog.get(algorithm_id) is TRAILING_MEAN:
+        return algorithm_id
     if algorithm_id is None or algorithm_id not in FORECASTER_ALGORITHMS:
         raise UnknownForecasterError(
             f"unknown forecasting algorithm {name!r}; choose one of: {_choices()} "
@@ -121,6 +123,77 @@ class Forecaster(Protocol):
     def predict(self, horizon: int) -> pd.DataFrame:
         """Return a forecast for each series and step through the requested horizon."""
         ...
+
+
+TRAILING_MEAN = algorithm_catalog.Algorithm(
+    id="trailing-mean",
+    library="ml-framework",
+    module="ml_framework",
+    distributions=("ml-framework",),
+    estimators={"forecasting": "ml_framework.forecast_models:TrailingMean"},
+    aliases={"native.trailing-mean": "forecasting"},
+    summary="Repeat the latest complete window mean",
+    search_spaces={"forecasting": algorithm_catalog.NotTuned("Fixed observation window.")},
+)
+
+
+class TrailingParameters(Contract):
+    """Window size in observations per series."""
+
+    window: Annotated[int, Field(ge=1)]
+
+
+class TrailingMean:
+    """Fit a balanced panel at one origin with no future regressors."""
+
+    def __init__(self, frequency: str, window: int):
+        """Store cadence and a verified fixed window."""
+        self.frequency = frequency
+        self.window = TrailingParameters(window=window).window
+        self.fit_warnings: tuple[str, ...] = ()
+        self._means: dict[str, float] = {}
+        self._origin: pd.Timestamp | None = None
+
+    def fit(self, training: pd.DataFrame) -> None:
+        """Refuse gaps, mismatched rosters and repeated observations."""
+        self._origin = None
+        self._means = {}
+        columns = ["unique_id", "ds", "y"]
+        if sorted(training.columns) != sorted(columns) or training.isna().any().any():
+            raise ValueError("Expected only complete series, time and observation columns.")
+        if training.empty or not pd.api.types.is_datetime64_any_dtype(training.ds):
+            raise ValueError("Missing or invalid time grid.")
+        ordered = training.sort_values("ds")
+        times = pd.DatetimeIndex(ordered.ds.unique())
+        if len(times) < self.window or not times.equals(
+            pd.date_range(times[0], periods=len(times), freq=self.frequency)
+        ):
+            raise ValueError("Insufficient or irregular history.")
+        if not pd.api.types.is_numeric_dtype(training.y) or not np.isfinite(training.y).all():
+            raise ValueError("Expected finite numeric observations.")
+        means: dict[str, float] = {}
+        for name, series in ordered.groupby("unique_id", sort=True):
+            if str(name) in means or not pd.DatetimeIndex(series.ds).equals(times):
+                raise ValueError("Mismatched series roster.")
+            value = float(series.y.iloc[-self.window :].mean())
+            if not np.isfinite(value):
+                raise ValueError("Nonfinite forecast.")
+            means[str(name)] = value
+        self._means = means
+        self._origin = times[-1]
+
+    def predict(self, horizon: int) -> pd.DataFrame:
+        """Return one keyed row per series and future lead."""
+        if self._origin is None or type(horizon) is not int or horizon < 1:
+            raise ValueError("Fit a complete history and request a positive horizon.")
+        leads = pd.date_range(self._origin, periods=horizon + 1, freq=self.frequency)[1:]
+        return pd.concat(
+            [
+                pd.DataFrame({"unique_id": name, "ds": leads, "prediction": value})
+                for name, value in self._means.items()
+            ],
+            ignore_index=True,
+        )
 
 
 class SeasonalParameters(Contract):
@@ -310,6 +383,9 @@ def make_forecaster(algorithm: AlgorithmSpec, forecast: ForecastSpec) -> Forecas
     algorithm_id = forecaster_id(algorithm.algorithm_id)
     if algorithm.implementation_version != algorithm_catalog.library_version(algorithm_id):
         raise ValueError("forecast implementation version does not match installed package")
+    if algorithm_id == TRAILING_MEAN.id:
+        window = TrailingParameters.model_validate_json(json.dumps(algorithm.parameters)).window
+        return TrailingMean(FREQUENCIES[forecast.frequency], window)
     if algorithm_id in _SEASONAL:
         params = SeasonalParameters.model_validate_json(json.dumps(algorithm.parameters))
         season = params.season_length or (
