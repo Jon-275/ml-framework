@@ -17,6 +17,7 @@ import plistlib
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import uuid
@@ -110,16 +111,31 @@ def _save(path: Path, value: object) -> None:
         os.fsync(stream.fileno())
 
 
-def _files(folder: Path) -> int:
-    """Count logical bytes present at the sample boundary."""
+def _files(folder: Path, *, live: bool = False, optional: bool = False) -> int:
+    """Count regular files without treating a failed directory scan as an empty sample."""
+    try:
+        mode = folder.lstat().st_mode
+    except FileNotFoundError:
+        if optional:
+            return 0
+        raise
+    if not stat.S_ISDIR(mode):
+        raise ValueError("expected a storage directory")
     total = 0
-    for path in folder.rglob("*"):
-        try:
-            if path.is_file():
-                total += path.stat().st_size
-        except FileNotFoundError:
-            # A live worker can release a transient file between enumeration and stat.
-            continue
+    with os.scandir(folder) as entries:
+        for entry in entries:
+            try:
+                info = entry.stat(follow_symlinks=False)
+                if stat.S_ISDIR(info.st_mode):
+                    total += _files(Path(entry.path), live=live)
+                elif stat.S_ISREG(info.st_mode):
+                    total += info.st_size
+                else:
+                    raise ValueError("unexpected storage entry")
+            except FileNotFoundError:
+                # The supervisor can observe the worker releasing a temporary entry.
+                if not live:
+                    raise
     return total
 
 
@@ -128,7 +144,7 @@ def _probe(*args: str) -> str:
     return subprocess.check_output(args, text=True, timeout=3, stderr=subprocess.DEVNULL).strip()
 
 
-def _boundary(root: Path) -> dict[str, int]:
+def _boundary(root: Path, *, exported: bool = False) -> dict[str, int]:
     """Sample the worker at phase exit, including native threads."""
     pid = str(os.getpid())
     if sys.platform == "darwin":
@@ -138,7 +154,7 @@ def _boundary(root: Path) -> dict[str, int]:
     return dict(
         rss_bytes=int(_probe("/bin/ps", "-p", pid, "-o", "rss=")) * 1024,
         threads=threads,
-        output_bytes=_files(root / "export"),
+        output_bytes=_files(root / "export", optional=not exported),
         temporary_bytes=_files(root / "scratch"),
     )
 
@@ -222,7 +238,11 @@ def renewal(root: Path, started: int | None) -> tuple[Metrics, dict[str, str]]:
         if name == "startup" and started is not None:
             elapsed, used = perf_counter_ns() - started, process_time_ns()
         measurements[name] = dict(
-            wall_ns=elapsed, cpu_ns=used, warnings=len(seen), retries=0, **_boundary(root)
+            wall_ns=elapsed,
+            cpu_ns=used,
+            warnings=len(seen),
+            retries=0,
+            **_boundary(root, exported=name in ("render", "manifest", "readback")),
         )
 
     def timed(name: str, fn: Callable[..., Any]) -> Callable[..., Any]:
@@ -497,9 +517,12 @@ def _launch(
                     next_observation = monotonic() + 1
                 rss = _tree(child.pid)
                 peak = max(peak, rss)
-                if peak > 4 * GIB or _files(base) > GIB:
+                if peak > 4 * GIB or _files(base, live=True) > GIB:
                     raise ValueError("worker resource budget")
-                for marker in base.glob("run-*/active"):
+                for directory in base.iterdir():
+                    if not directory.name.startswith("run-"):
+                        continue
+                    marker = directory / "active"
                     try:
                         phase = marker.read_text()
                     except FileNotFoundError:

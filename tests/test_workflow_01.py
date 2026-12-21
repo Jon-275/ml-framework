@@ -212,3 +212,80 @@ def test_one_writer(tmp_path: Path) -> None:
             release.set()
         first.result(timeout=10)
     assert bench.readback(tmp_path, key) == original(items, key)
+
+
+def test_denied_storage_is_not_zero(tmp_path: Path) -> None:
+    """Propagate denied scans at a phase boundary and inside nested worker storage."""
+    import os
+
+    from scripts import benchmark_workflow as bench
+
+    (tmp_path / "scratch").mkdir()
+    output = tmp_path / "export"
+    with patch.object(bench, "_probe", return_value="1"):
+        assert bench._boundary(tmp_path)["output_bytes"] == 0
+        with pytest.raises(FileNotFoundError):
+            bench._boundary(tmp_path, exported=True)
+        output.mkdir()
+        (output / "artifact").write_bytes(b"review")
+        assert bench._boundary(tmp_path)["output_bytes"] == 6
+        scan = os.scandir
+
+        def restricted(folder: Path) -> Any:
+            """Deny only the known nonempty directory."""
+            if folder == output:
+                raise PermissionError("denied")
+            return scan(folder)
+
+        with patch.object(os, "scandir", restricted):
+            with pytest.raises(PermissionError):
+                bench._boundary(tmp_path)
+            with pytest.raises(PermissionError):
+                bench._files(tmp_path)
+        assert bench._files(tmp_path) == 6
+
+
+def test_worker_scan_failure_holds_attempt(tmp_path: Path) -> None:
+    """An unreadable storage guard reaps the worker without issuing a completion."""
+    import os
+    import subprocess
+    import sys
+
+    from examples.capacity_profiles import Host
+    from scripts import benchmark_workflow as bench
+
+    path = tmp_path / "attempt"
+    host = Host("Apple M5 Pro", "26.7.3", "arm64", "3.12.16", 15, 24, 8, 200, 2, 1)
+    scan = os.scandir
+
+    def restricted(folder: Path | int) -> Any:
+        """Allow cleanup through its directory descriptor."""
+        if isinstance(folder, Path) and folder.parent == path:
+            raise PermissionError("private")
+        return scan(folder)
+
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True
+    )
+    try:
+        with (
+            patch.object(bench, "observe", return_value=host),
+            patch.object(bench, "_plan", return_value={"power": "ac"}),
+            patch.object(bench, "_power", return_value="ac"),
+            patch.object(bench, "_tree", side_effect=[1, 0, 0]),
+            patch.object(subprocess, "Popen", return_value=child),
+            patch.object(os, "scandir", restricted),
+            pytest.raises(PermissionError),
+        ):
+            bench.measure(path)
+        assert child.poll() is not None
+        assert json.loads((path / "hold.json").read_bytes()) == {
+            "reason": "PermissionError",
+            "collected": 0,
+            "capacity": "unqualified",
+        }
+        assert not (path / "complete.json").exists()
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait(timeout=5)
