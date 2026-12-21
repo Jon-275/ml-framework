@@ -229,6 +229,7 @@ def test_pair_training_cutoff() -> None:
         direction="minimize",
         baseline="supplied",
         weight="entity",
+        min_events=0,
         uncertainty="paired_order",
         seed=7,
     )
