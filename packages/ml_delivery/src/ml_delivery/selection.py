@@ -1,10 +1,13 @@
 """Private serial development search. One trusted directory and operator per search."""
 
+import json
 import math
 import os
 import time
+import warnings
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from statistics import median
 from tempfile import NamedTemporaryFile
@@ -13,12 +16,15 @@ from typing import Annotated, Literal
 import numpy as np
 import pandas as pd
 from ml_adapters.control import coordinator_lock, model_job_lock
-from ml_contracts import Contract, ModelContract, canonical_digest
+from ml_contracts import Contract, DatasetSpec, ModelContract, canonical_digest
 from ml_contracts.base import Digest, PositiveInt
-from ml_framework import algorithm_catalog, training_steps, validation
+from ml_contracts.development import FoldAttempt, Selection, best_parameter
+from ml_contracts.workflow import Search
+from ml_framework import Model, algorithm_catalog, training_steps, validation
 from ml_framework.algorithms import check_implementation_version, contract_overrides
-from ml_framework.data import keys, normalize, table_digest
+from ml_framework.data import Member, keys, normalize, table_digest
 from ml_framework.history import Time
+from ml_framework.promotion_evidence import score
 from ml_framework.tabular import REGRESSION_PARAMETERS, Regressor, make_regressor, regression_values
 from numpy.typing import NDArray
 from pydantic import Field
@@ -379,3 +385,146 @@ def run(
                 end = Attempt(ordinal=ordinal, state="timed_out")
             ledger = commit((*ledger.attempts[:-1], end), finished)
         return _result(plan, panel, _read(path, plan, panel))
+
+
+class IncompleteSearch(ValueError):
+    """Expose the unfinished private ledger only to the committing coordinator."""
+
+    def __init__(self, search: Search, attempts: list[FoldAttempt]) -> None:
+        """Keep private exception payloads out of stored failures."""
+        super().__init__("INCOMPLETE_SEARCH")
+        self.ledger = json.dumps(
+            {
+                "plan": search.model_dump(mode="json"),
+                "attempts": [a.model_dump(mode="json") for a in attempts],
+            },
+            sort_keys=True,
+            allow_nan=False,
+        ).encode()
+
+
+@dataclass(frozen=True)
+class Development:
+    """Only development features, clocks and outcomes may enter the search."""
+
+    model: Model
+    dataset: DatasetSpec
+    train: pd.DataFrame
+    labels: dict[str, int]
+    members: tuple[Member, ...]
+    gap_hours: int
+
+
+def _blocks(data: Development, folds: int) -> list[tuple[list[int], list[int], str]]:
+    """Divide whole origins into expanding folds and remove immature training rows."""
+    members = data.members
+    ordered = [m.key for m in members]
+    if (
+        ordered != keys(data.train, data.dataset)
+        or set(ordered) != data.labels.keys()
+        or len(set(ordered)) != len(ordered)
+        or any(m.stage != "train" for m in members)
+        or sorted(members, key=lambda m: (m.observed, m.key)) != list(members)
+    ):
+        raise ValueError("invalid development membership")
+    origins = list(dict.fromkeys(m.observed for m in members))
+    if len(origins) <= folds:
+        raise ValueError("insufficient development origins")
+    parts = np.array_split(np.arange(len(origins)), folds + 1)
+    blocks = []
+    for part in parts[1:]:
+        first, last = origins[int(part[0])], origins[int(part[-1])]
+        train = [
+            i
+            for i, m in enumerate(members)
+            if m.observed < first and (first - m.mature) // timedelta(hours=1) >= data.gap_hours
+        ]
+        valid = [i for i, m in enumerate(members) if first <= m.observed <= last]
+        if (
+            not train
+            or not valid
+            or {members[i].unit for i in train}.intersection(members[i].unit for i in valid)
+        ):
+            raise ValueError("empty or overlapping search fold")
+        identity = canonical_digest(
+            {"train": [ordered[i] for i in train], "validation": [ordered[i] for i in valid]}
+        )
+        blocks.append((train, valid, identity))
+    return blocks
+
+
+def _fold_auc(data: Development, c: float, train: list[int], valid: list[int]) -> float:
+    """Refit all learned state for this fold and score the withheld block only."""
+    rows = data.train.iloc[train].copy()
+    labels = {data.members[i].key: data.labels[data.members[i].key] for i in train}
+    fitted = data.model.fit(rows, labels, data.dataset, regularization=c)
+    predictions = data.model.predict(fitted, data.train.iloc[valid].copy(), data.dataset)
+    if [p.key for p in predictions] != [data.members[i].key for i in valid]:
+        raise ValueError("unmatched fold")
+    value = score(
+        "roc_auc",
+        np.asarray([data.labels[p.key] for p in predictions], dtype=float),
+        np.asarray([p.candidate for p in predictions], dtype=float),
+    )
+    if not math.isfinite(value):
+        raise ValueError("undefined trial score")
+    return value
+
+
+def select(data: Development, search: Search) -> Selection:
+    """Run the entire declared grid once. Never select a partial or late result."""
+    search = Search.model_validate(search)
+    name = data.model.descriptor.algorithm
+    if name != "logistic-regression" or data.dataset.split.strategy != "temporal":
+        raise ValueError("unsupported search")
+    (axis,) = algorithm_catalog.search_space(name, "classification").params
+    if (
+        not isinstance(axis, algorithm_catalog.FloatParam)
+        or axis.name != "C"
+        or any(not axis.low <= c <= axis.high for c in search.space.C)
+    ):
+        raise ValueError("unsupported grid")
+    now = _clock()
+    start = now()
+    deadline = start + search.timeout_seconds * _SECOND
+    attempts: list[FoldAttempt] = []
+    blocks = _blocks(data, search.folds)
+    for c in search.space.C:
+        for fold, (train, valid, identity) in enumerate(blocks, 1):
+            began = now()
+            status: Literal["completed", "failed", "timed_out"] = "completed"
+            auc = None
+            with warnings.catch_warnings(record=True) as seen:
+                warnings.simplefilter("always")
+                try:
+                    if began >= deadline:
+                        raise TimeoutError
+                    auc = _fold_auc(data, c, train, valid)
+                except TimeoutError:
+                    status = "timed_out"
+                except (ValueError, ArithmeticError, RuntimeError, TypeError):
+                    status = "failed"
+            end = now()
+            if end >= deadline:
+                status = "timed_out"
+                auc = None
+            attempts.append(
+                FoldAttempt(
+                    C=c,
+                    fold=fold,
+                    membership=identity,
+                    train=len(train),
+                    validation=len(valid),
+                    status=status,
+                    auc=auc,
+                    elapsed_ns=end - began,
+                    warnings=tuple(w.category.__name__ for w in seen),
+                )
+            )
+            if status != "completed":
+                raise IncompleteSearch(search, attempts)
+    winner = best_parameter(search, tuple(attempts))
+    elapsed = now() - start
+    if elapsed >= deadline - start:
+        raise IncompleteSearch(search, attempts)
+    return Selection(plan=search, attempts=tuple(attempts), winner=winner, elapsed_ns=elapsed)

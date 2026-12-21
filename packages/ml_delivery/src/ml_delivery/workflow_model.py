@@ -2,7 +2,7 @@
 
 import io
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 from typing import Literal
 
@@ -10,13 +10,15 @@ import pandas as pd
 from ml_contracts import DatasetSpec
 from ml_contracts.csv_format import parse_cell, parse_csv
 from ml_contracts.features import FeatureSpec
-from ml_contracts.workflow import FitModel, Partition, WorkflowSpec
+from ml_contracts.workflow import FitModel, Partition, Search, WorkflowSpec
 from ml_framework import Model
 from ml_framework.algorithm_catalog import resolve_plan
 from ml_framework.data import Membership
 from ml_framework.model import FittedBundle, Prediction
 
 from .intake import _inspect_payload
+from .selection import Development, select
+from .selection import IncompleteSearch as IncompleteSearch
 from .workflow_expansion import expand
 
 
@@ -43,7 +45,6 @@ def _inputs(spec: WorkflowSpec, source: bytes, stage: Literal["train", "validati
         isinstance(spec.model, FitModel)
         and spec.model.task == "classification"
         and isinstance(spec.split, Partition)
-        and spec.tuning.mode == "fixed"
         and spec.calibration.mode == "none"
         and spec.data.positive == 1
         and spec.data.target
@@ -90,7 +91,22 @@ def fit_bundle(spec: WorkflowSpec, source: bytes) -> bytes:
 
     data = _inputs(spec, source, "train")
     train = data.membership.select(data.frame, data.dataset, "train")
-    fitted = data.model.fit(train, data.labels, data.dataset)
+    ledger = None
+    if isinstance(spec.tuning, Search) and isinstance(spec.split, Partition):
+        development = Development(
+            data.model,
+            data.dataset,
+            train,
+            data.labels,
+            tuple(m for m in data.membership.members if m.stage == "train"),
+            spec.split.gap_hours,
+        )
+        ledger = select(development, spec.tuning)
+    fitted = data.model.fit(
+        train, data.labels, data.dataset, regularization=ledger.winner if ledger else None
+    )
+    if ledger:
+        fitted = replace(fitted, selection=ledger)
     scores = _scores(data.predict(fitted))
     stream = io.BytesIO()
     joblib.dump(fitted, stream, compress=3)
@@ -130,8 +146,15 @@ def predict_panel(spec: WorkflowSpec, source: bytes, bundle: bytes) -> bytes:
                 baseline=p.baseline,
             )
         )
+    panel: dict[str, object] = {"counts": data.membership.counts, "rows": rows}
+    if isinstance(spec.tuning, Search):
+        ledger = fitted.selection
+        if not ledger or ledger.plan != spec.tuning or fitted.candidate.C != ledger.winner:
+            raise ValueError("bundle selection mismatch")
+        ledger.verify()
+        panel["selection"] = ledger.model_dump(mode="json")
     return json.dumps(
-        {"counts": data.membership.counts, "rows": rows},
+        panel,
         sort_keys=True,
         separators=(",", ":"),
         allow_nan=False,

@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from ml_contracts.base import ContractBase
+from ml_contracts.development import Selection
 from ml_contracts.workflow import DraftReceipt
 from ml_reporting import ModelIO
 from pydantic import Field
@@ -238,6 +239,8 @@ def _check_panel(data: bytes, expected_counts: dict[str, int]) -> None:
     """Ensure every retained key carries both scores and only validation carries outcomes."""
     try:
         panel = json.loads(data, object_pairs_hook=_unique)
+        if "selection" in panel:
+            Selection.model_validate_json(json.dumps(panel.pop("selection"))).verify()
         counts = panel["counts"]
         rows = panel["rows"]
         if (

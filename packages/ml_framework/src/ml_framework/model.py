@@ -9,6 +9,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from ml_contracts import DatasetSpec
+from ml_contracts.development import Selection
 
 from .algorithm_catalog import Descriptor
 from .data import keys
@@ -25,6 +26,7 @@ class FittedBundle:
     transform: FittedTransform
     candidate: Any
     baseline: Any
+    selection: Selection | None = None
 
 
 @dataclass(frozen=True)
@@ -69,7 +71,12 @@ def _batch_keys(frame: pd.DataFrame, dataset: DatasetSpec) -> list[str]:
 
 
 def _fit_binary(
-    descriptor: Descriptor, train: pd.DataFrame, labels: Mapping[str, int], dataset: DatasetSpec
+    descriptor: Descriptor,
+    train: pd.DataFrame,
+    labels: Mapping[str, int],
+    dataset: DatasetSpec,
+    *,
+    regularization: float | None = None,
 ) -> FittedBundle:
     """Fit each method on exactly the authorized training keys."""
     from sklearn.dummy import DummyClassifier
@@ -81,6 +88,10 @@ def _fit_binary(
         raise ValueError("require both classes during training")
     y = np.array([labels[key] for key in batch], dtype=np.int64)
     candidate = descriptor.build()
+    if regularization is not None:
+        if descriptor.algorithm != "logistic-regression":
+            raise ValueError("unsupported regularization")
+        candidate.set_params(C=regularization)
     baseline = DummyClassifier(strategy="prior")
     columns = features(train, dataset)
     transformed = fit_fold(columns, dataset)
@@ -110,20 +121,23 @@ class Model:
     """Bind in-memory task functions to a single reviewed estimator descriptor."""
 
     descriptor: Descriptor
-    fit_fn: Callable[[Descriptor, pd.DataFrame, Mapping[str, int], DatasetSpec], FittedBundle] = (
-        _fit_binary
-    )
+    fit_fn: Callable[..., FittedBundle] = _fit_binary
     predict_fn: Callable[[FittedBundle, pd.DataFrame, DatasetSpec], tuple[Prediction, ...]] = (
         _predict_binary
     )
 
     def fit(
-        self, train: pd.DataFrame, labels: Mapping[str, int], dataset: DatasetSpec
+        self,
+        train: pd.DataFrame,
+        labels: Mapping[str, int],
+        dataset: DatasetSpec,
+        *,
+        regularization: float | None = None,
     ) -> FittedBundle:
         """Fit both methods without access to holdout labels or a workspace."""
         if "predict_proba" not in self.descriptor.capabilities:
             raise ValueError("binary probability capability required")
-        return self.fit_fn(self.descriptor, train, labels, dataset)
+        return self.fit_fn(self.descriptor, train, labels, dataset, regularization=regularization)
 
     def predict(
         self, fitted: FittedBundle, frame: pd.DataFrame, dataset: DatasetSpec

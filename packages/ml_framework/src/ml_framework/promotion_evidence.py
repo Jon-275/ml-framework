@@ -43,6 +43,7 @@ from ml_contracts.analysis import (
     direction_for,
 )
 from ml_contracts.base import Contract, ContractBase, Digest, NonEmpty, PositiveInt, distinct
+from ml_contracts.development import Selection
 from ml_contracts.promotion import (
     DEFAULT_ALPHA,
     DEFAULT_BOOTSTRAP_RESAMPLES,
@@ -52,7 +53,7 @@ from ml_contracts.promotion import (
     workflow_seed,
 )
 from ml_contracts.timestamps import EvidenceTime
-from ml_contracts.workflow import Evaluation, FitModel, Partition, WorkflowSpec
+from ml_contracts.workflow import Evaluation, FitModel, Partition, Search, WorkflowSpec
 from numpy.typing import NDArray
 from pydantic import Field, JsonValue, model_validator
 
@@ -561,10 +562,13 @@ class _Panel(ContractBase):
 
     counts: _Counts
     rows: tuple[_Pair, ...]
+    selection: Selection | None = None
 
     @model_validator(mode="after")
     def check_roster(self) -> Self:
         """Refuse incomplete panels or disclosure of sealed outcomes."""
+        if self.selection is not None:
+            self.selection.verify()
         distinct(tuple(row.key for row in self.rows), "prediction keys")
         counts = self.counts
         for part, size in (
@@ -800,7 +804,9 @@ def evaluate(panel: bytes, rule: Evaluation, *, model_digest: str, config_id: st
     )
 
 
-def _renewal_modules(evidence: Measures, decision: Decision, run_id: str) -> Modules:
+def _renewal_modules(
+    evidence: Measures, decision: Decision, run_id: str, tuning: Module
+) -> Modules:
     """Name every stage and distinguish an evidence failure from a skipped procedure."""
     primary = evidence.metrics[0]
     return Modules(
@@ -818,7 +824,7 @@ def _renewal_modules(evidence: Measures, decision: Decision, run_id: str) -> Mod
             detail=f"decision, policy {evidence.rule_digest}",
         ),
         C08=Module(status="available", detail=run_id),
-        C09=Module(status="inapplicable", detail="Fixed parameters. No tuning requested."),
+        C09=tuning,
         C10=Module(status="inapplicable", detail="No probability calibration requested."),
         C11=Module(status="inapplicable", detail="No explanation requested."),
         C12=Module(status="inapplicable", detail="No monitoring requested."),
@@ -851,7 +857,6 @@ def assemble_analysis(
         or model.task != "classification"
         or not isinstance(rule, Evaluation)
         or not isinstance(split, Partition)
-        or spec.tuning.mode != "fixed"
         or spec.calibration.mode != "none"
         or spec.explanation.method != "none"
         or spec.monitoring.mode != "none"
@@ -865,6 +870,25 @@ def assemble_analysis(
     evidence = evaluate(panel, rule, model_digest=model_digest, config_id=config_id)
     if not evidence.train or not evidence.audit:
         raise ValueError("incomplete split")
+    selected = json.loads(panel).get("selection")
+    tuning = Module(status="inapplicable", detail="Fixed parameters. No tuning requested.")
+    method = "Fixed"
+    if isinstance(spec.tuning, Search):
+        ledger = Selection.model_validate_json(json.dumps(selected))
+        if ledger.plan != spec.tuning:
+            raise ValueError("selection plan mismatch")
+        method = f"Tuned C={ledger.winner}"
+        issues = sum(len(a.warnings) for a in ledger.attempts)
+        tuning = Module(
+            status="available",
+            detail=(
+                f"{len(ledger.attempts)} forward fits. Equal-fold mean ROC AUC selected "
+                f"C={ledger.winner} with first-declared tie order. {issues} warnings. "
+                f"Private trial ledger {ledger.digest()}."
+            ),
+        )
+    elif selected is not None:
+        raise ValueError("unexpected selection")
     purpose = spec.purpose
     decision = decide(
         evidence,
@@ -887,7 +911,7 @@ def assemble_analysis(
         f"{purpose.population}. {purpose.outcome}. Horizon {purpose.horizon_hours} hours. "
         f"UTC cutoff {spec.data.cutoff.isoformat()}. Positive class {spec.data.positive}. "
         f"{split.strategy} split with {split.gap_hours} extra hours between windows. "
-        f"Fixed {model.algorithm} using {model.library} {model.implementation}, "
+        f"{method} {model.algorithm} using {model.library} {model.implementation}, "
         f"{model.parameters.model_dump_json()}. Training-only {model.transform}. "
         "The comparator is the positive rate in training. Reserved outcomes remain unused."
     )
@@ -918,7 +942,7 @@ def assemble_analysis(
             f"Resampling assumes independent {rule.independent_unit} histories.",
             f"Reference identity {evidence.reference_digest}.",
         ),
-        modules=_renewal_modules(evidence, decision, run_id),
+        modules=_renewal_modules(evidence, decision, run_id, tuning),
         reproduction=Reproduction(
             config=config_id,
             input=source_digest,
