@@ -1,0 +1,146 @@
+schema: workflow/1
+mode: fit_and_evaluate
+purpose:
+  decision: regression
+  question: How large is next-day cost?
+  population: Synthetic sites
+  observation: site-day
+  outcome: Next-day cost
+  horizon_hours: 24
+  intended_use: Method evaluation
+  excluded_uses:
+  - Customer decisions
+  owner: analyst
+  reviewer: reviewer
+  success: Meet declared gain and all evidence gates
+data:
+  source: regression.csv
+  format: csv
+  dataset: regression
+  revision: example-v1
+  preparation: synthetic-v1
+  timezone: UTC
+  cutoff: '1994-02-09T00:00:00Z'
+  key:
+  - site
+  - observed_at
+  entity: site
+  time: observed_at
+  mature_at: Mature
+  target: value
+  positive: null
+  expected_rows: 1500
+  totals: []
+  missing: reject
+  exclusions: purge_unavailable
+  privacy: private
+  fields:
+  - source: Site
+    column: site
+    role: entity
+    dtype: string
+    unit: id
+    available_at: at_origin
+    nullable: false
+  - source: Date
+    column: observed_at
+    role: time
+    dtype: datetime
+    unit: UTC
+    available_at: at_origin
+    nullable: false
+  - source: Load
+    column: load
+    role: feature
+    dtype: float
+    unit: kW
+    available_at: Known
+    nullable: false
+  - source: Value
+    column: value
+    role: target
+    dtype: float
+    unit: USD
+    available_at: after_outcome
+    nullable: false
+split:
+  strategy: temporal
+  validation_fraction: 0.2
+  audit_fraction: 0.2
+  gap_hours: 0
+  group_by: site
+  seed: 42
+  training_window: expanding
+model:
+  id: regression
+  version: 0.1.0
+  task: regression
+  algorithm: ridge
+  provider: builtin
+  library: scikit-learn
+  implementation: 1.9.1
+  parameters:
+    alpha: 1.0
+  transform: standard_numeric_onehot
+tuning:
+  mode: fixed
+calibration:
+  mode: none
+explanation:
+  method: ridge_terms_and_permutation
+  population: validation
+  reference: training
+  repeats: 10
+  seed: 7
+  tolerance: 1.0e-10
+  local: private_only
+monitoring:
+  mode: none
+evaluation:
+  policy: regression
+  baseline: training_median
+  primary: mae
+  direction: minimize
+  secondary:
+  - rmse
+  - bias
+  operating_threshold: null
+  minimum_improvement: 0.02
+  min_rows: 1
+  min_units: 10
+  min_events: 0
+  independent_unit: site
+  weight: row
+  alpha: 0.05
+  bootstrap_resamples: 1000
+  uncertainty: paired_linear_capped
+  seed: evidence_digest
+  slices:
+  - all
+  min_group_units: 5
+  multiplicity: primary_only
+execution:
+  threads: 1
+  concurrency: 1
+  max_seconds: 600
+  memory_mib: 4096
+  deterministic: true
+  retry_limit: 1
+  backoff_seconds: 30
+  overlap: skip_recorded
+output:
+  audience: internal
+  unit: USD
+  formats:
+  - json
+  - markdown
+  sections: standard
+  redaction: aggregate
+  min_cell: 5
+  include_row_scores: false
+  destination: local-review
+  identity: content
+  retention_days: 30
+  replay: verify
+  logs: redacted
+  failure: preserve

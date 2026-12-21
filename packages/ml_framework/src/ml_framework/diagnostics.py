@@ -69,11 +69,53 @@ class Withheld:
 
     reason: Literal[
         "unsupported_model",
+        "private_scope_required",
         "invalid_row",
         "unverified_mapping",
         "calculation_failed",
         "prediction_mismatch",
     ]
+
+
+def explain_verified(
+    *,
+    algorithm: str,
+    features: tuple[str, ...],
+    intercept: float,
+    weights: tuple[float, ...],
+    reference: tuple[float, ...],
+    observed: tuple[float, ...],
+    prediction: float,
+    tolerance: float,
+    private_scope: bool = False,
+) -> Explanation | Withheld:
+    """Reconcile one verified Ridge prediction on the identity scale.
+
+    The caller supplies authorized transformed values from the restored model.
+    The private result uses the prediction at the training mean as its intercept.
+    """
+    if private_scope is not True:
+        return Withheld("private_scope_required")
+    if algorithm != "ridge":
+        return Withheld("unsupported_model")
+    if not features or len(set(features)) != len(features):
+        return Withheld("unverified_mapping")
+    try:
+        if not 0 < tolerance <= 1e-8 or not all(
+            math.isfinite(v) for v in (intercept, prediction, *weights, *reference, *observed)
+        ):
+            return Withheld("invalid_row")
+        base = intercept + math.fsum(w * m for w, m in zip(weights, reference, strict=True))
+        terms = tuple(
+            Term(name, name, w * (x - m))
+            for name, w, m, x in zip(features, weights, reference, observed, strict=True)
+        )
+        total = math.fsum((base, *(term.value for term in terms)))
+        if not math.isfinite(total) or abs(total - prediction) > tolerance:
+            return Withheld("prediction_mismatch")
+        return Explanation(base, terms, prediction)
+    except (TypeError, ValueError, ArithmeticError):
+        return Withheld("calculation_failed")
 
 
 def _positions(features: Any, expected: Any) -> list[str]:

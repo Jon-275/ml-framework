@@ -30,7 +30,14 @@ from ml_contracts.csv_format import parse_cell, parse_csv
 from ml_contracts.data import ColumnSpec, SplitSpec
 from ml_contracts.features import FeatureSpec
 from ml_contracts.promotion import decide, workflow_seed
-from ml_contracts.workflow import Clusters, Evaluation, FitModel, Partition, WorkflowSpec
+from ml_contracts.workflow import (
+    Clusters,
+    Evaluation,
+    Explanation,
+    FitModel,
+    Partition,
+    WorkflowSpec,
+)
 from ml_framework.algorithm_catalog import Descriptor
 from ml_framework.data import Member, Membership, partition, row_key
 from ml_framework.preprocessing import fit_fold
@@ -82,7 +89,7 @@ def _inputs(spec: WorkflowSpec, source: bytes) -> _Inputs:
         and isinstance(split, Partition)
         and not data.totals
         and spec.execution.schedule is None
-        and spec.explanation.method == "none"
+        and (spec.explanation.method == "none" or model.task == "regression")
     ):
         raise ValueError("unsupported tabular workflow")
     clustering = model.task == "clustering"
@@ -472,6 +479,56 @@ def _clustering(
     return bundle, panel, tuple(metrics), decision, notes
 
 
+def _explain(
+    data: _Inputs,
+    request: Explanation,
+    matrix: FloatArray,
+    scores: FloatArray,
+    bundle: bytes,
+    minimum: int,
+) -> tuple[str, ...]:
+    """Verify private Ridge terms and return only the held-out aggregate."""
+    from ml_framework.diagnostics import Withheld, explain_verified
+    from ml_framework.workflow_permutation import permutation_notes
+
+    saved = json.loads(bundle)
+    valid = data.mask("validation")
+    sites = tuple(data.sites[i] for i in valid)
+    if len(set(sites)) < max(minimum, data.rule.min_units):
+        return ("Explanation withheld for insufficient site support.",)
+    features = tuple(saved["features"])
+    for i in valid:
+        result = explain_verified(
+            algorithm=data.plan.algorithm,
+            features=features,
+            intercept=saved["intercept"],
+            weights=tuple(saved["weights"]),
+            reference=tuple(saved["reference"]),
+            observed=tuple(matrix[i]),
+            prediction=float(scores[i]),
+            tolerance=request.tolerance,
+            private_scope=True,
+        )
+        if isinstance(result, Withheld):
+            raise ValueError("unable to verify private Ridge terms")
+    members = data.kept
+    return (
+        f"Private Ridge contributions relative to the transformed training means reconcile "
+        f"to validation scores within {request.tolerance:g} USD on the identity scale.",
+        *permutation_notes(
+            matrix=matrix[valid],
+            outcomes=data.outcomes("validation"),
+            predictions=scores[valid],
+            weights=np.asarray(saved["weights"]),
+            names=features,
+            sites=sites,
+            times=tuple(members[i].observed.isoformat() for i in valid),
+            seed=request.seed,
+            repeats=request.repeats,
+        ),
+    )
+
+
 def execute(
     spec: WorkflowSpec, source: bytes, *, run_id: str, config_id: str, runtime_digest: str
 ) -> tuple[bytes | None, bytes, AnalysisRecord]:
@@ -507,6 +564,7 @@ def execute(
                 weights=model.coef_.tolist(),
                 intercept=float(model.intercept_),
                 median=float(np.median(y)),
+                reference=matrix[train].mean(axis=0).tolist(),
             )
             bundle = _encode(state)
             saved = json.loads(bundle)
@@ -517,6 +575,8 @@ def execute(
             panel = _panel(data, predicted, np.full(len(x), saved["median"]))
         model_id = sha256(bundle).hexdigest()
         metrics, decision, notes = _regression(data, panel, model_id, spec)
+        if isinstance(spec.explanation, Explanation):
+            notes += _explain(data, spec.explanation, x, predicted, bundle, spec.output.min_cell)
         design = (
             f"{spec.purpose.population}. Forward validation by date. "
             f"Ridge versus training median with {data.plan.model.parameters.model_dump_json()}. "
@@ -550,7 +610,9 @@ def execute(
         C08=Module(status="available", detail=run_id),
         C09=skip,
         C10=skip,
-        C11=skip,
+        C11=Module(status="available", detail="diagnostics")
+        if isinstance(spec.explanation, Explanation)
+        else skip,
         C12=skip,
     )
     return (
