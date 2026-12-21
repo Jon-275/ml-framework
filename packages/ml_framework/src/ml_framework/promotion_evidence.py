@@ -824,9 +824,8 @@ def evaluate(panel: bytes, rule: Evaluation, *, model_digest: str, config_id: st
     )
     reference = canonical_digest(
         {
-            "model": model_digest,
             "baseline": rule.baseline,
-            "predictions": [r.baseline for r in saved.rows],
+            "predictions": [[r.key, r.baseline] for r in saved.rows if r.partition == "validation"],
         }
     )
     seed = rule.seed
