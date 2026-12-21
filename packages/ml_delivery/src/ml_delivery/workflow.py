@@ -1,0 +1,246 @@
+"""Design and inspect a single workflow without starting a run."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, dataclass, replace
+from importlib.resources import files
+from pathlib import Path
+from typing import Any, Literal, Self
+
+from ml_contracts.workflow import FitModel
+
+from .model_io import DraftPorts, draft_ports
+from .workflow_spec import RunSpec, resolve
+
+
+@dataclass(frozen=True)
+class Receipt:
+    """A local operation result. Successful inspection can still find invalid data."""
+
+    operation: Literal["validate", "preview", "draft", "export", "check-data"]
+    config_id: str
+    next_action: str
+    _details: bytes
+    data_valid: bool | None = None
+    request_id: str | None = None
+    limitations: tuple[str, ...] = ()
+    evidence_status: Literal["unavailable", "invalid", "verified"] = "unavailable"
+    schema: Literal["workflow/response-1"] = "workflow/response-1"
+    state: Literal["succeeded"] = "succeeded"
+    timed_out: Literal[False] = False
+    decision: None = None
+    job_id: str | None = None
+    attempt_id: str | None = None
+    run_id: str | None = None
+    schedule_id: str | None = None
+    artifact_id: str | None = None
+    analysis_id: str | None = None
+    report_id: str | None = None
+
+    @property
+    def details(self) -> dict[str, Any]:
+        """Copy the private payload so an edit cannot alter the committed result."""
+        result: dict[str, Any] = json.loads(self._details)
+        return result
+
+    def to_dict(self) -> dict[str, Any]:
+        """Provide the same response to the CLI and notebook."""
+        result = asdict(self)
+        result["details"] = json.loads(result.pop("_details"))
+        return result
+
+    def require_config_id(self) -> str:
+        """Return the checked identifier for this design."""
+        return self.require_valid().config_id
+
+    def require_valid(self) -> Self:
+        """Fail on a completed but invalid check, including an unavailable provider."""
+        if self.data_valid is False or self.evidence_status == "invalid":
+            raise ValueError("resolve workflow issues before proceeding")
+        return self
+
+    def __repr__(self) -> str:
+        """Keep private design and inspection details out of automatic notebook output."""
+        return f"{self.operation} {self.state}, data_valid={self.data_valid}. {self.next_action}"
+
+
+@dataclass(frozen=True)
+class Session:
+    """Bind a workspace name without creating or inspecting a store."""
+
+    workspace: Path
+
+
+def _payload(**values: object) -> bytes:
+    """Capture one finite response tree before exposing it to a caller."""
+    return json.dumps(values, allow_nan=False, sort_keys=True, separators=(",", ":")).encode()
+
+
+def _changes(old: Any, new: Any, path: str = "") -> list[dict[str, object]]:
+    """Compare normalized values and classify the earliest affected computation."""
+    if isinstance(old, dict) and isinstance(new, dict):
+        rows = []
+        for key in sorted(old.keys() | new.keys()):
+            child = f"{path}.{key}" if path else key
+            rows.extend(_changes(old.get(key), new.get(key), child))
+        return rows
+    if type(old) is type(new) and old == new:
+        return []
+    section = path.split(".")[0]
+    impact = {"output": "presentation", "evaluation": "evaluation", "execution": "execution"}.get(
+        section, "training"
+    )
+    return [{"path": path, "old": old, "new": new, "impact": impact}]
+
+
+@dataclass(frozen=True)
+class Workflow:
+    """One private design with pinned inputs. Only explicit export creates files."""
+
+    _session: Session
+    _design: RunSpec
+    _inputs: DraftPorts
+
+    @classmethod
+    def open(cls, *, workspace: str) -> Session:
+        """Return a read-only workspace selection. No initialization."""
+        return Session(Path(workspace).absolute())
+
+    @classmethod
+    def _bind(
+        cls, design: RunSpec, workspace: str, root: Path, prior: DraftPorts | None = None
+    ) -> Self:
+        """Bind data to the design directory without looking up a source file."""
+        spec = design.spec()
+        if isinstance(spec.model, FitModel) and spec.model.task == "classification":
+            from .workflow_expansion import expand
+
+            expand(spec)
+        ports = draft_ports(
+            root, data=spec.data.source, data_limit=spec.execution.memory_mib * 1024 * 1024
+        )
+        if prior and ports.identity != prior.identity:
+            raise ValueError("approved directory changed")
+        return cls(cls.open(workspace=workspace), design, ports)
+
+    @classmethod
+    def load(cls, path: str, *, workspace: str) -> Self:
+        """Select a local file and authorize only its directory for sibling data."""
+        src = Path(path)
+        reader = draft_ports(src.parent, config=src.name)
+        raw = reader.read(src.name, "config")
+        design = resolve(raw, kind="json" if src.suffix == ".json" else "yaml")
+        return cls._bind(design, workspace, src.parent, reader)
+
+    @classmethod
+    def from_draft(cls, spec: dict[str, object], *, workspace: str) -> Self:
+        """Copy and validate the complete Python mapping relative to this project."""
+        return cls._bind(resolve(spec), workspace, Path.cwd())
+
+    @classmethod
+    def draft(cls, *, template: Literal["renewal"], workspace: str) -> Self:
+        """Read a packaged synthetic example without generating data."""
+        if template != "renewal":
+            raise ValueError("choose the renewal example")
+        source = files("ml_delivery").joinpath("renewal.json").read_bytes()
+        return cls._bind(resolve(source, kind="json"), workspace, Path.cwd())
+
+    def edit(self, *, field: str, value: int | float | str | bool) -> Self:
+        """Replace one existing scalar, then revalidate the entire resulting design."""
+        document = self._design.document()
+        target = document
+        *parents, key = field.split(".")
+        for part in parents:
+            if not isinstance(target, dict) or part not in target:
+                raise ValueError("select an existing scalar field")
+            target = target[part]
+        if (
+            not isinstance(target, dict)
+            or key not in target
+            or isinstance(target[key], (dict, list))
+        ):
+            raise ValueError("select an existing scalar field")
+        target[key] = value
+        return type(self)._bind(
+            resolve(document), str(self._session.workspace), self._inputs.root, self._inputs
+        )
+
+    def export(self, path: str, *, request_id: str) -> Receipt:
+        """Save portable, canonical JSON, also a YAML document, at an unused name."""
+        dst = Path(path)
+        writer = draft_ports(dst.parent, output=dst.name)
+        saved = writer.create(dst.name, self._design.canonical, request_id)
+        return Receipt(
+            "export",
+            self._design.config_id,
+            "Review the saved design.",
+            _payload(locator=saved.alias, digest=saved.content),
+            request_id=request_id,
+            evidence_status="verified",
+        )
+
+    def validate(self) -> Receipt:
+        """Validate metadata only. No data or workspace access."""
+        return replace(self.preview(), operation="validate")
+
+    def preview(self, *, against: str | None = None) -> Receipt:
+        """Summarize effective settings, provider status and optional approved differences."""
+        spec = self._design
+        doc = spec.document()
+        changes = []
+        if against is not None:
+            prior = draft_ports(self._inputs.root, config=against)
+            if prior.identity != self._inputs.identity:
+                raise ValueError("approved directory changed")
+            raw = prior.read(against, "config")
+            previous = resolve(raw, kind="json" if against.endswith(".json") else "yaml")
+            changes = _changes(previous.document(), doc)
+        invalid = spec.readiness in ("missing", "version_mismatch")
+        action = (
+            "Install the declared provider version."
+            if invalid
+            else "Review settings before authorizing a data check."
+        )
+        issues = (
+            [{"field": "model.implementation", "code": spec.readiness, "action": action}]
+            if invalid
+            else []
+        )
+        return Receipt(
+            "preview",
+            spec.config_id,
+            action,
+            _payload(
+                effective=doc,
+                algorithm=spec.algorithm,
+                parameters=dict(spec.parameters),
+                provider=spec.readiness,
+                budget=doc["execution"],
+                outputs=doc["output"],
+                issues=issues,
+                changes=changes,
+                source_digest=spec.source_digest,
+                provenance=[asdict(leaf) for leaf in spec.provenance],
+            ),
+            limitations=() if spec.readiness == "ready" else (spec.readiness,),
+            evidence_status="invalid" if invalid else "unavailable",
+        )
+
+    def check_data(self) -> Receipt:
+        """Inspect authorized bytes only, without freezing inputs or learning a model."""
+        from .intake import inspect_rows
+
+        spec = self._design.spec()
+        result = inspect_rows(self._inputs.read(spec.data.source, "data"), spec)
+        return Receipt(
+            "check-data",
+            self._design.config_id,
+            "Review provisional splits."
+            if result.data_valid
+            else "Correct rejected inputs and repeat the check.",
+            _payload(**result.details),
+            data_valid=result.data_valid,
+            limitations=result.limitations,
+            evidence_status="verified" if result.data_valid else "invalid",
+        )

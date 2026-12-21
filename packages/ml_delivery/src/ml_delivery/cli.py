@@ -47,6 +47,7 @@ from .demo import DEMO_ROWS, demo_model, demo_policy, prepare_demo
 from .intake_cli import COMMANDS as INTAKE_COMMANDS
 from .intake_cli import add_intake_commands, execute_intake
 from .runner import RunIdentity, run_experiment
+from .workflow_cli import add_workflow, execute_workflow
 
 __all__ = ["build_parser", "load_model_contract", "load_policy_contract", "main"]
 
@@ -59,7 +60,7 @@ _CLUSTERERS = algorithm_catalog.algorithm_ids("clustering", library="scikit-lear
 
 _EPILOG = """\
 local data and offline decisions:
-  init, inspect-data, freeze-data, profile-data, plan, export-scores
+  workflow, init, inspect-data, freeze-data, profile-data, plan, export-scores
 classification and tabular runs:
   prepare-demo, demo, run, status, tabular-run, prepare-public, public-demo, cluster-demo
 forecasting:
@@ -409,6 +410,7 @@ def build_parser() -> argparse.ArgumentParser:
     report.add_argument("--previous", help="prior result digest")
     report.add_argument("--format", choices=["markdown"], default="markdown", help="output format")
     add_intake_commands(sub)
+    add_workflow(sub)
     for name, summary in (
         ("freeze-plan", "save an immutable audit plan"),
         ("evaluate", "evaluate a sealed panel once"),
@@ -584,7 +586,9 @@ def _status(workspace: Path, run_id: str) -> dict[str, object]:
 
 def _dispatch(args: argparse.Namespace) -> None:
     """Run the command in ``args`` and print its JSON result on stdout."""
-    if args.command == "report":
+    if args.command == "workflow":
+        execute_workflow(args)
+    elif args.command == "report":
         import sqlite3
 
         from .brief import audit_brief

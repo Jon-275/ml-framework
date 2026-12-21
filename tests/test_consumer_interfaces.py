@@ -51,7 +51,7 @@ def exercise_imports(with_transport: bool) -> None:
 
 def test_delivery_commands_are_discoverable(capsys: pytest.CaptureFixture[str]) -> None:
     commands = """
-    report init inspect-data freeze-data profile-data plan export-scores freeze-plan
+    workflow report init inspect-data freeze-data profile-data plan export-scores freeze-plan
     evaluate inspect recover-assessment prepare-demo demo run status forecast-demo forecast-run
     prepare-electricity
     prepare-public public-demo cluster-demo tabular-run activate active-model freeze-reference
