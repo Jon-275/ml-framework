@@ -250,10 +250,12 @@ def retained(
     ):
         raise ValueError("Missing historical source identity")
     matrix = WORKFLOW_PROFILES if workflow else HISTORICAL_PROFILES
-    if workflow and not re.fullmatch(
-        r"1\.([1-9][0-9]*|0)\.(0|[1-9][0-9]*)\.dev(0|[1-9][0-9]*)", version
+    if (
+        workflow
+        and version != "1.5.0"
+        and not re.fullmatch(r"1\.([1-9][0-9]*|0)\.(0|[1-9][0-9]*)\.dev(0|[1-9][0-9]*)", version)
     ):
-        raise ValueError("Expected a distinct development version")
+        raise ValueError("Expected a supported workflow version")
     raw = record.get("profiles")
     if not isinstance(raw, dict) or raw.keys() != matrix.keys():
         raise ValueError("Unexpected profile set")

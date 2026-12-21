@@ -31,7 +31,7 @@ def test_install(tmp_path: Path) -> None:
         profiles(tmp_path)
 
 
-@pytest.mark.parametrize("version", ["1.4.0", "1.5.0.dev1"])
+@pytest.mark.parametrize("version", ["1.4.0", "1.5.0.dev1", "1.5.0"])
 def test_upgrade_probe(tmp_path: Path, version: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """Give the upgrade probe a complete command for either installed generation."""
     import json

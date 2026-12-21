@@ -30,6 +30,8 @@ nor preview opens the CSV. Check the 24-hour horizon, observation time, label
 delivery time and availability of each feature. The example fixes logistic
 regression at a limit of 300 iterations.
 
+See [how to choose a model and edit the settings](design.md).
+
 ## Inspect the source
 
 Run the data check only after approving access to the CSV.
@@ -68,6 +70,8 @@ Verification checks the recorded inputs, prediction panel, analysis and
 presentation. Read the validation gain, its lower bound, support and any
 blockers before the verdict. The audit outcomes remain reserved. Ranking
 performance alone cannot establish the effect of contacting accounts.
+
+Follow the [worked report](reports.md) to check the figures and decide what to do next.
 
 ### Python
 
@@ -136,6 +140,6 @@ Use the [monitoring notebook](monitor.md) to score a later batch without
 outcomes and inspect changes in the input and score distributions. Monitoring
 alone cannot tell you whether accuracy changed.
 
-Use the local skill bundle only with a restricted operator broker. Installing
+See [the nine assistant skills](skills.md) for examples and local access requirements. Installing
 the instructions grants no permissions. Keep customer rows, labels, models
 and private recovery files out of chat. No step here activates a model.

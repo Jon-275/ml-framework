@@ -3,6 +3,21 @@
 Start with the decision you need to make. Choose what you will compare,
 when the inputs must be available and which outcome will count as success.
 
+## Run a model from a saved design
+
+Start with the [renewal walkthrough](workflow.md). Check a YAML design,
+run it once, and reopen the result from Python or Jupyter. The report shows
+the candidate, baseline, validation gain, uncertainty and next action.
+A completed run can still leave the decision on hold.
+
+For an interactive session, put [Start](../examples/notebooks/start.ipynb)
+and [Renewal](../examples/notebooks/renewal.ipynb) beside the generated
+`model.yaml`. Use [Monitor](../examples/notebooks/monitor.ipynb) to compare
+a later batch with the saved reference. You can do all three locally without
+an AI client.
+
+[Choose a model and edit YAML](design.md) · [Read a report](reports.md) · [Use an AI assistant](skills.md)
+
 ## Find your starting point
 
 | Decision | What you need | What the example tells you |

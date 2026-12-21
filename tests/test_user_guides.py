@@ -1,7 +1,6 @@
 """Protect the current reader journey and contributor references."""
 
 import hashlib
-import json
 import re
 import tomllib
 from pathlib import Path
@@ -11,7 +10,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 GUIDE = ROOT / "docs"
 ENGINEERING = ROOT / "engineering"
-VERSION = json.loads((ENGINEERING / "distribution.json").read_bytes())["version"]
+VERSION = "1.5.0"
+TAG = "v1.5"
 CHECKOUT = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
 
 
@@ -62,6 +62,8 @@ def check_page(page: Path, root: Path) -> set[Path]:
 @pytest.mark.parametrize(
     "extra",
     [
+        "gh release download v1.4.0 -R Jon-275/ml-framework",
+        "gh release download v1.5.0.dev1 -R Jon-275/ml-framework",
         "gh release download v1.3.0 -R Jon-275/ml-framework",
         "[files](https://github.com/Jon-275/ml-framework/releases/download/v1.3.0/SHA256SUMS)",
         "# Implementation plan",
@@ -122,29 +124,33 @@ def test_current_documentation() -> None:
 
 
 def test_current_installation_is_bound_to_the_checked_files() -> None:
-    """Verify all ten filenames and require the independent pin before installation."""
+    """Bind the installation commands to every published wheel and source archive."""
     text = (GUIDE / "install.md").read_text()
-    manifest = json.loads((ENGINEERING / "distribution.json").read_bytes())
-    direct = {
-        k.split("/")[1]: v for k, v in manifest["artifacts"].items() if k.startswith("direct/")
-    }
-    assert CHECKOUT == VERSION or ".dev" in CHECKOUT
-    assert len(direct) == 10
-    assert {file.split("-")[0] for file in direct} == {
+    assert CHECKOUT == VERSION and TAG == "v" + VERSION.rsplit(".", 1)[0]
+    packages = (
         "ml_adapters",
         "ml_contracts",
         "ml_delivery",
         "ml_framework",
         "ml_http",
-    }
+        "ml_reporting",
+    )
+    names = sorted(
+        f"{package}-{VERSION}{suffix}"
+        for package in packages
+        for suffix in ("-py3-none-any.whl", ".tar.gz")
+    )
+    checks = (ENGINEERING / "workflow-sha256.txt").read_bytes()
+    lines = checks.decode().splitlines()
+    assert len(lines) == len(names)
+    for line, name in zip(lines, names, strict=True):
+        assert re.fullmatch(r"[a-f0-9]{64}  " + re.escape(name), line)
+    pin = hashlib.sha256(checks).hexdigest()
     assert "modular workflow" in text.lower() and "source checkout" in text.lower()
-    assert all(f"-{VERSION}" in name for name in direct)
-    checks = "".join(f"{direct[f]}  {f}\n" for f in sorted(direct))
-    pin = hashlib.sha256(checks.encode()).hexdigest()
-    wheels = sorted(f for f in direct if f.endswith(".whl"))
-    assert len(wheels) == 5 and sorted(re.findall(r"\./([\w.-]+\.whl)", text)) == wheels
+    wheels = [f for f in names if f.endswith(".whl")]
+    assert sorted(re.findall(r"\./([\w.-]+\.whl)", text)) == wheels
     steps = [
-        f"gh release download v{VERSION}",
+        f"gh release download {TAG} -R Jon-275/ml-framework",
         pin,
         "shasum -a 256 -c -",
         "shasum -a 256 -c SHA256SUMS",
@@ -166,7 +172,7 @@ def test_installation_entry_point() -> None:
     ]
     install = (GUIDE / "install.md").read_text()
     assert install.splitlines()[0] == f"# {title}"
-    assert f"https://github.com/Jon-275/ml-framework/releases/tag/v{VERSION}" in install
+    assert f"https://github.com/Jon-275/ml-framework/releases/tag/{TAG}" in install
 
 
 def test_guide_navigation() -> None:
@@ -193,3 +199,18 @@ def test_guide_navigation() -> None:
         assert f"(../{folder}/)" in guide
     for package in (ROOT / "packages").glob("ml_*"):
         assert f"packages/{package.name}/src/{package.name}/" in guide
+
+
+def test_workflow_reader_examples() -> None:
+    """Keep the documented settings consistent with the renewal example."""
+    import json
+
+    import yaml
+
+    design = json.loads((ROOT / "tests/fixtures/workflow/renewal.json").read_bytes())
+    guide = (GUIDE / "design.md").read_text()
+    (block,) = re.findall(r"^```yaml\n(.*?)^```$", guide, re.MULTILINE | re.DOTALL)
+    settings = yaml.safe_load(block)
+    assert settings == {"tuning": design["tuning"], "split": design["split"]}
+    assert (GUIDE / "reports.md").is_file()
+    assert (GUIDE / "skills.md").is_file()

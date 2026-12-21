@@ -48,7 +48,7 @@ def qualify_profiles(
     (previous, candidate) versions. None means absent. Any mismatch blocks rehearsal.
     """
     if previous.version != "1.4.0" or Version(candidate.version) <= Version(previous.version):
-        raise ValueError("Expected a development build after 1.4.0")
+        raise ValueError("Expected a workflow build after 1.4.0")
     old = retained(*previous)
     new = retained(*candidate, workflow=True)
     if old["revision"] == new["revision"] or old["lock"] == new["lock"]:

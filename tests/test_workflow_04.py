@@ -106,7 +106,8 @@ def _build(
     return ProfileBuild(folder, version, manifest, check.digest(manifest))
 
 
-def test_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("version", [DEV, "1.5.0"])
+def test_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str) -> None:
     """Separate independent reviewed identities and fail closed on dependency drift."""
     from scripts.check_generation import fingerprint, qualify_profiles
 
@@ -115,7 +116,7 @@ def test_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(check, "export", unavailable)
     old = _build(tmp_path / "old", workflow=False)
-    new = _build(tmp_path / "new", workflow=True)
+    new = _build(tmp_path / "new", workflow=True, version=version)
     before = fingerprint(tmp_path)
     for _ in range(2):
         qualify_profiles(old, new, reviewed_changes=CHANGE)

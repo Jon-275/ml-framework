@@ -34,7 +34,7 @@ from .retraining import LogNotifier, RetrainingConfig, RetrainingNotice, Retrain
 from .serialization import load_contract, schema_document
 from .simulation import SimulationInputs, match_simulation_inputs
 
-__version__ = "1.5.0.dev1"
+__version__ = "1.5.0"
 __all__ = [
     "AlgorithmSpec",
     "ColumnSpec",

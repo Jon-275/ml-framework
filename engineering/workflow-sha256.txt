@@ -1,0 +1,12 @@
+af6a90acc869c98f68acfe18c8a20354d8d30d34291dfa7da58690f2d763dc98  ml_adapters-1.5.0-py3-none-any.whl
+6fa8696a30b1db9da69df908ff00fbeb52e99e7c6dac7753188f847f5d3195f8  ml_adapters-1.5.0.tar.gz
+6f24d7b264651a215bb5f2b8adf63513999c53bbf61ce84ad3d58aeec64edc0a  ml_contracts-1.5.0-py3-none-any.whl
+4869af49d239a23acbfacf1d1691ba056c7778ab088102a9b49ddde1ef3e866d  ml_contracts-1.5.0.tar.gz
+12034fd3d3aa95239c5273f9d6bb046ed0917514bac5ba538da4b90b2ab23fc5  ml_delivery-1.5.0-py3-none-any.whl
+0d157910b44fa2490fbedd30e5c11e5b287ba4275634a3057abb81f620be9864  ml_delivery-1.5.0.tar.gz
+4e544ad77ee1e5c0bed421f6969968d331a1b00d7561e9f9d4dcf0ed46c2ddb4  ml_framework-1.5.0-py3-none-any.whl
+e8096dd3976e4e6a4aa5ddccbc7d13a6b8ce2344c7a13463d1922e8abd4d6c6f  ml_framework-1.5.0.tar.gz
+047573daa046cf53c51864870516db7ad4592ea1a77f02635cf611ad0775e07e  ml_http-1.5.0-py3-none-any.whl
+1778bacbd59d3121ad7454f126e05315268ad69b7bad828cfd59507b4b5c48b4  ml_http-1.5.0.tar.gz
+2a795c2caec91a174fd73c6a263362f83358b6801da5798e042813d4e5e25cc5  ml_reporting-1.5.0-py3-none-any.whl
+7e71249283599f134405655dc755afddc430fa41bedfcfb6d5eadfdbec445cc6  ml_reporting-1.5.0.tar.gz

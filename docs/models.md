@@ -5,6 +5,9 @@ Run the [first model](../README.md#try-a-renewal-model) and keep the
 output open. The example uses synthetic accounts and a binary outcome,
 where 1 means renewed and 0 means did not renew.
 
+This page uses the quick `demo` command. For the separate YAML example,
+use [the workflow report](reports.md). Each example has its own model settings.
+
 ## How a score is calculated
 
 The model uses usage, account value and segment. Logistic regression

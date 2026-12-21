@@ -1282,7 +1282,7 @@ wheels = [
 
 [[package]]
 name = "ml-adapters"
-version = "1.5.0.dev1"
+version = "1.5.0"
 source = { editable = "packages/ml_adapters" }
 dependencies = [
     { name = "duckdb" },
@@ -1318,7 +1318,7 @@ provides-extras = ["requests", "tabular"]
 
 [[package]]
 name = "ml-contracts"
-version = "1.5.0.dev1"
+version = "1.5.0"
 source = { editable = "packages/ml_contracts" }
 dependencies = [
     { name = "pydantic" },
@@ -1329,7 +1329,7 @@ requires-dist = [{ name = "pydantic", specifier = ">=2.12,<3" }]
 
 [[package]]
 name = "ml-delivery"
-version = "1.5.0.dev1"
+version = "1.5.0"
 source = { editable = "packages/ml_delivery" }
 dependencies = [
     { name = "defusedxml" },
@@ -1371,7 +1371,7 @@ provides-extras = ["forecast", "notebook"]
 
 [[package]]
 name = "ml-framework"
-version = "1.5.0.dev1"
+version = "1.5.0"
 source = { editable = "packages/ml_framework" }
 dependencies = [
     { name = "ml-contracts" },
@@ -1421,7 +1421,7 @@ provides-extras = ["tabular", "forecast"]
 
 [[package]]
 name = "ml-framework-workspace"
-version = "1.5.0.dev1"
+version = "1.5.0"
 source = { virtual = "." }
 dependencies = [
     { name = "ml-adapters", extra = ["requests"] },
@@ -1468,12 +1468,12 @@ dev = [
 
 [[package]]
 name = "ml-http"
-version = "1.5.0.dev1"
+version = "1.5.0"
 source = { editable = "packages/ml_http" }
 
 [[package]]
 name = "ml-reporting"
-version = "1.5.0.dev1"
+version = "1.5.0"
 source = { editable = "packages/ml_reporting" }
 dependencies = [
     { name = "ml-contracts" },
