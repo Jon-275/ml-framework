@@ -428,13 +428,17 @@ def complete(path: Path, claim: RequestReceipt, inventory: ExecutionInventory) -
     )
 
 
-def stop(path: Path, claim: RequestReceipt) -> Receipt | None:
+def stop(path: Path, claim: RequestReceipt, failure_digest: str | None = None) -> Receipt | None:
     """Record failure without superseding a concurrent or ambiguously committed outcome."""
     if _key(path) != claim.binding.workspace:
         raise ValueError("workspace changed")
     try:
         control.finish_request(
-            path, claim, authorize=lambda b: b == claim.binding, failure="EXECUTION_FAILED"
+            path,
+            claim,
+            authorize=lambda b: b == claim.binding,
+            failure="EXECUTION_FAILED",
+            failure_digest=failure_digest,
         )
     except StaleClaim:
         from ml_adapters.workflow_ledger import reconcile

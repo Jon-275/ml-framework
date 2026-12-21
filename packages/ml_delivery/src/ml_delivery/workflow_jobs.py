@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -137,6 +138,15 @@ def _check_time(claimed: ledger.RequestReceipt, deadline: float) -> None:
         raise TimeoutError("workflow execution time exhausted")
 
 
+class SearchStopped(ValueError):
+    """Carry only a private evidence pointer across the coordinator boundary."""
+
+    def __init__(self, digest: str) -> None:
+        """Keep all fold-level details in immutable storage."""
+        super().__init__("INCOMPLETE_SEARCH")
+        self.digest = digest
+
+
 def supervise(root: Path, claimed: ledger.RequestReceipt) -> ledger.ExecutionInventory:
     """Stage under bounded time and sampled resident memory. Do not trust a child exit alone."""
     if not claimed.lease_until or not claimed.attempt_id:
@@ -187,7 +197,18 @@ def supervise(root: Path, claimed: ledger.RequestReceipt) -> ledger.ExecutionInv
             _check_time(claimed, deadline)
             if proc.returncode or not proc.stdout:
                 raise ValueError("isolated renewal execution failed")
-            return ledger.ExecutionInventory.model_validate_json(proc.stdout.read(4096))
+            raw = proc.stdout.read(4096)
+            if raw.startswith(b"stopped:"):
+                digest = raw[8:].strip().decode("ascii")
+                io = _ports(root, claimed.binding.workspace)
+                saved = json.loads(io.read("inventory.json", digest))
+                if (saved["binding"], saved["attempt"]) != (
+                    claimed.binding.digest(),
+                    claimed.attempt_id,
+                ):
+                    raise ValueError("changed failure evidence")
+                raise SearchStopped(digest)
+            return ledger.ExecutionInventory.model_validate_json(raw)
         finally:
             if proc.poll() is None:
                 proc.terminate()
@@ -204,7 +225,19 @@ def _stage(root: Path, job: str, attempt: str) -> None:
     if row.attempt_id != attempt or row.state != "running":
         raise ledger.StaleClaim("inactive attempt")
     with control.coordinator_lock(root / "workflow-data" / "fit"):
-        result = analyze(frozen(root, row), row)
+        from .selection import IncompleteSearch
+
+        data = frozen(root, row)
+        try:
+            result = analyze(data, row)
+        except IncompleteSearch as exc:
+            evidence = json.dumps(
+                dict(binding=row.binding.digest(), attempt=attempt, search=json.loads(exc.ledger)),
+                allow_nan=False,
+                sort_keys=True,
+            ).encode()
+            print("stopped:" + data.io.write("inventory.json", evidence))
+            return
         print(result.model_dump_json())
 
 

@@ -509,13 +509,13 @@ class BaseRun:
     def execute(self, workspace: Path, claim: RequestReceipt) -> Receipt:
         """Reopen frozen data, commit analysis once, then publish a separate report."""
         from .workflow_execution import complete, publish_result, stop
-        from .workflow_jobs import supervise
+        from .workflow_jobs import SearchStopped, supervise
 
         try:
             inventory = supervise(workspace, claim)
             finished = complete(workspace, claim, inventory)
-        except Exception:
-            stopped = stop(workspace, claim)
+        except Exception as exc:
+            stopped = stop(workspace, claim, exc.digest if isinstance(exc, SearchStopped) else None)
             if stopped is not None:
                 return stopped
             raise

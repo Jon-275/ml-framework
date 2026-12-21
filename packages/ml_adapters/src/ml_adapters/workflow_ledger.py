@@ -24,6 +24,7 @@ from uuid import uuid4
 from ml_contracts.base import ContractBase, Digest, canonical_digest
 from ml_contracts.sqlite import connect_sqlite
 from ml_contracts.workflow import Instant, Name, RequestBinding
+from pydantic import Field
 
 type Authorize = Callable[[RequestBinding], bool]
 type Failure = Literal["INTERRUPTED", "EXECUTION_FAILED"]
@@ -64,6 +65,7 @@ class RequestReceipt(ContractBase):
     lease_until: Instant | None = None
     inventory: ExecutionInventory | None = None
     error: Failure | None = None
+    failure_digest: Digest | None = Field(default=None, exclude_if=lambda x: x is None)
 
 
 def _now() -> datetime:
@@ -454,6 +456,7 @@ def finish_request(
     authorize: Authorize,
     inventory: ExecutionInventory | None = None,
     failure: Failure | None = None,
+    failure_digest: Digest | None = None,
 ) -> RequestReceipt:
     """Fence a verified analysis pointer or a stopped attempt. No presentation is inferred."""
     with _write(root, create=False) as db:
@@ -465,6 +468,8 @@ def finish_request(
             or not claim.updated_at <= now < claim.lease_until
         ):
             raise StaleClaim("inactive claim")
+        if failure_digest is not None and failure != "EXECUTION_FAILED":
+            raise ValueError("failure evidence requires failed execution")
         if (inventory is None) == (failure is None):
             raise ValueError("choose one execution outcome")
         if inventory is not None and (
@@ -478,7 +483,13 @@ def finish_request(
             state = "interrupted" if failure == "INTERRUPTED" else "failed"
         result = RequestReceipt.model_validate(
             claim.model_copy(
-                update={"state": state, "updated_at": now, "inventory": inventory, "error": failure}
+                update={
+                    "state": state,
+                    "updated_at": now,
+                    "inventory": inventory,
+                    "error": failure,
+                    "failure_digest": failure_digest,
+                }
             )
         )
         return _append(db, result, authorize)
@@ -556,7 +567,12 @@ def change_job(
                 db,
                 row.model_copy(
                     update=dict(
-                        state="queued", updated_at=now, attempt_id=None, owner=None, error=None
+                        state="queued",
+                        updated_at=now,
+                        attempt_id=None,
+                        owner=None,
+                        error=None,
+                        failure_digest=None,
                     )
                 ),
                 authorize,
