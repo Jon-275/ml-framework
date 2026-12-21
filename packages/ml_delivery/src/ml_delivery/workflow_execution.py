@@ -19,8 +19,9 @@ from ml_contracts.base import ContractBase, Digest
 from ml_contracts.workflow import FitModel, Pair, RequestBinding, SavedModel, WorkflowSpec
 from pydantic import Field
 
-from .model_io import _directory, _identity, bind_ports
+from .model_io import _directory, bind_ports
 from .workflow import BaseRun, ExecutionReceipt, Receipt, Workflow, _payload
+from .workflow_restore import prepare_origin, workspace_key
 from .workflow_spec import RunSpec, resolve
 
 if TYPE_CHECKING:
@@ -64,10 +65,7 @@ class Prepared:
 def _key(workspace: Path) -> str:
     """Resolve only a specific, private workspace and the current user's directory."""
     with _directory(workspace) as fd:
-        info = os.fstat(fd)
-        if info.st_uid != os.getuid() or info.st_mode & 0o022:
-            raise PermissionError("choose a private workspace")
-        return "w-" + sha256(str(_identity(fd)).encode()).hexdigest()
+        return workspace_key(workspace, fd)
 
 
 def _prepare(workspace: Path) -> None:
@@ -85,8 +83,8 @@ def _prepare(workspace: Path) -> None:
                 os.mkdir(path.name, mode=0o700, dir_fd=fd)
             except FileExistsError:
                 pass
-    _key(workspace)
     with _directory(workspace) as fd:
+        prepare_origin(workspace, fd)
         try:
             os.mkdir("workflow-data", mode=0o700, dir_fd=fd)
         except FileExistsError:
