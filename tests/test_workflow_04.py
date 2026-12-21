@@ -303,3 +303,54 @@ def test_legacy_pair_rehearsal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     with pytest.raises(ValueError, match="identical external constraints"):
         rehearse()
     assert not observed
+
+
+@pytest.mark.parametrize("kind", ["direct", "rebuilt"])
+@pytest.mark.timeout(3)
+def test_fifo_metadata(tmp_path: Path, kind: str) -> None:
+    """A named pipe must fail before metadata reading. The restored inventory still passes."""
+    import os
+
+    from scripts.check_generation import qualify_profiles
+
+    old = _build(tmp_path / "old", workflow=False)
+    new = _build(tmp_path / "new", workflow=True)
+    meta = next((new.folder / f"{kind}-reporting").rglob("ml-reporting-*/METADATA"))
+    raw = meta.read_bytes()
+    meta.unlink()
+    os.mkfifo(meta)
+    with pytest.raises(ValueError, match="regular"):
+        qualify_profiles(old, new, reviewed_changes=CHANGE)
+    meta.unlink()
+    meta.write_bytes(raw)
+    qualify_profiles(old, new, reviewed_changes=CHANGE)
+
+
+@pytest.mark.parametrize(
+    "location", ["example.egg-info", "example.dist-info", "example.egg-info/PKG-INFO"]
+)
+@pytest.mark.timeout(3)
+def test_metadata_fallback_cannot_block(tmp_path: Path, location: str) -> None:
+    """Reject unsupported special files even at legacy fallback locations."""
+    import os
+
+    path = tmp_path / location
+    path.parent.mkdir(exist_ok=True)
+    os.mkfifo(path)
+    with pytest.raises(ValueError, match="regular"):
+        check.installed(tmp_path)
+
+
+def test_regular_legacy_metadata(tmp_path: Path) -> None:
+    """Keep both historical egg-info layouts and require a real metadata payload."""
+    path = tmp_path / "example.egg-info"
+    raw = b"Name: example\nVersion: 1\n"
+    path.write_bytes(raw)
+    assert check.installed(tmp_path) == {"example": "1"}
+    path.unlink()
+    path.mkdir()
+    (path / "PKG-INFO").write_bytes(raw)
+    assert check.installed(tmp_path) == {"example": "1"}
+    (path / "PKG-INFO").unlink()
+    with pytest.raises(ValueError, match="regular"):
+        check.installed(tmp_path)

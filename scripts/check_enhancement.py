@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import re
+import stat
 import subprocess
 import tomllib
 from importlib import metadata
@@ -98,12 +99,28 @@ def pins(export: str) -> dict[str, str]:
 def installed(directory: Path) -> dict[str, str]:
     """Read metadata directly, ignoring inventory claims from the build."""
     for entry in directory.iterdir():
-        if entry.name.lower().endswith((".dist-info", ".egg-info")) and (
-            entry.is_symlink()
-            or (entry / "METADATA").is_symlink()
-            or (entry / "PKG-INFO").is_symlink()
+        name = entry.name.lower()
+        if not name.endswith((".dist-info", ".egg-info")) and not (
+            name == "egg-info" and directory.name.lower().endswith(".egg")
         ):
-            raise ValueError("Linked distribution metadata")
+            continue
+        mode = entry.lstat().st_mode
+        if stat.S_ISREG(mode) and name.endswith(".egg-info"):
+            continue  # Older installations store the headers in the egg-info file itself.
+        if not stat.S_ISDIR(mode):
+            raise ValueError("Expected regular distribution metadata")
+        # The standard reader can fall back to PKG-INFO when METADATA is empty.
+        found = False
+        for filename in ("METADATA", "PKG-INFO"):
+            try:
+                mode = (entry / filename).lstat().st_mode
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(mode):
+                raise ValueError("Expected regular distribution metadata")
+            found = True
+        if not found:
+            raise ValueError("Missing regular distribution metadata")
     result: dict[str, str] = {}
     for item in metadata.distributions(path=[str(directory)]):
         fields = item.metadata
