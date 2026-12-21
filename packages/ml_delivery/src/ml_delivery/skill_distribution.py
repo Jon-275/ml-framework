@@ -338,7 +338,14 @@ def _recover(root: Path, plan_id: str, catalog: dict[str, Files]) -> Record:
     if not isinstance(pair, list) or len(pair) != 2 or _bytes(pair) != raw:
         raise ValueError("Invalid journal")
     old, new = (_validate(entry, catalog) for entry in pair)
-    current = _current(root, catalog)
+    if _read(_path(root, STATE + "/receipt.json")) is None:
+        # A first installation binds the pristine state under the original
+        # catalog. A nonempty membership must always have its own receipt.
+        if old["hosts"] or not new["hosts"]:
+            raise ValueError("Missing ownership receipt")
+        current = old
+    else:
+        current = _current(root, catalog)
     if old == new or plan_id != _id(root, old, new) or current not in (old, new):
         raise ValueError("Unknown pending plan")
     committed = current == new

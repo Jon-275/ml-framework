@@ -325,3 +325,35 @@ def test_shared_ownership_inventory(
     with pytest.raises(ValueError, match="unowned"):
         dist.verify(project)
     assert (snapshot(project), set(project.rglob("*"))) == before
+
+
+def test_initial_interruption_across_versions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Recover a first install without substituting a newly packaged default version."""
+    from ml_delivery import skill_distribution as dist
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    root = tmp_path / "project"
+    root.mkdir()
+    with monkeypatch.context() as old:
+        old.setattr(dist, "VERSION", "0.1.0")
+        initial = dist.plan(root, ["codex"])
+        interrupt(old, 1, crash=True)
+        with pytest.raises(KeyboardInterrupt):
+            dist.apply(root, initial["plan_id"])
+    assert dist.apply(root, initial["plan_id"])["state"] == "restored"
+    assert dist.verify(root)["state"] == "absent"
+    assert not snapshot(root)
+    install = dist.plan(root, ["codex"])
+    dist.apply(root, install["plan_id"])
+    uninstall = dist.plan(root, ["codex"], remove=True)
+    with monkeypatch.context() as fault:
+        interrupt(fault, 1, crash=True)
+        with pytest.raises(KeyboardInterrupt):
+            dist.apply(root, uninstall["plan_id"])
+    (root / ".ml-skills" / "receipt.json").unlink()
+    before = snapshot(root)
+    with pytest.raises(ValueError, match="receipt"):
+        dist.apply(root, uninstall["plan_id"])
+    assert snapshot(root) == before
