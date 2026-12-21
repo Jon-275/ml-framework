@@ -97,6 +97,13 @@ def _candidates(host: str, roots: tuple[Path, ...]) -> dict[str, Any]:
     return {"status": status, "candidates": len(seen), "rejected": rejected, "errors": errors}
 
 
+def codex(folder: Path, raw: bytes, *, approved: str, revision: str) -> None:
+    """Check signed-off codex evidence without launching or altering the client."""
+    from scripts.check_workflow_traces import check
+
+    check(folder, raw, host="codex", approved=approved, revision=revision)
+
+
 def inventory(
     project: Path,
     home: Path,
