@@ -159,3 +159,22 @@ def test_nonrenewal_check_never_opens_data(monkeypatch: pytest.MonkeyPatch) -> N
     with pytest.raises(ValueError, match="inspection"):
         workflow.check_data()
     assert "INSPECTION_UNAVAILABLE" in workflow.preview().limitations
+
+
+def test_cli_errors(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A missing file, invalid settings and a conflict require different remedies."""
+    from ml_delivery.cli import main
+
+    args = ["--workspace", str(tmp_path / "absent"), "workflow"]
+    src = tmp_path / "PRIVATE.yaml"
+    for expected in ("WORKFLOW_ACCESS", "WORKFLOW_INVALID"):
+        assert main([*args, "--json", "validate", str(src)]) == 2
+        error = capsys.readouterr().err
+        assert "PRIVATE" not in error and json.loads(error)["code"] == expected
+        src.write_text("bad: PRIVATE")
+    cmd = [*args, "draft", "--template", "renewal", "--request-id", "d1", "--output"]
+    assert main([*cmd, str(src)]) == 2
+    err = json.loads(capsys.readouterr().err)
+    assert err["request_id"] == "d1" and err["code"] == "DRAFT_CONFLICT"
+    assert main([*cmd, str(tmp_path / "new.yaml")]) == 0
+    assert "Request d1" in capsys.readouterr().out

@@ -22,11 +22,19 @@ from pydantic import Field
 from .workflow_spec import MAX_BYTES, resolve
 
 
+class DraftAccess(ValueError):
+    """A requested local file or its approved directory is unavailable."""
+
+
+class DraftConflict(ValueError):
+    """An existing destination or durable request conflicts with this write."""
+
+
 @contextmanager
 def _directory(path: Path) -> Iterator[int]:
     """Open one directory at a time without traversing user-controlled links."""
     if ".." in path.parts:
-        raise ValueError("choose an approved project directory")
+        raise DraftAccess("choose an approved project directory")
     absolute = path.absolute()
     parts = absolute.parts[1:]
     if sys.platform == "darwin" and parts[:1] in (("tmp",), ("var",)):
@@ -55,15 +63,15 @@ def _bytes(fd: int, name: str, limit: int, *, owner: tuple[int, int] | None = No
     with os.fdopen(os.open(name, flags, dir_fd=fd), "rb") as stream:
         before = os.fstat(stream.fileno())
         if not stat.S_ISREG(before.st_mode) or before.st_size > limit:
-            raise ValueError("use a regular file within the authorized size")
+            raise DraftAccess("use a regular file within the authorized size")
         if owner is None and before.st_nlink != 1:
-            raise ValueError("refuse linked inputs")
+            raise DraftAccess("refuse linked inputs")
         if owner is not None and _identity(stream.fileno()) != owner:
-            raise ValueError("draft identity changed")
+            raise DraftConflict("draft identity changed")
         content = stream.read(limit + 1)
         after = os.fstat(stream.fileno())
         if len(content) != before.st_size or after.st_ctime_ns != before.st_ctime_ns:
-            raise ValueError("file changed during read")
+            raise DraftAccess("file changed during read")
         return content
 
 
@@ -101,7 +109,7 @@ def _publish(fd: int, receipt: DraftReceipt, content: bytes) -> DraftReceipt:
     ledger = stem + ".claim"
     if not _exists(fd, ledger):
         if _exists(fd, receipt.alias):
-            raise ValueError("choose an unused draft name")
+            raise DraftConflict("choose an unused draft name")
         # A crash before commitment leaves only private, unreferenced files.
         # Never adopt or unlink an unclaimed file on a later request.
         nonce = secrets.token_hex(16)
@@ -123,21 +131,21 @@ def _publish(fd: int, receipt: DraftReceipt, content: bytes) -> DraftReceipt:
             link.st_nlink != 2
             or _bytes(fd, prepared, 4096, owner=identity) != saved.model_dump_json().encode()
         ):
-            raise ValueError("unexpected claim links")
+            raise DraftConflict("unexpected claim links")
         os.unlink(prepared, dir_fd=fd)
     os.fsync(fd)
     if saved.receipt != receipt:
-        raise ValueError("request already binds a different draft")
+        raise DraftConflict("request already binds a different draft")
     if not _exists(fd, receipt.alias):
         if _bytes(fd, staged, MAX_BYTES, owner=saved.owner) != content:
-            raise ValueError("prepared bytes changed")
+            raise DraftConflict("prepared bytes changed")
         os.link(staged, receipt.alias, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
         os.fsync(fd)
     if _bytes(fd, receipt.alias, MAX_BYTES, owner=saved.owner) != content:
-        raise ValueError("draft bytes changed")
+        raise DraftConflict("draft bytes changed")
     if _exists(fd, staged):
         if _bytes(fd, staged, MAX_BYTES, owner=saved.owner) != content:
-            raise ValueError("staged draft changed")
+            raise DraftConflict("staged draft changed")
         os.unlink(staged, dir_fd=fd)
     os.fsync(fd)
     return saved.receipt
@@ -160,12 +168,12 @@ class DraftPorts:
         try:
             with _directory(self.root) as fd:
                 if _identity(fd) != self.identity:
-                    raise ValueError("approved input directory changed")
+                    raise DraftAccess("approved input directory changed")
                 yield fd
                 return
         except OSError:
             pass
-        raise ValueError("check local file permissions and request state")
+        raise DraftAccess("check local file permissions and request state")
 
     def read(self, alias: str, scope: Literal["config", "data"]) -> bytes:
         """Return only explicitly named settings or source bytes under their own cap."""
@@ -174,7 +182,7 @@ class DraftPorts:
         elif scope == "data" and alias == self.data:
             limit = self.data_limit
         else:
-            raise ValueError("file outside authorized scope")
+            raise DraftAccess("file outside authorized scope")
         with self._open() as fd:
             return _bytes(fd, alias, limit)
 
@@ -213,4 +221,4 @@ def draft_ports(
             return DraftPorts(root.absolute(), _identity(fd), config, data, output, data_limit)
     except OSError:
         pass
-    raise ValueError("choose an existing approved directory without symbolic links")
+    raise DraftAccess("choose an existing approved directory without symbolic links")

@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from dataclasses import replace
 
 from ml_contracts.cli_convention import CLIError, EnvelopeArgumentParser
 
+from .model_io import DraftAccess, DraftConflict
 from .workflow import InspectionUnavailable, ProviderUnavailable, Receipt, Workflow
 from .workflow_spec import MAX_BYTES, resolve
 
@@ -58,8 +60,25 @@ def _call(args: argparse.Namespace) -> Receipt:
 
 def execute_workflow(args: argparse.Namespace) -> None:
     """Render the operation or return a private, actionable failure envelope."""
+    request_id = getattr(args, "request_id", None)
+    if request_id and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,95}", request_id):
+        raise CLIError("REQUEST_INVALID", "Choose a short request ID.", field="request_id")
     try:
         result = _call(args)
+    except DraftConflict:
+        raise CLIError(
+            "DRAFT_CONFLICT",
+            "Check the saved request or choose an unused destination.",
+            field="output",
+            request_id=request_id,
+        ) from None
+    except DraftAccess:
+        raise CLIError(
+            "WORKFLOW_ACCESS",
+            "Check the approved directory, file access and lock state.",
+            field="path",
+            request_id=request_id,
+        ) from None
     except ProviderUnavailable as exc:
         raise CLIError("PROVIDER_UNAVAILABLE", str(exc), field="model.implementation") from None
     except InspectionUnavailable as exc:
@@ -69,11 +88,14 @@ def execute_workflow(args: argparse.Namespace) -> None:
             "WORKFLOW_INVALID",
             "Check the design, access and file identity before retrying.",
             field=args.operation,
+            request_id=request_id,
         ) from None
     if args.json:
         print(json.dumps(result.to_dict(), allow_nan=False))
     else:
         print(result)
+        if result.request_id:
+            print("Request", result.request_id)
         print(f"Configuration {result.config_id}")
         if result.limitations:
             print("Limitations", ", ".join(result.limitations))

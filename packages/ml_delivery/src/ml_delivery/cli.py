@@ -5,7 +5,7 @@ Convention (the same as ``gtm`` and ``gtm-models``; see
 
 - **Flag order:** ``ml-delivery [global options] COMMAND [options]``. The global
   options (``--workspace``, ``--verbose``) come before the command.
-- **Output:** the result is JSON on stdout.
+- **Output:** workflow prints a human summary unless given --json. Other commands return JSON.
 - **Errors:** one JSON ``ErrorEnvelope`` line on stderr, usage errors included.
 - **Exit codes:** 0 ok; 2 blocked (usage, invalid input or contracts, a missing
   file, a busy workspace). 1, 3, 4 and 5 are not used by ``ml-delivery``.
@@ -585,7 +585,7 @@ def _status(workspace: Path, run_id: str) -> dict[str, object]:
 
 
 def _dispatch(args: argparse.Namespace) -> None:
-    """Run the command in ``args`` and print its JSON result on stdout."""
+    """Run the command in ``args`` and print the selected result format on stdout."""
     if args.command == "workflow":
         execute_workflow(args)
     elif args.command == "report":
