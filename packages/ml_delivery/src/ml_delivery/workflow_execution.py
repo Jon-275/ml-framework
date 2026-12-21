@@ -16,7 +16,7 @@ from uuid import uuid4
 from ml_adapters import control
 from ml_adapters.workflow_ledger import ExecutionInventory, RequestReceipt, StaleClaim
 from ml_contracts.base import ContractBase, Digest
-from ml_contracts.workflow import FitModel, Pair, RequestBinding, WorkflowSpec
+from ml_contracts.workflow import FitModel, Pair, RequestBinding, SavedModel, WorkflowSpec
 
 from .model_io import _directory, _identity, bind_ports
 from .workflow import BaseRun, ExecutionReceipt, Receipt, Workflow, _payload
@@ -55,6 +55,7 @@ class Prepared:
     source: bytes
     snapshot: FrozenInputs
     io: ModelIO
+    workspace: Path
 
 
 def _key(workspace: Path) -> str:
@@ -99,7 +100,7 @@ def _ports(workspace: Path, key: str, *, trusted: str | None = None, min_cell: i
     )
 
 
-def _runtime() -> str:
+def _runtime(*, forecast: bool = False) -> str:
     """Refuse a changed local environment before using any staged estimator."""
     versions = {
         name: version(name)
@@ -114,6 +115,8 @@ def _runtime() -> str:
             "scipy",
         )
     }
+    if forecast:
+        versions["statsforecast"] = version("statsforecast")
     return sha256(
         _payload(python=platform.python_version(), packages=versions, recipe="renewal/1")
     ).hexdigest()
@@ -122,6 +125,16 @@ def _runtime() -> str:
 def _check(design: RunSpec) -> WorkflowSpec:
     """Reject capabilities that the fixed renewal path cannot honor."""
     spec = design.spec()
+    if spec.execution.schedule is not None:
+        raise ValueError("UNSUPPORTED_OPERATION")
+    if isinstance(spec.model, SavedModel) and spec.mode == "score":
+        return spec
+    if (
+        isinstance(spec.model, FitModel)
+        and spec.model.task == "forecasting"
+        and design.readiness == "ready"
+    ):
+        return spec
     if isinstance(spec.model, Pair) and spec.mode == "compare" and spec.execution.schedule is None:
         return spec
     if not (
@@ -143,6 +156,23 @@ def _inspect(design: RunSpec, payload: bytes) -> FrozenInputs:
     from .intake import inspect_rows
 
     spec = _check(design)
+    if isinstance(spec.model, SavedModel) or spec.model.task == "forecasting":
+        if isinstance(spec.model, SavedModel):
+            from .workflow_score import inspect_batch
+
+            counts = inspect_batch(spec, payload)
+        else:
+            from .workflow_forecast import inspect_design
+
+            counts = inspect_design(spec, payload)
+        return FrozenInputs(
+            config_bytes=sha256(design.canonical).hexdigest(),
+            source=sha256(payload).hexdigest(),
+            watermark=sha256(
+                _payload(config=design.config_id, source=sha256(payload).hexdigest(), counts=counts)
+            ).hexdigest(),
+            counts=counts,
+        )
     if isinstance(spec.model, Pair):
         from .workflow_compare import supplied
 
@@ -183,7 +213,7 @@ def _binding(
         source=snapshot.source,
         snapshot=sha256(snapshot.model_dump_json().encode()).hexdigest(),
         cutoff=spec.data.cutoff,
-        runtime=_runtime(),
+        runtime=_runtime(forecast=spec.model.task == "forecasting"),
         provider=spec.model.digest(),
         execution=spec.execution.digest(),
         output_scope=spec.output.digest(),
@@ -195,21 +225,22 @@ def start(workflow: Workflow, request_id: str, operation: Literal["run", "submit
     path = workflow._session.workspace
     design = workflow._design
     spec = _check(design)
+    if isinstance(spec.model, SavedModel):
+        _pinned(path, spec.model.artifact_run)
     source = workflow._inputs.read(spec.data.source, "data")
     snapshot = _inspect(design, source)
     return _accept(path, design, source, snapshot, request_id, operation)
 
 
-def _accept(
+def _stage_inputs(
     path: Path,
     design: RunSpec,
     source: bytes,
     snapshot: FrozenInputs,
     request_id: str,
     operation: Literal["run", "submit", "compare"],
-) -> Receipt:
+) -> RequestBinding:
     """Bind the exact frozen input under the same claim path for every operation."""
-    spec = _check(design)
     _binding("pending", design, snapshot, request_id, operation)
     _prepare(path)
     key = _key(path)
@@ -222,6 +253,26 @@ def _accept(
     ):
         if io.write(name, content) != wanted or io.read(name, wanted) != content:
             raise ValueError("incomplete input snapshot")
+    return binding
+
+
+def stage_submission(path: Path, design: RunSpec, source: bytes, request_id: str) -> RequestBinding:
+    """Stage verified inputs for atomic occurrence acceptance without claiming work."""
+    return _stage_inputs(path, design, source, _inspect(design, source), request_id, "submit")
+
+
+def _accept(
+    path: Path,
+    design: RunSpec,
+    source: bytes,
+    snapshot: FrozenInputs,
+    request_id: str,
+    operation: Literal["run", "submit", "compare"],
+) -> Receipt:
+    """Bind the exact frozen input under the same claim path for every operation."""
+    spec = _check(design)
+    binding = _stage_inputs(path, design, source, snapshot, request_id, operation)
+    key = binding.workspace
     if operation == "submit":
         queued = control.bind_request(path, binding, authorize=lambda b: b.workspace == key)
         return progress(queued, "submit", path)
@@ -260,7 +311,7 @@ def frozen(workspace: Path, claim: RequestReceipt) -> Prepared:
         != saved
     ):
         raise ValueError("changed workflow inputs")
-    return Prepared(design.spec(), source, saved, io)
+    return Prepared(design.spec(), source, saved, io, workspace)
 
 
 def analyze(data: Prepared, claim: RequestReceipt) -> ExecutionInventory:
@@ -277,6 +328,25 @@ def analyze(data: Prepared, claim: RequestReceipt) -> ExecutionInventory:
         predictions = io.write("predictions.json", data.source)
         panel = io.read("predictions.json", predictions)
         record = rankings(claim.run_id, data.spec, panel, b.runtime)
+    elif data.spec.model.task == "forecasting":
+        from .workflow_forecast import execute, verify_panel
+
+        fitted, scores, record = execute(
+            data.spec,
+            data.source,
+            run_id=claim.run_id,
+            config_id=b.config,
+            runtime_digest=b.runtime,
+        )
+        if fitted is None:
+            raise ValueError("missing forecast artifact")
+        model = io.write("bundle.bin", fitted)
+        if io.read("bundle.bin", model) != fitted:
+            raise ValueError("changed fitted model")
+        predictions = io.write("predictions.json", scores)
+        verify_panel(
+            data.spec, data.source, io.read("predictions.json", predictions), data.snapshot.counts
+        )
     elif isinstance(data.spec.model, Pair):
         from .workflow_compare import PAIRS, supplied
         from .workflow_compare import analysis as compare_analysis
@@ -288,10 +358,22 @@ def analyze(data: Prepared, claim: RequestReceipt) -> ExecutionInventory:
     else:
         from ml_framework.promotion_evidence import assemble_analysis
 
-        from .workflow_model import fit_bundle, predict_panel
+        if isinstance(data.spec.model, SavedModel):
+            from .workflow_score import score
 
-        model = io.write("bundle.bin", fit_bundle(data.spec, data.source))
-        scores = predict_panel(data.spec, data.source, io.read("bundle.bin", model))
+            prior, old, model = _pinned(data.workspace, data.spec.model.artifact_run)
+            scores = score(
+                data.spec,
+                data.source,
+                fit_spec=old,
+                bundle=prior.read("bundle.bin", model),
+                model_digest=model,
+            )
+        else:
+            from .workflow_model import fit_bundle, predict_panel
+
+            model = io.write("bundle.bin", fit_bundle(data.spec, data.source))
+            scores = predict_panel(data.spec, data.source, io.read("bundle.bin", model))
         predictions = io.write("predictions.json", scores)
         panel = io.read("predictions.json", predictions)
         io.check_panel(panel, data.snapshot.counts)
@@ -431,6 +513,13 @@ def _verify_inputs(path: Path, row: RequestReceipt, out: Outputs) -> None:
     if b.operation == "compare":
         if panel != source or _paired_snapshot(resolve(config, kind="json"), source) != saved:
             raise ValueError("inconsistent saved pair")
+    elif WorkflowSpec.model_validate_json(config).model.task == "forecasting":
+        from .workflow_forecast import verify_panel
+
+        if not out.model:
+            raise ValueError("missing model")
+        io.read("bundle.bin", out.model)
+        verify_panel(WorkflowSpec.model_validate_json(config), source, panel, saved.counts)
     elif out.model is None:
         from .workflow_compare import PAIRS, supplied
 
@@ -440,6 +529,18 @@ def _verify_inputs(path: Path, row: RequestReceipt, out: Outputs) -> None:
     else:
         io.read("bundle.bin", out.model)
         io.check_panel(panel, saved.counts)
+        spec = WorkflowSpec.model_validate_json(config)
+        if isinstance(spec.model, SavedModel):
+            from ml_contracts.scoring import ScoredBatch
+
+            batch = ScoredBatch.model_validate_json(panel)
+            if (batch.model_digest, batch.artifact_run, batch.source_digest, batch.config_id) != (
+                out.model,
+                spec.model.artifact_run,
+                b.source,
+                b.config,
+            ):
+                raise ValueError("score provenance mismatch")
 
 
 def lookup(
@@ -492,6 +593,8 @@ def lookup(
         return progress(row, op, path, output_failed=True)
     projection = io.projection(out.analysis, run_id=out.run_id)
     counts = {k: projection["data"][k] for k in ("train", "validation", "audit", "purged")}
+    if record.mode in ("score", "monitor"):
+        counts["score"] = projection["data"]["score"]
     return ExecutionReceipt(
         op,
         row.binding.config,
@@ -603,3 +706,26 @@ def compare_saved(path: Path, run_id: str, against: str, request_id: str) -> Rec
         _accept(path, left, raw, _paired_snapshot(left, raw), request_id, "compare"),
         operation="compare",
     )
+
+
+def _pinned(path: Path, run_id: str) -> tuple[ModelIO, WorkflowSpec, str]:
+    """Grant reload only to a matching fit committed in this operator workspace."""
+    row = current(path, run_id=run_id)
+    io, out = _inventory(path, row)
+    b = row.binding
+    if not out.model or b.runtime != _runtime():
+        raise ValueError("incompatible producer")
+    saved = FrozenInputs.model_validate_json(io.read("inventory.json", b.snapshot))
+    spec = WorkflowSpec.model_validate_json(io.read("config.json", saved.config_bytes))
+    record = io.verified(out.analysis, run_id=run_id)
+    io.verify(out.analysis, run_id=run_id)
+    if not (
+        isinstance(spec.model, FitModel)
+        and spec.model.task == "classification"
+        and spec.digest() == b.config == record.reproduction.config
+        and record.mode == "fit_and_evaluate"
+        and record.reproduction.model == out.model
+        and record.reproduction.input == b.source
+    ):
+        raise ValueError("untrusted model binding")
+    return _ports(path, b.workspace, trusted=out.model), spec, out.model

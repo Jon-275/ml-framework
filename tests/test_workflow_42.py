@@ -108,3 +108,17 @@ def test_invalid_grid() -> None:
     assert first["validation"] == 1008 and first["train"] == 672
     with pytest.raises(ValueError, match="scale"):
         inspect_design(design(1680), source(1680, flat_after=504))
+
+
+def test_forecast_execution(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The CLI and public execution service use the same immutable forecast roster."""
+    from ml_delivery import Workflow
+
+    monkeypatch.chdir(tmp_path)
+    plan = design()
+    Path(plan.data.source).write_bytes(source())
+    run = Workflow.from_draft(plan.model_dump(mode="json"), workspace="work").run(
+        request_id="forecast"
+    )
+    assert run.require_success().details["split_counts"]["audit"] == 504
+    assert run.report_id and run.decision

@@ -103,3 +103,24 @@ def test_score(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mapped: bool) ->
     ):
         with pytest.raises(ValueError):
             score(spec, bad, fit_spec=fit, bundle=bundle, model_digest=digest)
+
+
+def test_batch_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A pinned fit is mandatory. An eight-row scoring run cannot claim performance."""
+    from ml_delivery import Workflow
+
+    root = tmp_path / "example"
+    intake.init_decision(root, rows=1500)
+    monkeypatch.chdir(root)
+    spec, raw = _batch()
+    doc = spec.model_dump(mode="json")
+    Path("batch.csv").write_bytes(raw)
+    model = (
+        Workflow.draft(template="renewal", workspace="work").run(request_id="fit").require_success()
+    )
+    doc["model"]["artifact_run"] = model.require_run_id()
+    result = Workflow.from_draft(doc, workspace="work").run(request_id="score").require_success()
+    assert result.decision and result.decision["verdict"] == "unavailable"
+    assert result.artifact_id == model.artifact_id
+    assert result.details["split_counts"]["score"] == 8
+    assert result.run_id != model.run_id
