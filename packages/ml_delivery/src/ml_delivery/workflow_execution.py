@@ -10,7 +10,7 @@ from hashlib import sha256
 from importlib.metadata import version
 from pathlib import Path
 from time import monotonic
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, Protocol
 from uuid import uuid4
 
 from ml_adapters import control
@@ -23,6 +23,7 @@ from .workflow import BaseRun, ExecutionReceipt, Receipt, Workflow, _payload
 from .workflow_spec import RunSpec, resolve
 
 if TYPE_CHECKING:
+    from ml_contracts.analysis import AnalysisRecord
     from ml_reporting.io import ModelIO
 
 
@@ -123,7 +124,7 @@ def _runtime(*, forecast: bool = False) -> str:
 
 
 def _check(design: RunSpec) -> WorkflowSpec:
-    """Reject capabilities that the fixed renewal path cannot honor."""
+    """Reject unsupported operations before creating execution records."""
     spec = design.spec()
     if spec.execution.schedule is not None:
         raise ValueError("UNSUPPORTED_OPERATION")
@@ -131,7 +132,7 @@ def _check(design: RunSpec) -> WorkflowSpec:
         return spec
     if (
         isinstance(spec.model, FitModel)
-        and spec.model.task == "forecasting"
+        and spec.model.task in ("forecasting", "regression", "clustering")
         and design.readiness == "ready"
     ):
         return spec
@@ -156,15 +157,15 @@ def _inspect(design: RunSpec, payload: bytes) -> FrozenInputs:
     from .intake import inspect_rows
 
     spec = _check(design)
-    if isinstance(spec.model, SavedModel) or spec.model.task == "forecasting":
+    if isinstance(spec.model, SavedModel) or (
+        isinstance(spec.model, FitModel) and spec.model.task != "classification"
+    ):
         if isinstance(spec.model, SavedModel):
             from .workflow_score import inspect_batch
 
             counts = inspect_batch(spec, payload)
         else:
-            from .workflow_forecast import inspect_design
-
-            counts = inspect_design(spec, payload)
+            counts = _family(spec).inspect_design(spec, payload)
         return FrozenInputs(
             config_bytes=sha256(design.canonical).hexdigest(),
             source=sha256(payload).hexdigest(),
@@ -328,10 +329,10 @@ def analyze(data: Prepared, claim: RequestReceipt) -> ExecutionInventory:
         predictions = io.write("predictions.json", data.source)
         panel = io.read("predictions.json", predictions)
         record = rankings(claim.run_id, data.spec, panel, b.runtime)
-    elif data.spec.model.task == "forecasting":
-        from .workflow_forecast import execute, verify_panel
+    elif isinstance(data.spec.model, FitModel) and data.spec.model.task != "classification":
+        tasks = _family(data.spec)
 
-        fitted, scores, record = execute(
+        fitted, scores, record = tasks.execute(
             data.spec,
             data.source,
             run_id=claim.run_id,
@@ -339,12 +340,12 @@ def analyze(data: Prepared, claim: RequestReceipt) -> ExecutionInventory:
             runtime_digest=b.runtime,
         )
         if fitted is None:
-            raise ValueError("missing forecast artifact")
+            raise ValueError("missing fitted artifact")
         model = io.write("bundle.bin", fitted)
         if io.read("bundle.bin", model) != fitted:
             raise ValueError("changed fitted model")
         predictions = io.write("predictions.json", scores)
-        verify_panel(
+        tasks.verify_panel(
             data.spec, data.source, io.read("predictions.json", predictions), data.snapshot.counts
         )
     elif isinstance(data.spec.model, Pair):
@@ -513,13 +514,16 @@ def _verify_inputs(path: Path, row: RequestReceipt, out: Outputs) -> None:
     if b.operation == "compare":
         if panel != source or _paired_snapshot(resolve(config, kind="json"), source) != saved:
             raise ValueError("inconsistent saved pair")
-    elif WorkflowSpec.model_validate_json(config).model.task == "forecasting":
-        from .workflow_forecast import verify_panel
+    elif (
+        isinstance((selected := WorkflowSpec.model_validate_json(config)).model, FitModel)
+        and selected.model.task != "classification"
+    ):
+        tasks = _family(selected)
 
         if not out.model:
             raise ValueError("missing model")
         io.read("bundle.bin", out.model)
-        verify_panel(WorkflowSpec.model_validate_json(config), source, panel, saved.counts)
+        tasks.verify_panel(selected, source, panel, saved.counts)
     elif out.model is None:
         from .workflow_compare import PAIRS, supplied
 
@@ -731,3 +735,36 @@ def _pinned(path: Path, run_id: str) -> tuple[ModelIO, WorkflowSpec, str]:
     ):
         raise ValueError("untrusted model binding")
     return _ports(path, b.workspace, trusted=out.model), spec, out.model
+
+
+class TaskPlan(Protocol):
+    """The fitted families share this closed read, compute and verify interface."""
+
+    def inspect_design(self, spec: WorkflowSpec, source: bytes) -> dict[str, int]:
+        """Return counts from a supported typed design and immutable input."""
+        ...
+
+    def execute(
+        self, spec: WorkflowSpec, source: bytes, *, run_id: str, config_id: str, runtime_digest: str
+    ) -> tuple[bytes | None, bytes, AnalysisRecord]:
+        """Return only a fitted artifact, private paired panel and analysis."""
+        ...
+
+    def verify_panel(
+        self, spec: WorkflowSpec, source: bytes, panel: bytes, counts: dict[str, int]
+    ) -> None:
+        """Reconcile the saved keys and counts without refitting."""
+        ...
+
+
+def _family(spec: WorkflowSpec) -> TaskPlan:
+    """Resolve approved built-ins without exposing arbitrary entry points."""
+    if spec.model.task == "forecasting":
+        from . import workflow_forecast
+
+        return workflow_forecast
+    if spec.model.task in ("regression", "clustering"):
+        from . import workflow_tabular
+
+        return workflow_tabular
+    raise ValueError("unsupported fitted family")

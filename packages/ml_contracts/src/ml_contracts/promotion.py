@@ -645,6 +645,8 @@ def decide(
     ranking = rule.primary == "roc_auc"
     name = "ROC AUC" if ranking else "mean absolute error in USD"
     comparator = "the constant training rate" if ranking else "the supplied operating estimate"
+    if rule.baseline == "training_median":
+        comparator = "the training median"
     if reference_name is not None:
         comparator = reference_name
     floor = rule.minimum_improvement
@@ -657,6 +659,8 @@ def decide(
         if ranking
         else "Repeated months from one business do not add independent units."
     )
+    if rule.baseline == "training_median":
+        limitations = "Repeated dates from the same site do not add independent units."
     if rule.primary == "brier":
         name = "Brier score"
         comparator = "the constant training rate"
