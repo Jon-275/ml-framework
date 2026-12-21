@@ -62,6 +62,27 @@ if "ml_framework" in expected:
         raise AssertionError("Accepted a different assessment")
 if "ml_delivery" in expected:
     import tempfile
+    from ml_delivery import Workflow
+    from ml_delivery.skill_distribution import VERSION, _catalog
+    from ml_delivery.job_providers import reviewed_inventory
+    from ml_adapters.snapshots import ApprovedBatchSource
+    from ml_framework.diagnostics import tail_rate
+    from ml_reporting.text import render_text
+    assert len(_catalog()[VERSION]) == 18
+    assert not reviewed_inventory(())
+    assert tail_rate((1.0,2.0),1.5).above == 1
+    assert callable(render_text) and callable(ApprovedBatchSource)
+    assert Workflow.draft(template="renewal", workspace="dry").preview().config_id
+    assert not pathlib.Path("dry").exists()
+    fixture=pathlib.Path(sys.argv[2])
+    from ml_delivery.workflow_spec import resolve
+    profile=resolve(fixture.read_bytes())
+    if importlib.util.find_spec("statsforecast") is None:
+        assert profile.readiness == "missing", profile.readiness
+    else:
+        assert profile.readiness == "ready", profile.readiness
+        from ml_framework.forecast_models import TrailingMean
+        assert callable(TrailingMean)
     from contextlib import closing
     from ml_delivery import assessment as audit
     from ml_contracts.sqlite import connect_sqlite
@@ -108,8 +129,25 @@ def wheel_extra(package: str, profile: str) -> str:
     return ""
 
 
+def profiles(folder: Path) -> dict[str, tuple[str, ...]]:
+    """Check project membership, common version and distribution names before building."""
+    found = {p.parent.name: p for p in folder.glob("*/pyproject.toml")}
+    if set(found) != set(WORKFLOW_PACKAGES):
+        raise ValueError("unexpected package membership")
+    versions = set()
+    for package, manifest in found.items():
+        project = tomllib.loads(manifest.read_text())["project"]
+        if project["name"].replace("-", "_") != package:
+            raise ValueError("package name changed")
+        versions.add(project["version"])
+    if len(versions) != 1:
+        raise ValueError("mixed project versions")
+    return WORKFLOW_PROFILES.copy()
+
+
 def verify(folder: Path) -> None:
     """Exercise direct and rebuilt wheels without resolving ML packages from an index."""
+    checked = profiles(ROOT / "packages")
     direct, rebuilt = folder / "direct", folder / "rebuilt"
     versions = {
         name: tomllib.loads((ROOT / "packages" / name / "pyproject.toml").read_text())["project"][
@@ -142,7 +180,7 @@ def verify(folder: Path) -> None:
         for filename in expected:
             if (direct / filename).read_bytes() != (build / filename).read_bytes():
                 raise ValueError("Rebuilt wheel differs")
-        for profile, members in CHECKOUT_PROFILES.items():
+        for profile, members in checked.items():
             venv = folder / f"{build.name}-{profile}"
             run("uv", "venv", "--python", sys.executable, venv, cwd=folder)
             binary = venv / "bin"
@@ -164,7 +202,15 @@ def verify(folder: Path) -> None:
             )
             run("uv", "pip", "check", "--python", binary / "python", cwd=folder)
             record = json.loads(
-                run(binary / "python", "-I", "-c", PROBE, json.dumps(packages), cwd=folder)
+                run(
+                    binary / "python",
+                    "-I",
+                    "-c",
+                    PROBE,
+                    json.dumps(packages),
+                    ROOT / "tests/fixtures/workflow/forecast.yaml",
+                    cwd=folder,
+                )
             )
             installed = {name.lower().replace("_", "-") for name in record["inventory"]}
             if (
