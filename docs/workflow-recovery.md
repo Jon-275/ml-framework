@@ -10,6 +10,7 @@ In the original installation, use the absolute workspace path as a Python
 
 ```python
 from ml_delivery.workflow_restore import checkpoint
+
 key, digest = checkpoint(workspace)
 ```
 
@@ -28,6 +29,7 @@ outside the restored workspace.
 
 ```python
 from ml_delivery.workflow_restore import authorize_restore
+
 authorize_restore(workspace, expected_key=key, expected_digest=digest, authority=approval)
 ```
 
