@@ -128,7 +128,7 @@ def _check(design: RunSpec) -> WorkflowSpec:
         design.readiness == "ready"
         and isinstance(spec.model, FitModel)
         and spec.model.task == "classification"
-        and spec.tuning.mode == "fixed"
+        and spec.tuning.mode in ("fixed", "grid")
         and spec.calibration.mode == "none"
         and spec.explanation.method == "none"
         and spec.execution.schedule is None

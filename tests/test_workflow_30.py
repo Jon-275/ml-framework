@@ -95,3 +95,30 @@ def test_c09(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(IncompleteSearch) as error:
         fit_bundle(spec, source)
     assert json.loads(error.value.ledger)["attempts"][-1]["status"] == "timed_out"
+
+
+def test_search_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run nine development fits from the public API and verify the committed procedure."""
+    from ml_delivery import Workflow
+
+    project = tmp_path / "example"
+    intake.init_decision(project, rows=1500)
+    monkeypatch.chdir(project)
+    doc = json.loads(DRAFT.read_bytes())
+    doc["tuning"] = dict(
+        mode="grid",
+        space={"C": [0.1, 1.0, 10.0]},
+        folds=3,
+        strategy="forward",
+        objective="roc_auc",
+        aggregation="equal_fold_mean",
+        blocks="equal_expanding",
+        seed=42,
+        trials=3,
+        timeout_seconds=90,
+        tie="first_declared",
+        stop="complete_or_block",
+    )
+    trial = Workflow.from_draft(doc, workspace="work").run(request_id="tuned").require_success()
+    assert trial.report_id and trial.details["split_counts"]["validation"] == 300
+    assert "0.1" in trial.report().markdown
