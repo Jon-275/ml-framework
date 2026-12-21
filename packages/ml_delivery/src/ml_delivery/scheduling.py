@@ -57,7 +57,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from importlib.metadata import EntryPoint, entry_points
 from pathlib import Path
-from typing import Annotated, Literal, Self, TypedDict
+from typing import TYPE_CHECKING, Annotated, Literal, Self, TypedDict
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -112,6 +112,9 @@ from .schedule_calendar import first_due as first_due
 from .schedule_calendar import next_due as next_due
 from .schedule_calendar import occurrence_id as occurrence_id
 from .tabular_runner import run_tabular
+
+if TYPE_CHECKING:
+    from .workflow import Session
 
 logger = logging.getLogger(__name__)
 
@@ -1761,3 +1764,10 @@ class Scheduler:
                 message=str(outcome["reason"]),
             )
         return None
+
+
+def dispatch_workflow(session: Session, *, now: datetime | None = None) -> None:
+    """Queue permitted daily workflow occurrences without running the legacy scheduler."""
+    from .workflow_schedule import tick
+
+    tick(session, now=now)

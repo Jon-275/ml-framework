@@ -327,7 +327,9 @@ def bind_request(
         if owner is not None or lease_until is not None:
             raise ValueError("submission cannot claim work")
     with _write(root, create=True) as db:
-        if _command(db, binding.workspace, binding.request_id):
+        if _reserved(db, binding.workspace, binding.request_id) or _command(
+            db, binding.workspace, binding.request_id
+        ):
             raise RequestConflict("ID belongs to a control operation")
         history = _history(db, binding.workspace, request_id=binding.request_id)
         if history:
@@ -343,21 +345,32 @@ def bind_request(
             return original
         if binding.operation != "submit" and (owner is None or lease_until is None):
             raise ValueError("foreground execution requires a claim")
-        now = _now()
-        receipt = RequestReceipt(
-            binding=binding,
-            job_id="j-" + uuid4().hex,
-            created_at=now,
-            updated_at=now,
-            state="queued",
-        )
-        if owner is not None and lease_until is not None:
-            receipt = _running(receipt, owner, lease_until)
-        db.execute(
-            "INSERT INTO workflow_requests(workspace,request_id,job_id) VALUES(?,?,?)",
-            (binding.workspace, binding.request_id, receipt.job_id),
-        )
-        return _append(db, receipt, authorize)
+        return _insert(db, binding, authorize, owner, lease_until)
+
+
+def _insert(
+    db: sqlite3.Connection,
+    binding: RequestBinding,
+    authorize: Authorize,
+    owner: str | None = None,
+    lease_until: datetime | None = None,
+) -> RequestReceipt:
+    """Insert a new request inside an existing authorized transaction."""
+    now = _now()
+    receipt = RequestReceipt(
+        binding=binding,
+        job_id="j-" + uuid4().hex,
+        created_at=now,
+        updated_at=now,
+        state="queued",
+    )
+    if owner is not None and lease_until is not None:
+        receipt = _running(receipt, owner, lease_until)
+    db.execute(
+        "INSERT INTO workflow_requests(workspace,request_id,job_id) VALUES(?,?,?)",
+        (binding.workspace, binding.request_id, receipt.job_id),
+    )
+    return _append(db, receipt, authorize)
 
 
 def request_status(
@@ -507,6 +520,8 @@ def change_job(
     ):
         raise ValueError("invalid control request")
     with _write(root, create=False) as db:
+        if _reserved(db, workspace, name):
+            raise RequestConflict("ID belongs to a schedule operation")
         prior = _command(db, workspace, name)
         if prior and (operation, target) != prior[:2] or _history(db, workspace, request_id=name):
             raise RequestConflict("changed control request")
@@ -614,3 +629,18 @@ def pending(root: Path, workspace: str, *, authorize: Authorize) -> tuple[Reques
                     _allow(row.binding, authorize)
                     pending_rows.append(row)
             return tuple(pending_rows)
+
+
+def _reserved(db: sqlite3.Connection, workspace: str, name: str) -> bool:
+    """Share request IDs with explicit schedule controls without upgrading older ledgers."""
+    if not db.execute(
+        "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='workflow_series'"
+    ).fetchone():
+        return False
+    return (
+        db.execute(
+            "SELECT 1 FROM workflow_series WHERE workspace=? AND (start=? OR stop=?)",
+            (workspace, name, name),
+        ).fetchone()
+        is not None
+    )
