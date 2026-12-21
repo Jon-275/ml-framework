@@ -102,3 +102,11 @@ def test_jupyter(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(CellExecutionError, match="Project changed"):
         NotebookClient(switched, kernel_name="test-workflow", timeout=60).execute(cwd=str(project))
     assert not (alternate / "revised.yaml").exists()
+    # Keep the same cwd inode while replacing the original pathname.
+    renamed = read_notebook(START.read_text(), 4)
+    renamed.cells[-1].source = (
+        "project.rename('../moved')\nproject.mkdir()\n" + renamed.cells[-1].source
+    )
+    with pytest.raises(CellExecutionError, match="Project changed"):
+        NotebookClient(renamed, kernel_name="test-workflow", timeout=60).execute(cwd=str(project))
+    assert not list(project.iterdir())
