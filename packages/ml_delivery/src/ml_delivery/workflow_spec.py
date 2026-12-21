@@ -220,7 +220,8 @@ def _seal(data: dict[str, Any], raw: bytes, source: Source, locations: Locations
     spec = load_contract("workflow", json.dumps(data, allow_nan=False))
     if not isinstance(spec, WorkflowSpec):
         raise ValueError("unexpected contract")
-    document = spec.model_dump(mode="json", exclude_unset=True)
+    # Match optional profile fields by value. Authorship stays in provenance.
+    document = spec.model_dump(mode="json", exclude_defaults=True)
     document["execution"].update(threads=1, concurrency=1)
     document["output"]["include_row_scores"] = False
     canonical = json.dumps(

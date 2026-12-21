@@ -145,3 +145,26 @@ def test_unicode_round_trip() -> None:
     parsed = resolve(data)
     assert resolve(parsed.canonical, kind="json").canonical == parsed.canonical
     assert resolve(json.dumps(data).encode(), kind="json").config_id == parsed.config_id
+
+
+def test_contract_dump_replay(tmp_path: Path) -> None:
+    """A typed round trip cannot invent changes or break a previously accepted export."""
+    from ml_contracts import load_contract
+    from ml_delivery import Workflow
+    from ml_delivery.workflow_spec import resolve
+
+    raw = DRAFT.read_bytes()
+    materialized = load_contract("workflow", raw).model_dump_json().encode()
+    first = resolve(raw, kind="json")
+    second = resolve(materialized, kind="json")
+    assert first.config_id == second.config_id and first.canonical == second.canonical
+    prior = tmp_path / "prior.json"
+    prior.write_bytes(raw)
+    copy = tmp_path / "copy.json"
+    copy.write_bytes(materialized)
+    draft = Workflow.load(str(prior), workspace="unused")
+    target = str(tmp_path / "output.yaml")
+    saved = draft.export(target, request_id="draft1")
+    restored = Workflow.load(str(copy), workspace="unused")
+    assert restored.preview(against=prior.name).details["changes"] == []
+    assert restored.export(target, request_id="draft1") == saved
