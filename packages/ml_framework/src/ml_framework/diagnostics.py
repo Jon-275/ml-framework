@@ -214,3 +214,29 @@ def explain(contract: ModelContract, model: Any, row: pd.DataFrame) -> Explanati
         return Explanation(intercept, terms, prediction)
     except _DIAGNOSTIC_ERRORS:
         return Withheld("calculation_failed")
+
+
+@dataclass(frozen=True)
+class TailRate:
+    """Observed fraction outside a declared absolute tolerance, without a verdict."""
+
+    threshold: float
+    rows: int
+    above: int
+    rate: float | None
+    reason: Literal["empty_panel"] | None
+
+
+def tail_rate(residuals: tuple[float, ...], threshold: float) -> TailRate:
+    """Count strict exceedances in the supplied residuals' original units."""
+    if isinstance(threshold, bool) or not math.isfinite(threshold) or threshold < 0:
+        raise ValueError("require a finite, nonnegative absolute tolerance")
+    n = len(residuals)
+    if not n:
+        return TailRate(threshold, 0, 0, None, "empty_panel")
+    above = 0
+    for error in residuals:
+        if isinstance(error, bool) or not math.isfinite(error):
+            raise ValueError("require finite residuals")
+        above += int(abs(error) > threshold)
+    return TailRate(threshold, n, above, above / n, None)
