@@ -8,10 +8,11 @@ import re
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from datetime import datetime, timedelta
 from decimal import Decimal, localcontext
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import pandas as pd
 from ml_adapters.batch_snapshots import stage_snapshot
@@ -29,9 +30,21 @@ from ml_contracts.base import ContractBase
 from ml_contracts.csv_format import CSVValidationError, format_csv, parse_cell, parse_csv
 from ml_contracts.features import FeatureSpec
 from ml_contracts.intake import DecisionSpec, FieldMapping, OperationsSpec, OutputSpec
-from ml_framework.data import keys, normalize, row_key, scalar, split_dataset
+from ml_contracts.workflow import Partition, WorkflowSpec
+from ml_framework.coverage import MIN_SUPPORT, training_coverage
+from ml_framework.data import (
+    DatasetSplit,
+    keys,
+    normalize,
+    row_key,
+    scalar,
+    scoring_spec,
+    split_dataset,
+)
 from ml_framework.outputs import prediction_digest
+from ml_framework.promotion_evidence import entity_keys
 from ml_framework.reconciliation import BatchSource, Expectations, SourceDeclaration
+from pydantic import JsonValue
 
 from .intake_example import init_decision
 
@@ -45,6 +58,8 @@ __all__ = [
     "freeze_batches",
     "freeze_data",
     "inspect_data",
+    "inspect_rows",
+    "Inspection",
     "export_scores",
 ]
 
@@ -172,6 +187,8 @@ class _Inspected:
     report: dict[str, Any]
     frame: pd.DataFrame
     timing_digest: str
+    row_numbers: tuple[int, ...] = ()
+    split: DatasetSplit | None = None
 
     def read(self, spec: DatasetSpec) -> pd.DataFrame:
         """Expose the exact rows checked by this inspection."""
@@ -186,7 +203,14 @@ def _issue_counts(issues: list[dict[str, object]]) -> dict[str, int]:
 
 
 def _inspect(source: Path, m: FieldMapping) -> _Inspected:
-    """Accumulate row-level issues without returning cell contents."""
+    """Keep file access in the legacy path adapter."""
+    return _inspect_payload(source.read_bytes(), m)
+
+
+def _inspect_payload(
+    payload: bytes, m: FieldMapping, *, workflow: Partition | None = None
+) -> _Inspected:
+    """Check the same CSV controls for both routes. Workflow preview never returns labels."""
     spec = m.dataset
     columns = {c.name: c for c in spec.columns}
     rules = {c.name: FeatureSpec(name=c.name, dtype=c.dtype) for c in spec.columns}
@@ -202,7 +226,7 @@ def _inspect(source: Path, m: FieldMapping) -> _Inspected:
         issues.append({"row": row, "field": field, "code": code, "action": action})
 
     try:
-        table = parse_csv(source.read_bytes(), columns=sorted(required))
+        table = parse_csv(payload, columns=sorted(required))
     except CSVValidationError as err:
         for problem in err.issues:
             issue(
@@ -225,6 +249,7 @@ def _inspect(source: Path, m: FieldMapping) -> _Inspected:
             "",
         )
     seen: dict[str, int] = {}
+    ambiguous: set[int] = set()
     rows = []
     timing = []
     maturities: dict[str, tuple[int, datetime]] = {}
@@ -252,12 +277,19 @@ def _inspect(source: Path, m: FieldMapping) -> _Inspected:
                     ):
                         raise ValueError
                     if (
-                        f.column in spec.primary_key
+                        (
+                            f.column in spec.primary_key
+                            or (workflow and f.column in spec.entity_columns)
+                        )
                         and isinstance(typed, str)
                         and not typed.strip()
                     ):
                         raise ValueError
-                    record[f.column] = typed
+                    if workflow is not None and f.column == spec.target:
+                        if typed not in (0, 1):
+                            raise ValueError
+                    else:
+                        record[f.column] = typed
                 if f.column in totals:
                     if value is None:
                         raise ValueError
@@ -270,6 +302,15 @@ def _inspect(source: Path, m: FieldMapping) -> _Inspected:
             key = row_key(tuple(record[k] for k in spec.primary_key))
             first = seen.setdefault(key, n)
             if first != n:
+                if workflow is not None and first not in ambiguous:
+                    # A duplicated key has no privileged first occurrence.
+                    ambiguous.add(first)
+                    issue(
+                        first,
+                        ",".join(spec.primary_key),
+                        "duplicate_key",
+                        "Reconcile the full key with the owner.",
+                    )
                 issue(
                     n,
                     ",".join(spec.primary_key),
@@ -322,18 +363,20 @@ def _inspect(source: Path, m: FieldMapping) -> _Inspected:
                 raise ValueError("missing label maturity")
             maturities[key] = (n, mature)
             rows.append(record)
-            timing.append(row_key(tuple(raw[k] for k in sorted(required))))
+            if workflow is None:
+                timing.append(row_key(tuple(raw[k] for k in sorted(required))))
     if len(table) != m.expected_rows:
         issue(0, "expected_rows", "count_mismatch", "Reconcile the file with the owner count.")
     for c in m.controls:
         if totals[c.column] != Decimal(c.expected):
             issue(0, c.column, "total_mismatch", "Reconcile with the independent control total.")
     frame = pd.DataFrame(rows, dtype=object)
-    eligible = len(rows)
+    eligible = len(table) - len({item["row"] for item in issues if item["row"]})
+    parts = None
     # Never derive a split on a filtered subset. Wait for a complete file.
     if not issues and spec.split.strategy == "temporal" and spec.time_column:
         try:
-            parts = split_dataset(frame, spec)
+            parts = split_dataset(frame, spec if workflow is None else scoring_spec(spec))
         except ValueError:
             issue(0, "split", "invalid_split", "Check split fractions, horizon and distinct dates.")
         else:
@@ -344,7 +387,8 @@ def _inspect(source: Path, m: FieldMapping) -> _Inspected:
                 boundary = following[spec.time_column].min().to_pydatetime()
                 for source_key in keys(part, spec):
                     source_row, known = maturities[source_key]
-                    if known > boundary:
+                    gap = workflow.gap_hours if workflow is not None else 0
+                    if (boundary - known) // timedelta(hours=1) < gap:
                         eligible -= 1
                         issue(
                             source_row,
@@ -365,6 +409,178 @@ def _inspect(source: Path, m: FieldMapping) -> _Inspected:
         report,
         frame,
         canonical_digest([entry for entry in sorted(timing)]),
+        tuple(table.row_numbers),
+        parts,
+    )
+
+
+@dataclass(frozen=True)
+class RowDisposition:
+    """Private ordinal within the data records and its original CSV record number."""
+
+    ordinal: int
+    row: int
+    status: Literal["accepted", "invalid", "excluded"]
+    reasons: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Inspection:
+    """Keep source ordinals and the revision watermark outside public report details."""
+
+    data_valid: bool
+    limitations: tuple[str, ...]
+    ordinals: tuple[RowDisposition, ...] = dataclass_field(repr=False)
+    watermark: str | None = dataclass_field(repr=False)
+    _details: bytes = dataclass_field(repr=False)
+
+    @property
+    def details(self) -> dict[str, JsonValue]:
+        """Return a new JSON projection on each read, without keys, values or outcomes."""
+        result: dict[str, JsonValue] = json.loads(self._details)
+        return result
+
+
+def _training_summary(split: DatasetSplit, mapping: FieldMapping, minimum: int) -> dict[str, Any]:
+    """Expose only supported training coverage, never raw features, keys or labels."""
+    train = split.train
+    dataset = mapping.dataset
+    identities = entity_keys(train, dataset.entity_columns)
+    if not identities:
+        raise ValueError("missing training entities")
+    floor = max(MIN_SUPPORT, minimum)
+    result: dict[str, Any] = {
+        "partition": "train",
+        "rows": len(train),
+        "support_floor": floor,
+        "coverage": None,
+        "features": None,
+    }
+    if len(set(identities)) < floor:
+        result["withheld"] = "low_training_support"
+        return result
+    result["features"] = [
+        {"field": f"data.fields[{i}]", "constant": train[f.column].nunique() == 1}
+        for i, f in enumerate(mapping.fields)
+        if f.column in dataset.features
+    ]
+    months = training_coverage(train, dataset, identities, group_by=None)["months"]
+    if months["status"] == "shown" and any(c["support"] < floor for c in months["cells"]):
+        months = {"status": "withheld", "reason": "low_support"}
+    result["coverage"] = months
+    return result
+
+
+def inspect_rows(payload: bytes, spec: WorkflowSpec) -> Inspection:
+    """Inspect authorized renewal bytes without opening files, fitting or freezing data.
+
+    Invalid data returns a report. An unsupported design raises ValueError. The
+    provisional watermark binds one complete source and cannot advance a stream.
+    """
+    from .workflow_expansion import expand
+
+    if not isinstance(payload, bytes):
+        raise ValueError("provide the approved CSV bytes")
+    mapping = expand(spec).mapping
+    if not isinstance(spec.split, Partition):
+        raise ValueError("expected renewal partitions")
+    inspected = _inspect_payload(payload, mapping, workflow=spec.split)
+    report = inspected.report
+    problems = report["issues"]
+    total = report["input_rows"]
+    counts = report["issue_counts"]
+    reasons: dict[int, set[str]] = {}
+    actions: dict[str, str] = {}
+    for item in problems:
+        code = item["code"]
+        if code == "CSV_TOO_MANY_ISSUES":
+            continue
+        if item["row"]:
+            reasons.setdefault(item["row"], set()).add(code)
+        actions.setdefault(code, item["action"])
+    ordinals = tuple(
+        RowDisposition(
+            index,
+            row,
+            "invalid" if row in reasons else "accepted",
+            tuple(sorted(reasons.get(row, set()))),
+        )
+        for index, row in enumerate(inspected.row_numbers, start=1)
+    )
+    rejected = sum(row.status == "invalid" for row in ordinals)
+    accepted = len(ordinals) - rejected
+    covered = total is not None and total == len(ordinals) == len(set(inspected.row_numbers))
+    if total is not None and not covered:
+        raise ValueError("incomplete ordinal coverage")
+    limitations: list[str] = []
+    if not covered:
+        limitations.append("UNAVAILABLE_ROW_COVERAGE")
+    if not mapping.controls:
+        limitations.append("ROW_COUNT_ONLY")
+    watermark = None
+    profile = None
+    partitions = None
+    if not problems and covered:
+        split = inspected.split
+        if split is None:
+            raise ValueError("missing provisional split")
+        partitions = {
+            "train": len(split.train),
+            "validation": len(split.validation),
+            "audit": len(split.test),
+        }
+        partitions["purged"] = accepted - sum(partitions.values())
+        if partitions["purged"] < 0:
+            raise ValueError("partition counts exceed accepted records")
+        profile = _training_summary(split, mapping, spec.output.min_cell)
+        if profile.get("withheld") or profile["coverage"]["status"] == "withheld":
+            limitations.append("TRAINING_COVERAGE_WITHHELD")
+        watermark = canonical_digest(
+            {
+                "mapping": mapping.digest(),
+                "payload": hashlib.sha256(payload).hexdigest(),
+                "split": split.digest,
+                "gap_hours": spec.split.gap_hours,
+                "rows": accepted,
+            }
+        )
+    controls = {c.column for c in mapping.controls}
+    incomplete = any(
+        item["code"] == "invalid_value" and item["field"] in controls for item in problems
+    )
+    details = {
+        "total": total,
+        "accepted": accepted if covered else None,
+        "rejected": rejected if covered else None,
+        "excluded": 0 if covered else None,
+        "field_mappings": [
+            {"field": f"data.fields[{i}]", "role": f.role, "type": f.dtype}
+            for i, f in enumerate(spec.data.fields)
+        ],
+        "exclusions": counts,
+        "reconciliation": {
+            "ordinal_coverage": covered,
+            "expected_rows": mapping.expected_rows,
+            "count_matches": total == mapping.expected_rows if covered else None,
+            "controls": len(mapping.controls),
+            "totals_match": "total_mismatch" not in counts
+            if covered and mapping.controls and not incomplete
+            else None,
+        },
+        "training_profile": profile,
+        "split_counts": partitions,
+        "issues": [
+            {"code": code, "count": count, "action": actions[code]}
+            for code, count in counts.items()
+        ],
+        "omitted_issues": report["omitted_issues"],
+    }
+    return Inspection(
+        watermark is not None,
+        tuple(limitations),
+        ordinals,
+        watermark,
+        json.dumps(details, sort_keys=True, allow_nan=False).encode(),
     )
 
 

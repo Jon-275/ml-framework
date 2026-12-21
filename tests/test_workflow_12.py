@@ -11,7 +11,7 @@ import pytest
 from ml_contracts import DatasetSpec
 from ml_contracts.workflow import WorkflowSpec
 from ml_delivery import intake
-from ml_framework.data import DatasetSplit
+from ml_framework.data import DatasetSplit, split_dataset
 
 DRAFT = Path(__file__).parent / "fixtures/workflow/renewal.json"
 
@@ -77,7 +77,7 @@ def test_provisional_split_and_disclosure(tmp_path: Path, monkeypatch: pytest.Mo
     from ml_delivery.intake import inspect_rows
 
     payload, spec = _source(tmp_path, 1500)
-    original = intake.split_dataset
+    original = split_dataset
 
     def guarded(frame: pd.DataFrame, dataset: DatasetSpec) -> DatasetSplit:
         assert dataset.target is None and "renewed" not in frame.columns
@@ -161,3 +161,37 @@ def test_overlap_and_maturity(tmp_path: Path) -> None:
         "train_label_too_late": 1,
         "validation_label_too_late": 1,
     }
+
+
+def test_failed_control_and_small_population(tmp_path: Path) -> None:
+    """Never claim a reconciled sum when a contributing cell could not be parsed."""
+    from ml_delivery.intake import inspect_rows
+
+    payload, spec = _source(tmp_path, 10)
+    valid = inspect_rows(payload, spec)
+    profile = valid.details["training_profile"]
+    assert isinstance(profile, dict) and profile["coverage"] is profile["features"] is None
+    assert valid.limitations == ("TRAINING_COVERAGE_WITHHELD",)
+    rows = list(csv.reader(payload.decode().splitlines()))
+    partial = sum(int(row[2]) for row in rows[2:])
+    rows[1][2] = "private"
+    result = inspect_rows(
+        _bytes(rows), _change(spec, totals=[{"column": "usage", "expected": str(partial)}])
+    )
+    reconcile = result.details["reconciliation"]
+    assert not result.data_valid and "private" not in json.dumps(result.details)
+    assert isinstance(reconcile, dict) and reconcile["totals_match"] is None
+
+
+def test_no_file_access(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The source alias is metadata. No code should open it or create a directory."""
+    from ml_delivery.intake import inspect_rows
+
+    payload, spec = _source(tmp_path, 10)
+
+    def denied(*args: object, **kwargs: object) -> None:
+        raise AssertionError("unexpected file access")
+
+    monkeypatch.setattr(Path, "open", denied)
+    monkeypatch.setattr(Path, "mkdir", denied)
+    assert inspect_rows(payload, spec).data_valid
