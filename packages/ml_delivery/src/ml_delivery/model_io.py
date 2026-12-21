@@ -240,6 +240,13 @@ def _check_panel(data: bytes, expected_counts: dict[str, int]) -> None:
     """Ensure every retained key carries both scores and only validation carries outcomes."""
     try:
         panel = json.loads(data, object_pairs_hook=_unique)
+        if "score" in expected_counts and "input_shift" in panel:
+            from ml_contracts.scoring import batch_counts
+            from ml_framework.monitoring import Signals
+
+            if batch_counts(Signals.model_validate_json(data).rows) != expected_counts:
+                raise ValueError
+            return
         if "score" in expected_counts:
             batch = ScoredBatch.model_validate_json(data)
             if batch.counts != expected_counts:

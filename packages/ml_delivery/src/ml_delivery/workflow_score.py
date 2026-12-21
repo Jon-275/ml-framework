@@ -21,7 +21,7 @@ from .workflow_expansion import expand
 
 def _batch(spec: WorkflowSpec, source: bytes) -> pd.DataFrame:
     """Check the frozen mapping, every key and each observation's availability cutoff."""
-    if spec.mode != "score" or not isinstance(spec.model, SavedModel):
+    if spec.mode not in ("score", "monitor") or not isinstance(spec.model, SavedModel):
         raise ValueError("expected a score batch")
     data = spec.data
     if not any(f.role == "feature" for f in data.fields):
@@ -68,6 +68,8 @@ def _batch(spec: WorkflowSpec, source: bytes) -> pd.DataFrame:
 
 def inspect_batch(spec: WorkflowSpec, source: bytes) -> dict[str, int]:
     """Inspect approved inputs without opening any model or requiring labels."""
+    if spec.mode != "score":
+        raise ValueError("expected score mode")
     return batch_counts(len(_batch(spec, source)))
 
 
@@ -84,7 +86,8 @@ def score(
     spec = WorkflowSpec.model_validate_json(spec.model_dump_json())
     fit_spec = WorkflowSpec.model_validate_json(fit_spec.model_dump_json())
     if (
-        not isinstance(spec.model, SavedModel)
+        spec.mode != "score"
+        or not isinstance(spec.model, SavedModel)
         or not isinstance(fit_spec.model, FitModel)
         or spec.model.task != fit_spec.model.task
         or len(bundle) <= 64

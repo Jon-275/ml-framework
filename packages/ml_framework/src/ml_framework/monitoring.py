@@ -1,13 +1,24 @@
 """Offline score drift and binary outcome diagnostics. No release authority."""
 
+from bisect import bisect_right
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from math import fsum
 from statistics import fmean
-from typing import Annotated
+from typing import Annotated, Self
 
-from ml_contracts.base import Contract, NonEmpty
-from pydantic import ConfigDict, Field, validate_call
+from ml_contracts.base import (
+    Contract,
+    ContractBase,
+    Digest,
+    NonEmpty,
+    PositiveInt,
+    Task,
+    canonical_digest,
+)
+from ml_contracts.workflow import Monitor
+from pydantic import ConfigDict, Field, model_validator, validate_call
 
 from .history import Time
 
@@ -224,4 +235,185 @@ def monitor(
         / 2,
         brier=summary.brier,
         bands=bands,
+    )
+
+
+class WindowPoint(ContractBase):
+    """A keyed, already-scored observation with optional mature outcome evidence."""
+
+    key: NonEmpty
+    unit: NonEmpty
+    at: Time
+    feature: float
+    prediction: float
+    mature: Time
+    actual: float | None = None
+    available: Time | None = None
+    lead: PositiveInt | None = None
+
+
+class Signals(ContractBase):
+    """Aggregate, revision-specific drift and outcome evidence under a frozen policy."""
+
+    plan: Monitor
+    task: Task
+    population: NonEmpty
+    model_digest: Digest
+    config_id: Digest
+    source_digest: Digest
+    reference: Digest
+    observations: Digest
+    rows: PositiveInt
+    units: PositiveInt
+    input_shift: Annotated[float, Field(ge=0, le=1)]
+    score_shift: Annotated[float, Field(ge=0, le=1)]
+    immature: Annotated[int, Field(ge=0)]
+    missing: Annotated[int, Field(ge=0)]
+    loss: Annotated[float, Field(ge=0)] | None
+    lead_errors: tuple[tuple[int, float], ...] = ()
+
+    @model_validator(mode="after")
+    def support(self) -> Self:
+        """Do not accept an outcome statistic unless complete support was recorded."""
+        if (
+            self.units > self.rows
+            or self.immature + self.missing > self.rows
+            or (self.loss is not None) != (self.eligible() and self.task != "clustering")
+            or bool(self.lead_errors) != (self.task == "forecasting" and self.loss is not None)
+        ):
+            raise ValueError("inconsistent monitoring support")
+        return self
+
+    def stream(self) -> str:
+        """Bind the reference, population and fixed policy separately from dated windows."""
+        fixed = self.plan.model_dump(
+            mode="json", exclude={"score_run", "observe_start", "observe_end", "as_of"}
+        )
+        return canonical_digest(
+            {
+                "reference": self.reference,
+                "task": self.task,
+                "population": self.population,
+                "model": self.model_digest,
+                "policy": fixed,
+                "slice": "all",
+            }
+        )
+
+    def eligible(self) -> bool:
+        """Withhold small windows and unsupported recoveries."""
+        return self.units >= self.plan.min_units and not (self.immature or self.missing)
+
+
+def _variation(before: list[float], after: list[float], edges: tuple[float, ...] | None) -> float:
+    """Compute total variation with right-open numeric bins or aligned cluster identities."""
+    left = Counter(bisect_right(edges, v) if edges else v for v in before)
+    right = Counter(bisect_right(edges, v) if edges else v for v in after)
+    return (
+        fsum(abs(left[i] / len(before) - right[i] / len(after)) for i in left.keys() | right.keys())
+        / 2
+    )
+
+
+def compare_windows(
+    reference: tuple[WindowPoint, ...],
+    current: tuple[WindowPoint, ...],
+    plan: Monitor,
+    *,
+    task: Task,
+    model_digest: str,
+    population: str,
+    config_id: str | None = None,
+    source_digest: str | None = None,
+) -> Signals:
+    """Compare complete historical and current rosters without training or claim effects.
+
+    Forecast keys include origin and lead. Cluster IDs must already be aligned to
+    the frozen reference model. An incomplete label roster never produces a loss.
+    """
+    plan = Monitor.model_validate(plan)
+    if not plan.input_edges or not plan.score_edges:
+        raise ValueError("require frozen bins")
+    for rows, start, end in (
+        (reference, plan.reference_start, plan.reference_end),
+        (current, plan.observe_start, plan.observe_end),
+    ):
+        if not rows or len({r.key for r in rows}) != len(rows):
+            raise ValueError("empty or duplicate window keys")
+        for r in rows:
+            WindowPoint.model_validate(r)
+            if not start <= r.at < end or r.mature <= r.at or (r.available and r.available <= r.at):
+                raise ValueError("invalid window timing")
+            if task == "classification" and (
+                not 0 <= r.prediction <= 1 or r.actual not in (None, 0, 1)
+            ):
+                raise ValueError("invalid binary observation")
+            if task == "clustering" and (not r.prediction.is_integer() or r.actual is not None):
+                raise ValueError("require aligned clusters without labels")
+            if task == "forecasting" and r.lead is None:
+                raise ValueError("missing forecast lead")
+    if task == "forecasting" and {(r.unit, r.lead) for r in reference} != {
+        (r.unit, r.lead) for r in current
+    }:
+        raise ValueError("forecast roster changed")
+    if len({r.unit for r in reference}) < plan.min_units:
+        raise ValueError("insufficient reference")
+    units = len({r.unit for r in current})
+    immature = missing = 0
+    errors: dict[int, list[float]] = {}
+    if task != "clustering":
+        for r in current:
+            if r.mature > plan.as_of:
+                immature += 1
+            elif r.actual is None or not r.available or r.available > plan.as_of:
+                missing += 1
+            else:
+                delta = abs(r.prediction - r.actual)
+                errors.setdefault(r.lead or 0, []).append(
+                    delta**2 if task == "classification" else delta
+                )
+    loss = None
+    leads: tuple[tuple[int, float], ...] = ()
+    if errors and not immature and not missing and units >= plan.min_units:
+        loss = fmean(value for group in errors.values() for value in group)
+        if task == "forecasting":
+            leads = tuple((h, fmean(errors[h])) for h in sorted(errors))
+
+    def identity(rows: tuple[WindowPoint, ...]) -> str:
+        """Bind complete as-of inputs independently of file ordering."""
+        return canonical_digest(
+            [
+                (
+                    r
+                    if r.available and max(r.mature, r.available) <= plan.as_of
+                    else r.model_copy(update={"actual": None, "available": None})
+                ).digest()
+                for r in sorted(rows, key=lambda x: x.key)
+            ]
+        )
+
+    observed = identity(current)
+    return Signals(
+        plan=plan,
+        task=task,
+        population=population,
+        model_digest=model_digest,
+        config_id=config_id or plan.digest(),
+        source_digest=source_digest or observed,
+        reference=identity(reference),
+        observations=observed,
+        units=units,
+        rows=len(current),
+        input_shift=_variation(
+            [r.feature for r in reference], [r.feature for r in current], plan.input_edges
+        ),
+        score_shift=_variation(
+            [r.prediction for r in reference],
+            [r.prediction for r in current],
+            None if task == "clustering" else plan.score_edges,
+        ),
+        loss=loss,
+        lead_errors=leads,
+        immature=immature,
+        missing=missing,
     )

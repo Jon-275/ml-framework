@@ -15,7 +15,10 @@ import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC
-from typing import Annotated, Literal, Self
+from typing import TYPE_CHECKING, Annotated, Literal, Self
+
+if TYPE_CHECKING:
+    from .monitoring import Signals
 
 import numpy as np
 import pandas as pd
@@ -896,6 +899,22 @@ def assemble_analysis(
         raise ValueError("invalid elapsed duration")
     if len(runtime_digest) != 64 or any(c not in "0123456789abcdef" for c in runtime_digest):
         raise ValueError("invalid runtime identity")
+    if spec.mode == "monitor":
+        from .monitoring import Signals
+
+        signals = Signals.model_validate_json(
+            json.dumps(json.loads(panel, object_pairs_hook=_unique_fields))
+        )
+        if (
+            signals.plan != spec.monitoring
+            or signals.model_digest != model_digest
+            or signals.source_digest != source_digest
+            or signals.rows != spec.data.expected_rows
+            or signals.config_id != config_id
+            or spec.digest() != config_id
+        ):
+            raise ValueError("unmatched monitor receipt")
+        return _monitor_report(run_id, spec, signals, runtime_digest, elapsed_seconds)
     if spec.mode == "score":
         batch = ScoredBatch.model_validate_json(
             json.dumps(json.loads(panel, object_pairs_hook=_unique_fields))
@@ -1151,5 +1170,89 @@ def _score_coverage(
             ),
             usage=f"{spec.purpose.intended_use} Excluded uses include "
             + ", ".join(spec.purpose.excluded_uses),
+        ),
+    )
+
+
+def _monitor_report(
+    run_id: str, spec: WorkflowSpec, signals: Signals, runtime: str, elapsed: float
+) -> AnalysisRecord:
+    """Expose supported aggregate shifts only, with neither cell counts nor a model verdict."""
+    enough = signals.units >= signals.plan.min_units
+    shifts = (
+        (
+            f"Input total variation {signals.input_shift:.12g}. "
+            f"Score total variation {signals.score_shift:.12g}."
+        )
+        if enough
+        else "Insufficient units. Shifts withheld."
+    )
+    skipped = Module(status="inapplicable", detail="Monitoring reuses frozen predictions.")
+    detail = Module(status="available" if enough else "blocked", detail=shifts)
+    n = signals.rows
+    plan = signals.plan
+    return AnalysisRecord(
+        schema_version="analysis.v1",
+        analysis_id=canonical_digest(
+            {"run": run_id, "signals": signals.digest(), "runtime": runtime, "elapsed": elapsed}
+        ),
+        run_id=run_id,
+        task=signals.task,
+        mode="monitor",
+        run_status="committed",
+        decision=Decision(
+            question=spec.purpose.question,
+            verdict="unavailable",
+            summary=shifts,
+            owner=spec.purpose.reviewer,
+            action="Review local alert receipts and investigate changes.",
+            blockers=(),
+            limitations="Distribution shifts cannot establish outcome performance.",
+            criteria=f"Open above {plan.alert_above} with {plan.min_units} units. "
+            f"Recovery requires mature evidence below {plan.recover_below}.",
+        ),
+        data=Dispositions(
+            design=f"Reference {plan.reference_run} from {plan.reference_start.isoformat()} "
+            f"until {plan.reference_end.isoformat()}. Current {plan.score_run} from "
+            f"{plan.observe_start.isoformat()} until {plan.observe_end.isoformat()}. End excluded.",
+            source=n,
+            rejected=0,
+            excluded=0,
+            purged=0,
+            train=0,
+            validation=0,
+            audit=0,
+            score=n,
+            delivered=0,
+        ),
+        metrics=(),
+        diagnostics=("No current outcome comparison. Bin counts remain private.",),
+        modules=Modules(
+            C01=Module(status="available", detail=signals.config_id),
+            C02=Module(status="available", detail=signals.source_digest),
+            C03=skipped,
+            C04=skipped,
+            C05=Module(status="available", detail=signals.model_digest),
+            C06=detail,
+            C07=skipped,
+            C08=Module(status="available", detail=run_id),
+            C09=skipped,
+            C10=skipped,
+            C11=skipped,
+            C12=detail,
+        ),
+        reproduction=Reproduction(
+            config=signals.config_id,
+            input=signals.source_digest,
+            model=signals.model_digest,
+            runtime=f"{runtime}. Elapsed {elapsed} seconds.",
+            inventory=(
+                "config.json",
+                "source.csv",
+                "predictions.json",
+                "analysis.json",
+                "inventory.json",
+            ),
+            usage=spec.purpose.intended_use,
         ),
     )
