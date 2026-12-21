@@ -22,6 +22,10 @@ from ml_contracts.errors import WITHHELD, ErrorEnvelope
 from ml_contracts.sqlite import connect_sqlite
 
 from .run_inventory import AttemptInventory
+from .workflow_ledger import bind_request as bind_request
+from .workflow_ledger import claim_request as claim_request
+from .workflow_ledger import finish_request as finish_request
+from .workflow_ledger import request_status as request_status
 
 
 def _describe_age(seconds: float) -> str:
