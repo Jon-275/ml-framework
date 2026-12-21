@@ -1,0 +1,140 @@
+schema: workflow/1
+mode: fit_and_evaluate
+purpose:
+  decision: forecast
+  question: Does hourly demand improve over repeating yesterday?
+  population: Synthetic meters
+  observation: meter-hour
+  outcome: Hourly demand
+  horizon_hours: 168
+  intended_use: Method evaluation
+  excluded_uses:
+  - Customer decisions
+  owner: analyst
+  reviewer: reviewer
+  success: Meet declared gain and all evidence gates
+data:
+  source: forecast.csv
+  format: csv
+  dataset: forecast
+  revision: example-v1
+  preparation: synthetic-v1
+  timezone: UTC
+  cutoff: '2025-03-01T00:00:00Z'
+  key:
+  - site
+  - observed_at
+  entity: site
+  time: observed_at
+  mature_at: Mature
+  target: value
+  positive: null
+  expected_rows: 3024
+  totals: []
+  missing: reject
+  exclusions: purge_unavailable
+  privacy: private
+  fields:
+  - source: Site
+    column: site
+    role: entity
+    dtype: string
+    unit: id
+    available_at: at_origin
+    nullable: false
+  - source: Date
+    column: observed_at
+    role: time
+    dtype: datetime
+    unit: UTC
+    available_at: at_origin
+    nullable: false
+  - source: Demand
+    column: value
+    role: target
+    dtype: float
+    unit: kW
+    available_at: after_outcome
+    nullable: false
+split:
+  strategy: rolling
+  group_by: site
+  gap_hours: 0
+  training_window: 672_hours
+  frequency: hourly
+  horizons:
+  - 24
+  - 168
+  season: 24
+  windows: 3
+  stride: 168
+  reserve_steps: 168
+  seed: 42
+model:
+  id: forecast
+  version: 0.1.0
+  task: forecasting
+  algorithm: autoets
+  provider: builtin
+  library: statsforecast
+  implementation: 2.0.1
+  parameters:
+    model: ZZZ
+  transform: none
+tuning:
+  mode: fixed
+calibration:
+  mode: none
+explanation:
+  method: none
+monitoring:
+  mode: none
+evaluation:
+  policy: forecast
+  baseline: seasonal_naive
+  primary: mase
+  direction: minimize
+  secondary:
+  - mae
+  - bias
+  operating_threshold: null
+  minimum_improvement: 0.05
+  min_rows: 1
+  min_units: 10
+  min_events: 0
+  independent_unit: site
+  weight: series
+  alpha: 0.05
+  bootstrap_resamples: 1000
+  uncertainty: paired_linear_capped
+  seed: evidence_digest
+  slices:
+  - all
+  min_group_units: 5
+  multiplicity: primary_only
+  extra_reference: naive
+execution:
+  threads: 1
+  concurrency: 1
+  max_seconds: 600
+  memory_mib: 4096
+  deterministic: true
+  retry_limit: 1
+  backoff_seconds: 30
+  overlap: skip_recorded
+output:
+  audience: internal
+  unit: kW
+  formats:
+  - json
+  - markdown
+  sections: standard
+  redaction: aggregate
+  min_cell: 5
+  include_row_scores: false
+  destination: local-review
+  identity: content
+  retention_days: 30
+  replay: verify
+  logs: redacted
+  failure: preserve

@@ -20,6 +20,7 @@ from ml_contracts import (
     DataSnapshotRef,
     ForecastEvaluationRecord,
     ForecastFold,
+    ForecastSpec,
     ModelContract,
     PromotionDecision,
     PromotionPolicy,
@@ -28,6 +29,7 @@ from ml_contracts import (
     canonical_digest,
 )
 from ml_contracts.base import Digest, Identifier
+from ml_contracts.workflow import Rolling, WorkflowSpec
 from ml_framework import algorithm_catalog
 from ml_framework.forecast_models import alias_warning, forecaster_id
 from ml_framework.forecasting import (
@@ -358,3 +360,30 @@ def run_forecast(
             )
             execution.finish(result)
             return result
+
+
+def forecast_plan(spec: WorkflowSpec) -> tuple[ForecastSpec, BacktestPlan]:
+    """Bind all nested lead windows to the longest forecast and one common reserve."""
+    split = spec.split
+    if (
+        spec.mode != "fit_and_evaluate"
+        or spec.model.task != "forecasting"
+        or not isinstance(split, Rolling)
+        or not spec.data.target
+        or split.group_by != spec.data.entity
+        or split.stride != split.horizons[-1]
+        or spec.data.key != (spec.data.entity, spec.data.time)
+    ):
+        raise ValueError("use a contiguous rolling forecast grid")
+    return (
+        ForecastSpec(
+            series_column="series_id",
+            time_column="model_time",
+            target="load_kw",
+            frequency=split.frequency,
+            horizon=split.horizons[-1],
+            seasonal_periods=(split.season,),
+            backtest_windows=split.windows,
+        ),
+        BacktestPlan(audit_steps=split.reserve_steps, training_window=672, step_size=split.stride),
+    )
