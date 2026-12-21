@@ -277,7 +277,7 @@ def installed_trial(
         if clean != after:
             raise ValueError("clean and upgraded inventories disagree")
         for mode in ("interrupt", "upgrade", "reopen", "reopen"):
-            run(root, upgraded, "-BI", GENERATION, mode, *args)
+            run(root, upgraded, "-BI", GENERATION, mode, *args, json.dumps([old, after]))
         current = fingerprint(root / "current")
         copy_stopped(backup, root / "restored", saved)
         restored, again = _software(root, "restore", previous, kind)

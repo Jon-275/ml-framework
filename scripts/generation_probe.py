@@ -47,7 +47,26 @@ def recorded_inventory(root: Path, receipt: Receipt) -> str | None:
     return saved.digest()
 
 
-def verify_inventory(root: Path, receipt: Receipt, version: str, expected: str | None) -> None:
+def profile_delta(
+    before: dict[str, str], after: dict[str, str]
+) -> tuple[
+    tuple[tuple[str, str, str], ...], tuple[tuple[str, str], ...], tuple[tuple[str, str], ...]
+]:
+    """Derive exact installed changes from the two externally verified tabular profiles."""
+    return (
+        tuple(
+            (k, before[k], after[k])
+            for k in sorted(before.keys() & after.keys())
+            if before[k] != after[k]
+        ),
+        tuple((k, after[k]) for k in sorted(after.keys() - before.keys())),
+        tuple((k, before[k]) for k in sorted(before.keys() - after.keys())),
+    )
+
+
+def verify_inventory(
+    root: Path, receipt: Receipt, version: str, expected: str | None, profiles: str | None = None
+) -> None:
     """Preserve an inventoried run exactly and never backfill a legacy one."""
     if (expected is None) != (version == "1.0.0"):
         raise ValueError("Inventory pin inconsistent with producing version")
@@ -61,10 +80,15 @@ def verify_inventory(root: Path, receipt: Receipt, version: str, expected: str |
         )
         packages = ("ml-adapters", "ml-contracts", "ml-delivery", "ml-framework", "ml-http")
         changed = tuple((name, version, __version__) for name in packages if version != __version__)
+        added: tuple[tuple[str, str], ...] = ()
+        removed: tuple[tuple[str, str], ...] = ()
+        if profiles is not None:
+            before, after = json.loads(profiles)
+            changed, added, removed = profile_delta(before, after)
         if (
             review.changed != changed
-            or review.added
-            or review.removed
+            or review.added != added
+            or review.removed != removed
             or review.environment != (("runtime",) if changed else ())
         ):
             raise ValueError("Unexpected environment change")
@@ -183,13 +207,13 @@ def interrupt_or_retry(root: Path, mode: str) -> None:
         )
 
 
-def reconcile(root: Path, mode: str, previous: str) -> None:
+def reconcile(root: Path, mode: str, previous: str, profiles: str | None = None) -> None:
     """Read both generations using retained identities and refuse historical backfill."""
     prior = json.loads(Path("prior.json").read_bytes())
     registry = ReleaseRegistry(root / "control.sqlite")
     original = Receipt(**prior["receipt"])
     old = inspect_run(root, original)
-    verify_inventory(root, original, previous, prior["inventory"])
+    verify_inventory(root, original, previous, prior["inventory"], profiles)
     active = registry.active(old.model_id)
     assert active and active.release_id == prior["release"] and active.generation == 1
     model = registry.authorized_release(old.model_id, active.release_id).model
@@ -247,7 +271,7 @@ def reconcile(root: Path, mode: str, previous: str) -> None:
     ).read_bytes()
 
 
-def main(mode: str, previous: str, candidate: str) -> None:
+def main(mode: str, previous: str, candidate: str, profiles: str | None = None) -> None:
     """Use only private trial paths in an isolated, assertion-enabled interpreter."""
     if not __debug__ or not sys.flags.isolated or not Path(".generation-trial").is_file():
         raise ValueError("Use scripts.check_generation")
@@ -264,7 +288,7 @@ def main(mode: str, previous: str, candidate: str) -> None:
     if mode == "create":
         create(root)
     else:
-        reconcile(root, mode, previous)
+        reconcile(root, mode, previous, profiles)
     if mode != "interrupt":
         interrupt_or_retry(root, mode)
 

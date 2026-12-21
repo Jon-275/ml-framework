@@ -45,3 +45,14 @@ def test_missing_build(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="regular"):
         installed_trial(tmp_path / "run", first, second, reviewed_changes={})
     assert not (tmp_path / "run").exists()
+
+
+def test_profile_delta() -> None:
+    """Check package membership changes independently of external constraint changes."""
+    from scripts.generation_probe import profile_delta
+
+    assert profile_delta({"engine": "1", "obsolete": "2"}, {"engine": "3", "new": "4"}) == (
+        (("engine", "1", "3"),),
+        (("new", "4"),),
+        (("obsolete", "2"),),
+    )
