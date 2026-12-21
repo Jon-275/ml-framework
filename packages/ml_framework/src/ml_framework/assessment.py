@@ -222,3 +222,10 @@ def example() -> tuple[Plan, tuple[Prediction, ...]]:
         Prediction(key=m.key, actual=float(i % 2), candidate=0.85 if i % 2 else 0.15, reference=0.5)
         for i, m in enumerate(members)
     )
+
+
+def compare_panel(plan: Plan, rows: tuple[Prediction, ...]) -> Assessment:
+    """Compare a complete supplied panel using frozen identities and equal unit weights."""
+    if plan.model_digest == plan.reference_digest:
+        raise ValueError("distinct prediction methods required")
+    return compare(plan, rows)

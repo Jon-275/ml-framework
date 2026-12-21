@@ -144,7 +144,9 @@ class Receipt:
             "attempt_id",
             "decision",
         ):
-            if not getattr(current, name) or getattr(self, name) != getattr(current, name):
+            if (name != "artifact_id" and not getattr(current, name)) or getattr(
+                self, name
+            ) != getattr(current, name):
                 raise ValueError("execution receipt changed")
         return self
 

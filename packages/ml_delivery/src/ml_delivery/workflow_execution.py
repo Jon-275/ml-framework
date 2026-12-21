@@ -16,7 +16,7 @@ from uuid import uuid4
 from ml_adapters import control
 from ml_adapters.workflow_ledger import ExecutionInventory, RequestReceipt, StaleClaim
 from ml_contracts.base import ContractBase, Digest
-from ml_contracts.workflow import FitModel, RequestBinding, WorkflowSpec
+from ml_contracts.workflow import FitModel, Pair, RequestBinding, WorkflowSpec
 
 from .model_io import _directory, _identity, bind_ports
 from .workflow import BaseRun, ExecutionReceipt, Receipt, Workflow, _payload
@@ -41,7 +41,7 @@ class Outputs(ContractBase):
     binding: Digest
     run_id: str
     attempt_id: str
-    model: Digest
+    model: Digest | None
     predictions: Digest
     analysis: Digest
     min_cell: int
@@ -122,6 +122,8 @@ def _runtime() -> str:
 def _check(design: RunSpec) -> WorkflowSpec:
     """Reject capabilities that the fixed renewal path cannot honor."""
     spec = design.spec()
+    if isinstance(spec.model, Pair) and spec.mode == "compare" and spec.execution.schedule is None:
+        return spec
     if not (
         design.readiness == "ready"
         and isinstance(spec.model, FitModel)
@@ -140,7 +142,18 @@ def _inspect(design: RunSpec, payload: bytes) -> FrozenInputs:
     """Bind the exact bytes inspected and require the complete reconciled roster."""
     from .intake import inspect_rows
 
-    result = inspect_rows(payload, _check(design))
+    spec = _check(design)
+    if isinstance(spec.model, Pair):
+        from .workflow_compare import supplied
+
+        plan, _ = supplied(spec, payload)
+        return FrozenInputs(
+            config_bytes=sha256(design.canonical).hexdigest(),
+            source=sha256(payload).hexdigest(),
+            watermark=plan.digest(),
+            counts=dict(train=0, validation=len(plan.population), audit=0, purged=0),
+        )
+    result = inspect_rows(payload, spec)
     if not result.data_valid or not result.watermark:
         raise ValueError("DATA_INVALID")
     return FrozenInputs.model_validate(
@@ -234,30 +247,40 @@ def frozen(workspace: Path, claim: RequestReceipt) -> Prepared:
 
 def analyze(data: Prepared, claim: RequestReceipt) -> ExecutionInventory:
     """Persist both methods, reload, score, reopen paired predictions, then decide once."""
-    from ml_framework.promotion_evidence import assemble_analysis
-
-    from .workflow_model import fit_bundle, predict_panel
-
     if not claim.run_id or not claim.attempt_id:
         raise ValueError("claim required")
-    began = monotonic()
     io = data.io
-    model = io.write("bundle.bin", fit_bundle(data.spec, data.source))
-    scores = predict_panel(data.spec, data.source, io.read("bundle.bin", model))
-    predictions = io.write("predictions.json", scores)
-    panel = io.read("predictions.json", predictions)
-    io.check_panel(panel, data.snapshot.counts)
     b = claim.binding
-    record = assemble_analysis(
-        run_id=claim.run_id,
-        spec=data.spec,
-        config_id=b.config,
-        source_digest=b.source,
-        runtime_digest=b.runtime,
-        model_digest=model,
-        panel=panel,
-        elapsed_seconds=monotonic() - began,
-    )
+    began = monotonic()
+    model: str | None = None
+    if isinstance(data.spec.model, Pair):
+        from .workflow_compare import PAIRS, supplied
+        from .workflow_compare import analysis as compare_analysis
+
+        _, rows = supplied(data.spec, data.source)
+        predictions = io.write("predictions.json", PAIRS.dump_json(rows))
+        panel = io.read("predictions.json", predictions)
+        record = compare_analysis(claim.run_id, data.spec, data.source, panel, b.runtime)
+    else:
+        from ml_framework.promotion_evidence import assemble_analysis
+
+        from .workflow_model import fit_bundle, predict_panel
+
+        model = io.write("bundle.bin", fit_bundle(data.spec, data.source))
+        scores = predict_panel(data.spec, data.source, io.read("bundle.bin", model))
+        predictions = io.write("predictions.json", scores)
+        panel = io.read("predictions.json", predictions)
+        io.check_panel(panel, data.snapshot.counts)
+        record = assemble_analysis(
+            run_id=claim.run_id,
+            spec=data.spec,
+            config_id=b.config,
+            source_digest=b.source,
+            runtime_digest=b.runtime,
+            model_digest=model,
+            panel=panel,
+            elapsed_seconds=monotonic() - began,
+        )
     analysis = io.write("analysis.json", record.canonical())
     if io.verified(analysis, run_id=claim.run_id) != record:
         raise ValueError("analysis readback failed")
@@ -378,10 +401,18 @@ def _verify_inputs(path: Path, row: RequestReceipt, out: Outputs) -> None:
     b = row.binding
     io = _ports(path, b.workspace, trusted=out.model)
     saved = FrozenInputs.model_validate_json(io.read("inventory.json", b.snapshot))
-    io.read("source.csv", b.source)
-    io.read("config.json", saved.config_bytes)
-    io.read("bundle.bin", out.model)
-    io.check_panel(io.read("predictions.json", out.predictions), saved.counts)
+    source = io.read("source.csv", b.source)
+    config = io.read("config.json", saved.config_bytes)
+    panel = io.read("predictions.json", out.predictions)
+    if out.model is None:
+        from .workflow_compare import PAIRS, supplied
+
+        plan, rows = supplied(WorkflowSpec.model_validate_json(config), source)
+        if plan.digest() != saved.watermark or PAIRS.dump_json(rows) != panel:
+            raise ValueError("inconsistent panel")
+    else:
+        io.read("bundle.bin", out.model)
+        io.check_panel(panel, saved.counts)
 
 
 def lookup(

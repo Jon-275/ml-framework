@@ -1,0 +1,172 @@
+{
+  "schema": "workflow/1",
+  "mode": "compare",
+  "purpose": {
+    "decision": "expenses",
+    "question": "Does the revised estimate reduce January expense error?",
+    "population": "Six synthetic businesses",
+    "observation": "business-month",
+    "outcome": "January expense USD",
+    "horizon_hours": 744,
+    "intended_use": "Method evaluation",
+    "excluded_uses": [
+      "Customer decisions"
+    ],
+    "owner": "analyst",
+    "reviewer": "reviewer",
+    "success": "Meet declared gain and all evidence gates"
+  },
+  "data": {
+    "source": "expenses.csv",
+    "format": "csv",
+    "dataset": "expenses",
+    "revision": "example-v1",
+    "preparation": "synthetic-v1",
+    "timezone": "UTC",
+    "cutoff": "2025-02-10T00:00:00Z",
+    "key": [
+      "key"
+    ],
+    "entity": "business",
+    "time": "observed_at",
+    "mature_at": "Mature",
+    "target": "actual",
+    "positive": null,
+    "expected_rows": 6,
+    "totals": [],
+    "missing": "reject",
+    "exclusions": "purge_unavailable",
+    "privacy": "private",
+    "fields": [
+      {
+        "source": "Key",
+        "column": "key",
+        "role": "key",
+        "dtype": "string",
+        "unit": "id",
+        "available_at": "at_origin",
+        "nullable": false
+      },
+      {
+        "source": "Business",
+        "column": "business",
+        "role": "entity",
+        "dtype": "string",
+        "unit": "id",
+        "available_at": "at_origin",
+        "nullable": false
+      },
+      {
+        "source": "Date",
+        "column": "observed_at",
+        "role": "time",
+        "dtype": "datetime",
+        "unit": "UTC",
+        "available_at": "at_origin",
+        "nullable": false
+      },
+      {
+        "source": "Actual",
+        "column": "actual",
+        "role": "target",
+        "dtype": "float",
+        "unit": "USD",
+        "available_at": "after_outcome",
+        "nullable": false
+      },
+      {
+        "source": "Candidate",
+        "column": "estimate",
+        "role": "candidate",
+        "dtype": "float",
+        "unit": "USD",
+        "available_at": "Known",
+        "nullable": false
+      },
+      {
+        "source": "Prior",
+        "column": "prior",
+        "role": "reference",
+        "dtype": "float",
+        "unit": "USD",
+        "available_at": "Known",
+        "nullable": false
+      }
+    ]
+  },
+  "split": {
+    "strategy": "supplied"
+  },
+  "model": {
+    "task": "regression",
+    "candidate": "synthetic-budget-v2",
+    "reference": "synthetic-budget-v1",
+    "training_end": "2025-01-01T00:00:00Z",
+    "train_entities": [
+      "historical"
+    ]
+  },
+  "tuning": {
+    "mode": "fixed"
+  },
+  "calibration": {
+    "mode": "none"
+  },
+  "explanation": {
+    "method": "none"
+  },
+  "monitoring": {
+    "mode": "none"
+  },
+  "evaluation": {
+    "policy": "expenses",
+    "baseline": "supplied",
+    "primary": "mae",
+    "direction": "minimize",
+    "secondary": [],
+    "operating_threshold": null,
+    "minimum_improvement": 1.0,
+    "min_rows": 6,
+    "min_units": 10,
+    "min_events": 0,
+    "independent_unit": "business",
+    "weight": "entity",
+    "alpha": 0.05,
+    "bootstrap_resamples": 1000,
+    "uncertainty": "paired_order",
+    "seed": 7,
+    "slices": [
+      "all"
+    ],
+    "min_group_units": 5,
+    "multiplicity": "primary_only"
+  },
+  "execution": {
+    "threads": 1,
+    "concurrency": 1,
+    "max_seconds": 600,
+    "memory_mib": 4096,
+    "deterministic": true,
+    "retry_limit": 1,
+    "backoff_seconds": 30,
+    "overlap": "skip_recorded"
+  },
+  "output": {
+    "audience": "internal",
+    "unit": "USD",
+    "formats": [
+      "json",
+      "markdown"
+    ],
+    "sections": "standard",
+    "redaction": "aggregate",
+    "min_cell": 5,
+    "include_row_scores": false,
+    "destination": "local-review",
+    "identity": "content",
+    "retention_days": 30,
+    "replay": "verify",
+    "logs": "redacted",
+    "failure": "preserve"
+  }
+}
