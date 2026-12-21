@@ -490,14 +490,14 @@ def inspect_rows(payload: bytes, spec: WorkflowSpec) -> Inspection:
     total = report["input_rows"]
     counts = report["issue_counts"]
     reasons: dict[int, set[str]] = {}
-    actions: dict[str, str] = {}
+    actions: Counter[tuple[str, str]] = Counter()
     for item in problems:
         code = item["code"]
         if code == "CSV_TOO_MANY_ISSUES":
             continue
         if item["row"]:
             reasons.setdefault(item["row"], set()).add(code)
-        actions.setdefault(code, item["action"])
+        actions[code, item["action"]] += 1
     ordinals = tuple(
         RowDisposition(
             index,
@@ -570,8 +570,8 @@ def inspect_rows(payload: bytes, spec: WorkflowSpec) -> Inspection:
         "training_profile": profile,
         "split_counts": partitions,
         "issues": [
-            {"code": code, "count": count, "action": actions[code]}
-            for code, count in counts.items()
+            {"code": code, "count": count, "action": action}
+            for (code, action), count in actions.items()
         ],
         "omitted_issues": report["omitted_issues"],
     }

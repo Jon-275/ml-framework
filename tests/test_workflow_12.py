@@ -195,3 +195,20 @@ def test_no_file_access(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(Path, "open", denied)
     monkeypatch.setattr(Path, "mkdir", denied)
     assert inspect_rows(payload, spec).data_valid
+
+
+def test_distinct_actions(tmp_path: Path) -> None:
+    """Keep different corrective actions under the same error code visible."""
+    payload, spec = _source(tmp_path, 10)
+    rows = list(csv.reader(io.StringIO(payload.decode())))
+    rows[1][1] = "bad date"
+    rows[2][2] = "bad integer"
+    details = intake.inspect_rows(_bytes(rows), spec).details
+    issues = details["issues"]
+    assert isinstance(issues, list)
+    actions = {
+        item["action"]
+        for item in issues
+        if isinstance(item, dict) and item["code"] == "invalid_value"
+    }
+    assert actions == {"Supply a valid datetime.", "Supply a valid integer."}

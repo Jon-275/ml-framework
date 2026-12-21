@@ -116,3 +116,46 @@ Workflow.draft(template='renewal',workspace='absent').preview().require_valid()
 """
     subprocess.run([sys.executable, "-I", "-c", program], cwd=tmp_path, check=True)
     assert not list(tmp_path.iterdir())
+
+
+def test_missing_provider_stops_before_data(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An unavailable version is an actionable dependency failure, even on validate."""
+    from ml_delivery.cli import main
+
+    doc = json.loads(DRAFT.read_bytes())
+    doc["model"]["implementation"] = "0.0.1"
+    path = tmp_path / "wrong.json"
+    path.write_text(json.dumps(doc))
+    for verb in ("validate", "preview", "check-data"):
+        assert main(["--workspace", "absent", "workflow", "--json", verb, str(path)]) == 2
+        result = capsys.readouterr()
+        assert not result.out
+        assert json.loads(result.err)["code"] == "PROVIDER_UNAVAILABLE"
+
+
+def test_nonrenewal_check_never_opens_data(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only a supported inspector can request source bytes."""
+    from ml_delivery import Workflow
+    from ml_delivery.model_io import DraftPorts
+
+    doc = json.loads(DRAFT.read_bytes())
+    doc.update(
+        mode="score",
+        model={"task": "classification", "artifact_run": "fit"},
+        split={"strategy": "batch"},
+        evaluation={"primary": None, "baseline": None},
+    )
+    doc["data"].update(positive=None, target=None, mature_at=None)
+    doc["data"]["fields"].pop()
+    workflow = Workflow.from_draft(doc, workspace="absent")
+
+    def denied(*args: object) -> bytes:
+        """Fail before a source read can occur."""
+        raise AssertionError("data access")
+
+    monkeypatch.setattr(DraftPorts, "read", denied)
+    with pytest.raises(ValueError, match="inspection"):
+        workflow.check_data()
+    assert "INSPECTION_UNAVAILABLE" in workflow.preview().limitations

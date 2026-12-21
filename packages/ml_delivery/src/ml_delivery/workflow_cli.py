@@ -9,7 +9,7 @@ from dataclasses import replace
 
 from ml_contracts.cli_convention import CLIError, EnvelopeArgumentParser
 
-from .workflow import Receipt, Workflow
+from .workflow import InspectionUnavailable, ProviderUnavailable, Receipt, Workflow
 from .workflow_spec import MAX_BYTES, resolve
 
 
@@ -60,6 +60,10 @@ def execute_workflow(args: argparse.Namespace) -> None:
     """Render the operation or return a private, actionable failure envelope."""
     try:
         result = _call(args)
+    except ProviderUnavailable as exc:
+        raise CLIError("PROVIDER_UNAVAILABLE", str(exc), field="model.implementation") from None
+    except InspectionUnavailable as exc:
+        raise CLIError("INSPECTION_UNAVAILABLE", str(exc), field="model.task") from None
     except (ValueError, OSError):
         raise CLIError(
             "WORKFLOW_INVALID",

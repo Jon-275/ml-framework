@@ -15,6 +15,14 @@ from .model_io import DraftPorts, draft_ports
 from .workflow_spec import RunSpec, resolve
 
 
+class ProviderUnavailable(ValueError):
+    """No matching installed provider for the requested design."""
+
+
+class InspectionUnavailable(ValueError):
+    """The requested design has no authorized data inspection path."""
+
+
 @dataclass(frozen=True)
 class AggregateTable:
     """A small, static table drawn only from the authorized inspection."""
@@ -255,16 +263,15 @@ class Workflow:
             raw = prior.read(against, "config")
             previous = resolve(raw, kind="json" if against.endswith(".json") else "yaml")
             changes = _changes(previous.document(), doc)
-        invalid = spec.readiness in ("missing", "version_mismatch")
+        if spec.readiness in ("missing", "version_mismatch"):
+            raise ProviderUnavailable("Install the declared provider version.")
+        limitations: list[str] = [] if spec.readiness == "ready" else [spec.readiness]
+        if doc["mode"] != "fit_and_evaluate" or doc["model"]["task"] != "classification":
+            limitations.append("INSPECTION_UNAVAILABLE")
         action = (
-            "Install the declared provider version."
-            if invalid
+            "Review settings only. Data inspection is unavailable for this design."
+            if limitations
             else "Review settings before authorizing a data check."
-        )
-        issues = (
-            [{"field": "model.implementation", "code": spec.readiness, "action": action}]
-            if invalid
-            else []
         )
         return Receipt(
             "preview",
@@ -277,13 +284,13 @@ class Workflow:
                 provider=spec.readiness,
                 budget=doc["execution"],
                 outputs=doc["output"],
-                issues=issues,
+                issues=[],
                 changes=changes,
                 source_digest=spec.source_digest,
                 provenance=[asdict(leaf) for leaf in spec.provenance],
             ),
-            limitations=() if spec.readiness == "ready" else (spec.readiness,),
-            evidence_status="invalid" if invalid else "unavailable",
+            limitations=tuple(limitations),
+            evidence_status="unavailable",
         )
 
     def check_data(self) -> Receipt:
@@ -291,6 +298,12 @@ class Workflow:
         from .intake import inspect_rows
 
         spec = self._design.spec()
+        if not isinstance(spec.model, FitModel) or spec.model.task != "classification":
+            raise InspectionUnavailable(
+                "Data inspection currently requires renewal classification."
+            )
+        if self._design.readiness != "ready":
+            raise ProviderUnavailable("Install the declared provider version.")
         result = inspect_rows(self._inputs.read(spec.data.source, "data"), spec)
         return Receipt(
             "check-data",
