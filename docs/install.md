@@ -4,6 +4,11 @@ Use Python 3.12 and uv on a machine you control. The examples assume a
 Bash or Zsh shell and a private directory on a local disk. On macOS,
 install OpenMP with `brew install libomp`. Choose one setup below.
 
+The wheel commands below install the published package set. Use the **source checkout**
+for the development [modular workflow](workflow.md), including the notebooks,
+local jobs, monitoring and separate reporting package. Keep these environments
+and their workspaces separate. No live AI client is required.
+
 ## Run the examples from source
 
 Use this option for the complete [user guide](README.md), including

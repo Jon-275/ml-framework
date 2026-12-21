@@ -228,9 +228,11 @@ from ml_framework.assessment import example, compare
 assert compare(*example()).units == 6
 assert not {'pandas', 'sklearn', 'ml_delivery', 'ml_adapters', 'ml_http'} & sys.modules.keys()
 assert set(api.__all__) <= set(dir(api))
-from ml_framework import data
+from ml_framework import data, model
+assert "Model" in api.__all__
 for name in api.__all__:
-    assert getattr(api,name) is getattr(data,name)
+    owner = model if name == "Model" else data
+    assert getattr(api,name) is getattr(owner,name)
 """
     subprocess.run([sys.executable, "-I", "-c", probe], check=True)
 

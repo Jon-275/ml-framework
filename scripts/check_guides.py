@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 
 from scripts.check_enhancement import artifacts
-from scripts.verify_install import ROOT
+from scripts.verify_install import ROOT, WORKFLOW_PACKAGES
 
 GUIDES = {
     ROOT / "docs/workflow.md": "fbc97dc15b8391fd1447abac867c9698e7be339109ad21edeb1a1e2c341d77ae",
@@ -69,7 +69,7 @@ def check_build(build: Path) -> None:
         cwd=ROOT,
     )
     require(result.returncode == 0, "package source")
-    for name, digest in artifacts(build).items():
+    for name, digest in artifacts(build, packages=WORKFLOW_PACKAGES).items():
         kind, file = name.split("/")
         require(inspection[kind][file] == digest, "artifact digest")
 

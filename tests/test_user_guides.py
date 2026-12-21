@@ -11,7 +11,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 GUIDE = ROOT / "docs"
 ENGINEERING = ROOT / "engineering"
-VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
+VERSION = json.loads((ENGINEERING / "distribution.json").read_bytes())["version"]
+CHECKOUT = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
 
 
 def historical_reference(text: str) -> bool:
@@ -127,7 +128,16 @@ def test_current_installation_is_bound_to_the_checked_files() -> None:
     direct = {
         k.split("/")[1]: v for k, v in manifest["artifacts"].items() if k.startswith("direct/")
     }
+    assert CHECKOUT == VERSION or ".dev" in CHECKOUT
     assert len(direct) == 10
+    assert {file.split("-")[0] for file in direct} == {
+        "ml_adapters",
+        "ml_contracts",
+        "ml_delivery",
+        "ml_framework",
+        "ml_http",
+    }
+    assert "modular workflow" in text.lower() and "source checkout" in text.lower()
     assert all(f"-{VERSION}" in name for name in direct)
     checks = "".join(f"{direct[f]}  {f}\n" for f in sorted(direct))
     pin = hashlib.sha256(checks.encode()).hexdigest()

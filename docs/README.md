@@ -18,6 +18,9 @@ when the inputs must be available and which outcome will count as success.
 | How sensitive is cash flow to an interest rate rule? | Two rules evaluated on identical scenarios | [Which closing balances changed](decisions.md#compare-cash-flows) |
 | Can sellers cover the market? | Account groups, skills, workload, territories and seller time | [Which changes are feasible and who would move](territories.md) |
 
+For recurring work, review [local schedule controls](workflow-schedules.md).
+Check [how to measure resource use](workflow-benchmark.md) before increasing the workload.
+
 ## Complete a first analysis
 
 1. [Set up the workspace](install.md). Use the source checkout for the examples.

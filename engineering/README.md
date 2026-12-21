@@ -12,6 +12,7 @@ to choose a workflow.
 | Feature preparation, fitting, scoring and statistical comparisons | [ml-framework](../packages/ml_framework/src/ml_framework/) |
 | Snapshots, model storage and data access | [ml-adapters](../packages/ml_adapters/src/ml_adapters/) |
 | HTTP requests, deadlines, retry limits and authentication | [ml-http](../packages/ml_http/src/ml_http/) |
+| Model-free report verification and rendering | [ml-reporting](../packages/ml_reporting/src/ml_reporting/) |
 | Commands, scheduling, approvals and recovery | [ml-delivery](../packages/ml_delivery/src/ml_delivery/) |
 
 Keep the engine independent of command-line options, workspace layout and
@@ -56,6 +57,22 @@ containing `inspection.json` from the installation check. Run
 and the packages built from source should pass. Keep a failed build and its
 logs for diagnosis. The [distribution manifest](distribution.json) supplies
 the file digests used by the [installation test](../tests/test_user_guides.py).
+
+The checkout builds six packages. The published installation guide retains
+its own independent distribution pins. Use the [build inspection](../scripts/check_enhancement.py)
+to verify package membership, the lock and the installed inventories for
+each build. A development installation is local evidence only.
+
+For client checks, use the [read-only inventory](../scripts/check_workflow_hosts.py)
+before preparing an isolated project. The [trace checker](../scripts/check_workflow_traces.py)
+requires separate operator and reviewer identities, pinned manifest bytes and
+redacted observations for both invocation routes. Independent review must
+confirm actual calls, effects, identities, values and limitations. File presence
+or a simulated exchange cannot establish support.
+
+Require matched resource measurements, both installation paths, working
+examples, independent restore, downstream checks and observed host evidence
+before recommending distribution. Keep an incomplete candidate private.
 
 ## Work safely
 
