@@ -238,3 +238,68 @@ def test_reject_linked_metadata(tmp_path: Path) -> None:
     meta.symlink_to(meta.rename(tmp_path / "external"))
     with pytest.raises(ValueError):
         qualify_profiles(old, new, reviewed_changes=CHANGE)
+
+
+def test_legacy_pair_rehearsal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The 1.0.0 control borrows only external versions from the verified paired release."""
+    from scripts import check_generation as driver
+    from scripts import check_stable as stable
+    from scripts.qualify_candidate import Release
+
+    old = _build(tmp_path / "old", workflow=False, version="1.0.0")
+    new = _build(tmp_path / "new", workflow=False, version="1.1.0")
+    constraints = old.folder / "constraints.txt"
+    # Substitute only the immutable fixture pins. Exercise verification and staging on disk.
+    legacy = json.loads(old.manifest.read_bytes())
+    pins = {key: pin for key, pin in legacy["artifacts"].items() if key.startswith("direct/")}
+    pins["constraints.txt"] = legacy["constraints"]
+    monkeypatch.setattr(stable, "read_pins", lambda: pins)
+    assert stable.verify(old.folder).tabular is None
+    observed: list[tuple[str, str]] = []
+    external = {"pydantic": "2", "numpy": "2"}
+
+    def install(
+        root: Path, python: Path, name: str, profile: str, release: Release
+    ) -> dict[str, str]:
+        """Read the staged filenames as the installed workspace versions."""
+        assert profile == "tabular"
+        observed.append((name, release.version))
+        local = {
+            path.name.split("-")[0]: path.name.split("-")[1]
+            for path in (root.parent / name).glob("*.whl")
+        }
+        assert local == dict.fromkeys(FIVE, release.version)
+        return {**local, **external}
+
+    def probe(root: Path, *args: str | Path) -> None:
+        """Use an inert backup in place of the installed generation subprocess."""
+        if args[-3] == "create":
+            (root / "backup").mkdir()
+            (root / "backup" / "saved").write_bytes(b"original")
+
+    def rehearse() -> None:
+        driver.rehearse(
+            old.folder,
+            new.folder,
+            new.manifest,
+            new.sha256,
+            previous_version=old.version,
+            candidate_version=new.version,
+        )
+
+    monkeypatch.setattr(driver, "install", install)
+    monkeypatch.setattr(driver, "run", probe)
+    rehearse()
+    assert observed == [("previous", "1.0.0"), ("candidate", "1.1.0"), ("previous", "1.0.0")]
+    observed.clear()
+    external["numpy"] = "999"
+    with pytest.raises(ValueError, match="Dependency inventory differs"):
+        rehearse()
+    assert observed == [("previous", "1.0.0")]
+    observed.clear()
+    external["numpy"] = "2"
+    constraints.write_text(constraints.read_text().replace("numpy==2", "numpy==3"))
+    pins["constraints.txt"] = check.digest(constraints)
+    with pytest.raises(ValueError, match="identical external constraints"):
+        rehearse()
+    assert not observed
