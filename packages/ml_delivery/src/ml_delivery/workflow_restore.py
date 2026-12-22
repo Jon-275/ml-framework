@@ -34,13 +34,14 @@ def _private(info: os.stat_result) -> None:
 def _pin(fd: int, name: str, *, directory: bool = False) -> tuple[int, int]:
     """Check type, access and link count before identifying a filesystem object."""
     info = os.stat(name, dir_fd=fd, follow_symlinks=False)
-    _private(info)
+    # Symlink permission bits vary by platform. Reject invalid entries first.
     if not (
         stat.S_ISDIR(info.st_mode)
         if directory
         else stat.S_ISREG(info.st_mode) and info.st_nlink == 1
     ):
         raise ValueError("Expected ordinary private workspace files.")
+    _private(info)
     return info.st_dev, info.st_ino
 
 

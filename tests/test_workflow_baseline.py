@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pandas as pd
 import pytest
 from ml_adapters.forecast_predictions import ForecastStore
 from ml_contracts import canonical_digest
@@ -191,6 +192,17 @@ def _renewal(w: Path) -> dict[str, JsonValue]:
     }
 
 
+def forecast_membership(rows: pd.DataFrame) -> dict[str, JsonValue]:
+    """Identify the ordered meter, forecast origin and target time for each row."""
+    # DuckDB displays the same instants in the session's time zone.
+    origins = rows.cutoff.dt.tz_convert("UTC")
+    targets = rows.ds.dt.tz_convert("UTC")
+    return membership(
+        f"{meter}|{origin.isoformat()}|{target.isoformat()}"
+        for meter, origin, target in zip(rows.unique_id, origins, targets, strict=True)
+    )
+
+
 def _electricity(w: Path, hours: int) -> dict[str, JsonValue]:
     """Verify the saved forecast grid and its independent meter-weighted losses."""
     (run,) = json.loads(
@@ -215,10 +227,6 @@ def _electricity(w: Path, hours: int) -> dict[str, JsonValue]:
     for column, method in (("prediction", "candidate"), ("baseline", "baseline")):
         errors = (rows[column] - rows.actual).abs() / rows.scale
         assert errors.groupby(rows.unique_id).mean().mean() == pytest.approx(run[method]["score"])
-    keys = membership(
-        f"{m}|{c.isoformat()}|{ds.isoformat()}"
-        for m, c, ds in zip(rows.unique_id, rows.cutoff, rows.ds, strict=True)
-    )
     return {
         **_evidence(
             run,
@@ -226,7 +234,7 @@ def _electricity(w: Path, hours: int) -> dict[str, JsonValue]:
                 "minimum_improvement"
             ],
         ),
-        "validation": keys,
+        "validation": forecast_membership(rows),
         "audit": run["audit_rows_reserved"],
         "training": [f["training_rows"] for f in run["candidate"]["folds"]],
         "excluded": run["candidate"]["excluded_zero_scale_series"],

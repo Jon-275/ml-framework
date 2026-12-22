@@ -18,6 +18,23 @@ def test_base(tmp_path: Path) -> None:
         assert_legacy(expected[name], capture_legacy(tmp_path, name))
 
 
+def test_forecast_membership_uses_utc_instants() -> None:
+    """The repeated local hour at the end of daylight saving time spans two instants."""
+    import pandas as pd
+    from tests.test_workflow_baseline import forecast_membership, membership
+
+    expected = membership(["meter|2020-11-01T08:30:00+00:00|2020-11-01T09:30:00+00:00"])
+    for zone in ("UTC", "America/Los_Angeles", "Asia/Kathmandu"):
+        cutoff = pd.Timestamp("2020-11-01T08:30:00Z").tz_convert(zone)
+        target = cutoff + pd.Timedelta(hours=1)
+        rows = pd.DataFrame({"unique_id": ["meter"], "cutoff": [cutoff], "ds": [target]})
+        assert forecast_membership(rows) == expected
+        for field in ("cutoff", "ds"):
+            changed = rows.copy()
+            changed[field] += pd.Timedelta(seconds=1)
+            assert forecast_membership(changed) != expected
+
+
 def test_reject_changed_membership_and_missing_alias() -> None:
     """A plausible value under a new key and a removed alias must both fail."""
     from tests.test_workflow_baseline import assert_legacy, inventory, membership

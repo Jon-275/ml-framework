@@ -78,10 +78,24 @@ def test_restore(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(ValueError):
         restore()
     model.write_bytes(content)
-    (root / "link").symlink_to(model)
-    with pytest.raises(ValueError):
+    link = root / "link"
+    link.symlink_to(model)
+    with pytest.raises(ValueError, match="Expected ordinary private workspace files"):
         restore()
-    (root / "link").unlink()
+    assert not authority.exists()
+    link.unlink()
+
+    extra = root / "extra"
+    extra.touch()
+    extra.chmod(0o660)
+    link.hardlink_to(extra)
+    with pytest.raises(ValueError, match="Expected ordinary private workspace files"):
+        restore()
+    assert not authority.exists()
+    link.unlink()
+    with pytest.raises(PermissionError, match="operator-controlled private location"):
+        restore()
+    extra.unlink()
     assert not authority.exists()
     restore()
     with pytest.raises(PermissionError):
