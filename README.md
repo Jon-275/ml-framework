@@ -5,7 +5,11 @@ rule you use today, score new observations and reopen the evidence behind a
 decision. Work in Python, Jupyter or the command line using the same saved
 design and local workspace.
 
-[Install and verify ML Framework 1.5.0](docs/install.md) · [User guide](docs/README.md) · [Run a YAML workflow](docs/workflow.md)
+[Install and verify ML Framework 1.5.1](docs/install.md) · [User guide](docs/README.md) · [Run a YAML workflow](docs/workflow.md)
+
+Start with a decision. Would a model identify more accounts at risk of
+leaving than your current rule? Test both on the same accounts, compare
+the results and keep the evidence for review.
 
 ## Try a renewal model
 
@@ -54,3 +58,11 @@ and submit a separate job to compare results without overwriting the first run.
 
 Use one trusted operator and one writer per local workspace. The examples
 use synthetic data. They send no customer messages and change no live records.
+
+## Scope and support
+
+Use this project locally with data and code you trust. The examples show
+how to test a model. They do not establish a business return, production
+readiness or compatibility with a particular AI client.
+
+[What changed](CHANGELOG.md) · [Contribute](CONTRIBUTING.md) · [Report a security issue](SECURITY.md) · [Apache 2.0 license](LICENSE)

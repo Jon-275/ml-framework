@@ -1,0 +1,8 @@
+ML Framework
+Copyright 2026 Jon-275 and contributors
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Extracted from Jon-275/gtm-toolkit at 1eccc2f5521116bd7b00fbd4253a291294fe1308.
+The original repository retains the prior commit history. Examples use synthetic
+data or describe third-party datasets. Dataset provenance and terms are recorded
+in the corresponding models/*/source.json files. No raw public datasets are bundled.

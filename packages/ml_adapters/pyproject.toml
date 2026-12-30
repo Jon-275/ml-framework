@@ -4,13 +4,14 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ml-adapters"
-version = "1.5.0"
+version = "1.5.1"
 requires-python = ">=3.12,<3.13"
 license = "Apache-2.0"
-dependencies = ["ml-contracts==1.5.0", "ml-framework==1.5.0", "duckdb>=1.4,<2", "pyarrow>=18,<24"]
+license-files = ["LICENSE", "NOTICE"]
+dependencies = ["ml-contracts==1.5.1", "ml-framework==1.5.1", "duckdb>=1.4,<2", "pyarrow>=18,<24"]
 
 [project.optional-dependencies]
-requests = ["ml-http==1.5.0", "requests>=2.31", "urllib3>=2,<3", "types-requests>=2.31"]
+requests = ["ml-http==1.5.1", "requests>=2.31", "urllib3>=2,<3", "types-requests>=2.31"]
 tabular = ["joblib>=1.4,<2"]
 
 [tool.uv.sources]

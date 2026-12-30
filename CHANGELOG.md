@@ -1,0 +1,12 @@
+# Changes
+
+## 1.5.1
+
+- Fixed portability issues in forecast checks and workspace restore validation.
+- Included the Apache 2.0 license and attribution in each wheel and source archive.
+- Added download checks and installation instructions for all six packages.
+
+For a fresh start, [run the renewal example](README.md#try-a-renewal-model).
+Before upgrading, stop workers, back up the workspace and keep the environment
+that created it. Install all six packages together in a fresh environment.
+Test recovery on a copy before resuming work.
