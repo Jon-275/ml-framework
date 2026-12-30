@@ -60,16 +60,28 @@ to check the six wheels and six source archives. Keep the [independent recovery 
 unchanged when building the packages. Use [build inspection](../scripts/check_enhancement.py)
 to verify package membership, the lock and installed inventories.
 
+## Open-source publication
+
+Get owner approval for the exact revision and its intended use. Run the
+checkout checks, verify archive contents and checksums, and run the examples
+through both installation paths. Review source history, metadata, build logs
+and downloads for credentials, customer data, local paths and private review
+material. Document known limitations and [dependency advisories](../SECURITY.md#dependency-advisories).
+Verify the public download and installation after publication.
+
+## Enterprise qualification
+
+Before recommending a deployment, require matched resource measurements,
+both installation paths, working examples, independent restore, downstream
+checks and observed host evidence. Public availability alone establishes
+none of these for a particular deployment.
+
 For client checks, use the [read-only inventory](../scripts/check_workflow_hosts.py)
 before preparing an isolated project. The [trace checker](../scripts/check_workflow_traces.py)
 requires separate operator and reviewer identities, pinned manifest bytes and
 redacted observations for both invocation routes. Independent review must
 confirm actual calls, effects, identities, values and limitations. File presence
 or a simulated exchange cannot establish support.
-
-Require matched resource measurements, both installation paths, working
-examples, independent restore, downstream checks and observed host evidence
-before recommending distribution. Keep an incomplete candidate private.
 
 Use [the gate inventory](../scripts/check_workflow_release.py) to reconcile
 reviewer approvals with the exact candidate. Each required entry binds a

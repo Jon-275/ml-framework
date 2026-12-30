@@ -1,5 +1,8 @@
 # Install and verify ML Framework 1.5.1
 
+Read the [dependency advisories](../SECURITY.md#dependency-advisories) before
+installing. Use only trusted data, models and code.
+
 Use Python 3.12 and uv on a machine you control. The examples assume a
 Bash or Zsh shell and a private directory on a local disk. On macOS,
 install OpenMP with `brew install libomp`. Choose one setup below.

@@ -5,7 +5,7 @@ rule you use today, score new observations and reopen the evidence behind a
 decision. Work in Python, Jupyter or the command line using the same saved
 design and local workspace.
 
-[Install and verify ML Framework 1.5.1](docs/install.md) · [User guide](docs/README.md) · [Run a YAML workflow](docs/workflow.md)
+[Install and verify ML Framework 1.5.1](docs/install.md) · [Dependency advisories](SECURITY.md#dependency-advisories) · [User guide](docs/README.md) · [Run a YAML workflow](docs/workflow.md)
 
 Start with a decision. Would a model identify more accounts at risk of
 leaving than your current rule? Test both on the same accounts, compare
@@ -56,13 +56,13 @@ and submit a separate job to compare results without overwriting the first run.
 | Draw territories and assign owners | [Balance account coverage](docs/territories.md) |
 | Review a result or recover a run | [Operate a workspace](docs/operations.md) |
 
-Use one trusted operator and one writer per local workspace. The examples
-use synthetic data. They send no customer messages and change no live records.
-
 ## Scope and support
 
-Use this project locally with data and code you trust. The examples show
-how to test a model. They do not establish a business return, production
-readiness or compatibility with a particular AI client.
+This open-source release is for local use with one trusted operator and
+one writer per workspace. Use only data, code and models you trust.
+
+The examples use synthetic data. They send no customer messages and change
+no live records. A successful example does not establish production readiness,
+AI client compatibility or a business return.
 
 [What changed](CHANGELOG.md) · [Contribute](CONTRIBUTING.md) · [Report a security issue](SECURITY.md) · [Apache 2.0 license](LICENSE)
