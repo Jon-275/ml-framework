@@ -56,13 +56,14 @@ and submit a separate job to compare results without overwriting the first run.
 | Draw territories and assign owners | [Balance account coverage](docs/territories.md) |
 | Review a result or recover a run | [Operate a workspace](docs/operations.md) |
 
-Use one trusted operator and one writer per local workspace. The examples
-use synthetic data. They send no customer messages and change no live records.
-
 ## Scope and support
 
-Use this project locally with data and code you trust. The examples show
-how to test a model. They do not establish a business return, production
-readiness or compatibility with a particular AI client.
+This open-source release is for local use with one trusted operator and
+one writer per workspace. Use only data, code and models you trust. Review
+the [dependency advisories](SECURITY.md#dependency-advisories) before installation.
+
+The examples use synthetic data. They send no customer messages and change
+no live records. A successful example does not establish production readiness,
+AI client compatibility or a business return.
 
 [What changed](CHANGELOG.md) · [Contribute](CONTRIBUTING.md) · [Report a security issue](SECURITY.md) · [Apache 2.0 license](LICENSE)

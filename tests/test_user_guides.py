@@ -221,3 +221,28 @@ def test_workflow_reader_examples() -> None:
     assert settings == {"tuning": design["tuning"], "split": design["split"]}
     assert (GUIDE / "reports.md").is_file()
     assert (GUIDE / "skills.md").is_file()
+
+
+def test_public_use_limits() -> None:
+    """Expose the trust boundary and known advisories to first-time users."""
+    scope = (ROOT / "README.md").read_text().split("## Scope and support\n", 1)[1]
+    text = " ".join(scope.split())
+    assert "one trusted operator and one writer" in text
+    assert "(SECURITY.md#dependency-advisories)" in text
+    assert "does not establish production readiness" in text
+    assert "AI client compatibility" in text
+
+
+def test_publication_and_enterprise_qualification() -> None:
+    """Keep publication checks separate from the independent deployment decision."""
+    guide = (ENGINEERING / "README.md").read_text()
+    public, heading, rest = guide.partition("## Enterprise qualification\n")
+    assert heading and "Keep an incomplete candidate private" not in guide
+    scope = " ".join(public.split("## Open-source publication\n", 1)[1].split())
+    assert "owner approval" in scope and "both installation paths" in scope
+    assert "checksums" in scope and "local paths" in scope
+    evidence = " ".join(rest.split("\n## ", 1)[0].split())
+    assert "Independent review" in evidence and "independent restore" in evidence
+    assert "check_workflow_release.py" in evidence and "observed host evidence" in evidence
+    assert "keeps the recommendation on hold" in evidence
+    assert "no authority to distribute software" in evidence
