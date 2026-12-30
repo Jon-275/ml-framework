@@ -1339,6 +1339,7 @@ dependencies = [
     { name = "ml-http" },
     { name = "ml-reporting" },
     { name = "pyyaml" },
+    { name = "scikit-learn" },
 ]
 
 [package.optional-dependencies]
@@ -1366,6 +1367,7 @@ requires-dist = [
     { name = "nbformat", marker = "extra == 'notebook'", specifier = ">=5,<6" },
     { name = "notebook", marker = "extra == 'notebook'", specifier = ">=7,<8" },
     { name = "pyyaml", specifier = "==6.0.3" },
+    { name = "scikit-learn", specifier = "==1.9.1" },
 ]
 provides-extras = ["forecast", "notebook"]
 

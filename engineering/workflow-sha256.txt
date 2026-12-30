@@ -2,8 +2,8 @@
 8edf9f663557fbdf7869f0a0ad9b7eb7280fbb96128a6059b6015e4bb6c0ae46  ml_adapters-1.5.1.tar.gz
 6a53fe109f0e300558174b4c83556527078b580e2d07b7a68aed2a481079f8b5  ml_contracts-1.5.1-py3-none-any.whl
 2dd57ccbb07ac39867470a405b9c5e5266476fefb40868a0307885895f924d9a  ml_contracts-1.5.1.tar.gz
-af76c3ec08a9adcbe2eaf7e5ea0c4bf1d83966769c48ae7745a497911008a011  ml_delivery-1.5.1-py3-none-any.whl
-a18d0f2b5b9369eed678d5614ade503517b0548102aea0fe4c39dc10c0707f6e  ml_delivery-1.5.1.tar.gz
+c2c2b54734d58929b942a9e16fd92051643420626aa94d06ca2b1ed06ebd7406  ml_delivery-1.5.1-py3-none-any.whl
+0f13824bfc1fd673fb02b68a08aae3957f696ce1d402fb2ff221eadd73bf399a  ml_delivery-1.5.1.tar.gz
 7c34c416ab4367ebbde637a240f450875674bfb79552aa3494dfade3f6111558  ml_framework-1.5.1-py3-none-any.whl
 da08aab73ccfd860acb055b8cfa491aaa821cb40e6d996e88d20c3e4770977af  ml_framework-1.5.1.tar.gz
 28c746a03403c1ee941c4ff4c84d0bdd039a28192fe1e4e8a91ffd44c0b1c8ae  ml_http-1.5.1-py3-none-any.whl

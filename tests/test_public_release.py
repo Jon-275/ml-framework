@@ -52,3 +52,13 @@ def test_adapter_dependency_floor() -> None:
     (arrow,) = [Requirement(dep) for dep in deps if dep.startswith("pyarrow")]
     assert "26.0.0" not in arrow.specifier and "23.0.1" not in arrow.specifier
     assert "26.0.1" in arrow.specifier
+
+
+def test_release_uses_template_provider() -> None:
+    """A standalone install must support the renewal design bundled in delivery."""
+    import json
+    from importlib.metadata import requires
+
+    template = ROOT / "packages/ml_delivery/src/ml_delivery/renewal.json"
+    model = json.loads(template.read_bytes())["model"]
+    assert f"{model['library']}=={model['implementation']}" in (requires("ml-delivery") or ())

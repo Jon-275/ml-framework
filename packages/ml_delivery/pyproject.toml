@@ -8,7 +8,7 @@ version = "1.5.1"
 requires-python = ">=3.12,<3.13"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
-dependencies = ["ml-reporting==1.5.1", "ml-contracts==1.5.1", "ml-framework[tabular]==1.5.1", "ml-adapters[tabular]==1.5.1", "ml-http==1.5.1", "defusedxml>=0.7.1,<0.8", "pyyaml==6.0.3"]
+dependencies = ["ml-reporting==1.5.1", "ml-contracts==1.5.1", "ml-framework[tabular]==1.5.1", "ml-adapters[tabular]==1.5.1", "ml-http==1.5.1", "defusedxml>=0.7.1,<0.8", "pyyaml==6.0.3", "scikit-learn==1.9.1"]
 
 [project.scripts]
 ml-delivery = "ml_delivery.cli:main"
