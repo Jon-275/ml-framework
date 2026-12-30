@@ -228,7 +228,10 @@ def test_public_use_limits() -> None:
     scope = (ROOT / "README.md").read_text().split("## Scope and support\n", 1)[1]
     text = " ".join(scope.split())
     assert "one trusted operator and one writer" in text
-    assert "(SECURITY.md#dependency-advisories)" in text
+    readme = (ROOT / "README.md").read_text()
+    guide = (GUIDE / "install.md").read_text()
+    assert "(SECURITY.md#dependency-advisories)" in readme.split("## Try a renewal model")[0]
+    assert "(../SECURITY.md#dependency-advisories)" in guide.split("## Run the examples")[0]
     assert "does not establish production readiness" in text
     assert "AI client compatibility" in text
 
@@ -241,7 +244,10 @@ def test_publication_and_enterprise_qualification() -> None:
     scope = " ".join(public.split("## Open-source publication\n", 1)[1].split())
     assert "owner approval" in scope and "both installation paths" in scope
     assert "checksums" in scope and "local paths" in scope
+    assert "Verify the public download and installation after publication" in scope
     evidence = " ".join(rest.split("\n## ", 1)[0].split())
+    assert "Before recommending a deployment" in evidence
+    assert "matched resource measurements" in evidence and "downstream checks" in evidence
     assert "Independent review" in evidence and "independent restore" in evidence
     assert "check_workflow_release.py" in evidence and "observed host evidence" in evidence
     assert "keeps the recommendation on hold" in evidence
