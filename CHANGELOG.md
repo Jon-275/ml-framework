@@ -3,6 +3,7 @@
 ## 1.5.1
 
 - Fixed portability issues in forecast checks and workspace restore validation.
+- Raised the minimum PyArrow version to 26.0.1 for the Brotli decoder fix.
 - Included the Apache 2.0 license and attribution in each wheel and source archive.
 - Added download checks and installation instructions for all six packages.
 

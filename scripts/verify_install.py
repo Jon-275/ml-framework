@@ -63,8 +63,7 @@ if "ml_framework" in expected:
     else:
         raise AssertionError("Accepted a different assessment")
 if "ml_delivery" in expected:
-    import tarfile
-import tempfile
+    import tempfile
     from contextlib import closing
     from ml_delivery import assessment as audit
     from ml_contracts.sqlite import connect_sqlite

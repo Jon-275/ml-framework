@@ -41,3 +41,14 @@ def test_incomplete_source(tmp_path: Path) -> None:
         source.add(ROOT / "LICENSE", arcname="sample-1/LICENSE")
     with pytest.raises(ValueError, match="NOTICE"):
         verify_notices(path, "sample-1")
+
+
+def test_adapter_dependency_floor() -> None:
+    """Require a patched Arrow decoder even on a standalone wheel install."""
+    from packaging.requirements import Requirement
+
+    manifest = ROOT / "packages/ml_adapters/pyproject.toml"
+    deps = tomllib.loads(manifest.read_text())["project"]["dependencies"]
+    (arrow,) = [Requirement(dep) for dep in deps if dep.startswith("pyarrow")]
+    assert "26.0.0" not in arrow.specifier and "23.0.1" not in arrow.specifier
+    assert "26.0.1" in arrow.specifier

@@ -63,6 +63,7 @@ def test_upgrade_probe(tmp_path: Path, version: str, monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(upgrade, "run", inspect)
     upgrade._software(tmp_path, "test", trial, "direct")
     (probe,) = calls
+    compile(str(probe[3]), "<installed>", "exec")
     assert json.loads(str(probe[4])) == dict.fromkeys(packages, version)
     if version == "1.4.0":
         assert "from ml_delivery import Workflow" not in str(probe[3])

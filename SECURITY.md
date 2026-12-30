@@ -13,3 +13,11 @@ Security reviews focus on the current patch of the 1.5 series. Run one
 trusted writer per local workspace. Treat model files, plugins and job
 providers as executable code. Use an isolated environment and keep
 backups. See [workspace safety](docs/operations.md).
+
+## Dependency advisories
+
+The tabular tools install [LightGBM](https://github.com/advisories/GHSA-fhjh-xqqj-cjf5).
+Train models locally and never load an untrusted model or checkpoint.
+The plotting dependencies also install [Pillow](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9).
+Avoid running ImageMath expressions on untrusted inputs. Review both
+advisories before using these packages in a shared environment.
