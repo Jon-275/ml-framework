@@ -10,8 +10,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 GUIDE = ROOT / "docs"
 ENGINEERING = ROOT / "engineering"
-VERSION = "1.5.0"
-TAG = "v1.5"
+VERSION = "1.5.1"
+TAG = "v1.5.1"
 CHECKOUT = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
 
 
@@ -39,7 +39,10 @@ def check_page(page: Path, root: Path) -> set[Path]:
     """Check destinations on each page, even if the page has no incoming links."""
     assert page.resolve().is_relative_to(root), page
     text = page.read_text()
-    assert not historical_reference(page.name + "\n" + text), page
+    if page != ROOT / "CHANGELOG.md":
+        assert not historical_reference(page.name + "\n" + text.replace("](CHANGELOG.md)", "]")), (
+            page
+        )
     if page.is_relative_to(GUIDE) or page == ROOT / "README.md":
         assert "engineering/" not in text
     targets = set()
@@ -126,7 +129,9 @@ def test_current_documentation() -> None:
 def test_current_installation_is_bound_to_the_checked_files() -> None:
     """Bind the installation commands to every published wheel and source archive."""
     text = (GUIDE / "install.md").read_text()
-    assert CHECKOUT == VERSION and TAG == "v" + VERSION.rsplit(".", 1)[0]
+    assert CHECKOUT == VERSION and TAG == "v" + VERSION
+    assert f"git clone --branch {TAG} --depth 1 https://github.com/Jon-275/ml-framework.git" in text
+    assert "gh release download" not in text
     packages = (
         "ml_adapters",
         "ml_contracts",
@@ -150,9 +155,11 @@ def test_current_installation_is_bound_to_the_checked_files() -> None:
     wheels = [f for f in names if f.endswith(".whl")]
     assert sorted(re.findall(r"\./([\w.-]+\.whl)", text)) == wheels
     steps = [
-        f"gh release download {TAG} -R Jon-275/ml-framework",
+        f"https://github.com/Jon-275/ml-framework/releases/download/{TAG}",
+        'curl -fsSL "$base/SHA256SUMS"',
         pin,
         "shasum -a 256 -c -",
+        'curl -fsSL "$base/$file"',
         "shasum -a 256 -c SHA256SUMS",
         "uv pip install",
         "uv pip check",

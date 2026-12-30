@@ -106,7 +106,7 @@ def _build(
     return ProfileBuild(folder, version, manifest, check.digest(manifest))
 
 
-@pytest.mark.parametrize("version", [DEV, "1.5.0"])
+@pytest.mark.parametrize("version", [DEV, "1.5.0", "1.5.1"])
 def test_history(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str) -> None:
     """Separate independent reviewed identities and fail closed on dependency drift."""
     from scripts.check_generation import fingerprint, qualify_profiles

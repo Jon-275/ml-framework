@@ -252,7 +252,7 @@ def retained(
     matrix = WORKFLOW_PROFILES if workflow else HISTORICAL_PROFILES
     if (
         workflow
-        and version != "1.5.0"
+        and version not in {"1.5.0", "1.5.1"}
         and not re.fullmatch(r"1\.([1-9][0-9]*|0)\.(0|[1-9][0-9]*)\.dev(0|[1-9][0-9]*)", version)
     ):
         raise ValueError("Expected a supported workflow version")

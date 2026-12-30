@@ -5,9 +5,11 @@ import json
 import os
 import subprocess
 import sys
+import tarfile
 import tempfile
 import tomllib
 from pathlib import Path
+from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 HISTORICAL_PACKAGES = ("ml_contracts", "ml_framework", "ml_delivery", "ml_adapters", "ml_http")
@@ -165,6 +167,29 @@ def profiles(folder: Path) -> dict[str, tuple[str, ...]]:
     return WORKFLOW_PROFILES.copy()
 
 
+def verify_notices(path: Path, stem: str) -> None:
+    """Check the actual contents without extracting untrusted paths."""
+    for filename in ("LICENSE", "NOTICE"):
+        message = f"{path.name}: missing or altered {filename}"
+        try:
+            if path.suffix == ".whl":
+                with ZipFile(path) as wheel:
+                    data = wheel.read(f"{stem}.dist-info/licenses/{filename}")
+            else:
+                with tarfile.open(path, "r:gz") as source:
+                    member = source.getmember(f"{stem}/{filename}")
+                    if not member.isfile():
+                        raise ValueError(message)
+                    stream = source.extractfile(member)
+                    if stream is None:
+                        raise ValueError(message)
+                    data = stream.read()
+        except KeyError as error:
+            raise ValueError(message) from error
+        if data != (ROOT / filename).read_bytes():
+            raise ValueError(message)
+
+
 def verify(folder: Path) -> None:
     """Exercise direct and rebuilt wheels without resolving ML packages from an index."""
     checked = profiles(ROOT / "packages")
@@ -184,6 +209,10 @@ def verify(folder: Path) -> None:
     for name, version in versions.items():
         archive = direct / f"{name}-{version}.tar.gz"
         run("uv", "build", archive, "--wheel", "--no-build-isolation", "-o", rebuilt)
+        stem = f"{name}-{version}"
+        verify_notices(archive, stem)
+        for build in (direct, rebuilt):
+            verify_notices(build / f"{stem}-py3-none-any.whl", stem)
     summary: dict[str, object] = {
         "python": sys.version,
         "revision": run("git", "rev-parse", "HEAD").strip(),

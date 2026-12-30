@@ -29,18 +29,18 @@ DEPS = {
 
 def test_release_graph() -> None:
     """An optional extra must not select a different internal generation."""
-    assert tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"] == "1.5.0"
+    assert tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"] == "1.5.1"
     lock = tomllib.loads((ROOT / "uv.lock").read_text())["package"]
     assert {p["name"]: p["version"] for p in lock if p["name"] in DEPS} == dict.fromkeys(
-        DEPS, "1.5.0"
+        DEPS, "1.5.1"
     )
     for package, expected in DEPS.items():
-        assert md.version(package) == "1.5.0"
+        assert md.version(package) == "1.5.1"
         deps = [Requirement(line) for line in md.requires(package) or ()]
         internal = [d for d in deps if d.name.startswith("ml-")]
         assert len(internal) == len(expected)
         assert set(internal) == {
-            Requirement(line.replace(";", "==1.5.0;") if ";" in line else line + "==1.5.0")
+            Requirement(line.replace(";", "==1.5.1;") if ";" in line else line + "==1.5.1")
             for line in expected
         }
         for dep in internal:
@@ -57,6 +57,7 @@ def test_release_graph() -> None:
                 "1.4.0rc1",
                 "1.4.0",
                 "1.5.0.dev1",
+                "1.5.0",
                 "1.1.2",
             ):
                 assert not dep.specifier.contains(other, prereleases=True)

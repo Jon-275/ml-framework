@@ -30,5 +30,8 @@ jobs:
       - run: uv run --locked lint-imports --no-cache
       - run: uv run --locked python scripts/export_schemas.py --check
       - run: uv run --locked python -m pytest -q -m 'not network'
-      - run: uv build --all-packages --wheel --no-build-isolation
+      - run: uv build --all-packages --no-build-isolation
+      - name: Verify release archive checksums
+        working-directory: dist
+        run: sha256sum --check ../engineering/workflow-sha256.txt
       - run: uv run --locked ml-delivery --workspace work/demo demo --algorithm logistic-regression --run-id test

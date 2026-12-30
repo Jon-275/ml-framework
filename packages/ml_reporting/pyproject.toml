@@ -4,11 +4,12 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ml-reporting"
-version = "1.5.0"
+version = "1.5.1"
 description = "Verified local analysis and presentation readers"
 requires-python = ">=3.12,<3.13"
 license = "Apache-2.0"
-dependencies = ["ml-contracts==1.5.0"]
+license-files = ["LICENSE", "NOTICE"]
+dependencies = ["ml-contracts==1.5.1"]
 
 [project.scripts]
 ml-reporting = "ml_reporting.cli:main"
