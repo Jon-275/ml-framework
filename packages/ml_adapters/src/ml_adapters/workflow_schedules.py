@@ -89,20 +89,21 @@ def _unused(db: Connection, workspace: str, name: str) -> None:
 
 
 def _save(db: Connection, item: Series, authorize: ledger.Authorize) -> Series:
-    """Persist the verified definition, visible request keys and ordered dispatch links."""
-    db.execute(
-        """INSERT INTO workflow_series VALUES(?,?,?,?,?,?)
-        ON CONFLICT(workspace,id) DO UPDATE SET stop=excluded.stop,
-        payload=excluded.payload,digest=excluded.digest""",
+    """Update only the verified series selected by stop or advance."""
+    changed = db.execute(
+        """UPDATE workflow_series SET stop=?,payload=?,digest=?
+        WHERE workspace=? AND id=? AND start=?""",
         (
-            item.template.workspace,
-            item.schedule_id,
-            item.template.request_id,
             item.stop_id,
             item.model_dump_json(),
             item.digest(),
+            item.template.workspace,
+            item.schedule_id,
+            item.template.request_id,
         ),
     )
+    if changed.rowcount != 1:
+        raise ValueError("Invalid schedule commitment.")
     ledger._allow(item.template, authorize)
     return item
 
@@ -116,16 +117,32 @@ def register(root: Path, item: Series, authorize: ledger.Authorize) -> Series:
             workspace TEXT NOT NULL,id TEXT NOT NULL,start TEXT NOT NULL,stop TEXT,
             payload TEXT NOT NULL,digest TEXT NOT NULL,
             PRIMARY KEY(workspace,id),UNIQUE(workspace,start),UNIQUE(workspace,stop)) STRICT""")
-        for row in _read(db, binding.workspace):
+        rows = _read(db, binding.workspace)
+        for row in rows:
             if binding.request_id == row.template.request_id:
                 if (row.config, row.template) != (item.config, binding):
                     raise ledger.RequestConflict("Changed schedule request.")
                 ledger._allow(row.template, authorize)
                 return row
+        for row in rows:
+            if item.schedule_id == row.schedule_id:
+                raise ledger.RequestConflict("Schedule ID already used.")
             if item.config == row.config and row.stopped is None:
                 raise ledger.RequestConflict("Stop the existing schedule before replacement.")
         _unused(db, binding.workspace, binding.request_id)
-        return _save(db, item, authorize)
+        db.execute(
+            "INSERT INTO workflow_series VALUES(?,?,?,?,?,?)",
+            (
+                binding.workspace,
+                item.schedule_id,
+                binding.request_id,
+                item.stop_id,
+                item.model_dump_json(),
+                item.digest(),
+            ),
+        )
+        ledger._allow(binding, authorize)
+        return item
 
 
 def _select(db: Connection, workspace: str, identity: str) -> Series:

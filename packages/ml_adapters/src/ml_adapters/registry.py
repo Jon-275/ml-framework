@@ -133,13 +133,19 @@ def _claim_reserved(
 ) -> None:
     """Commit a whole panel once, including an unsuccessful test, with its receipt."""
     release = receipt.candidate
-    if not release or release.model.algorithm.task not in ("classification", "regression"):
-        return
-    model = release.model
     panel = receipt.holdout
-    if model.lifecycle != "active":
+    if (
+        receipt.action != "comparison"
+        or release is None
+        or release.model.algorithm.task not in ("classification", "regression")
+        or release.model.lifecycle != "active"
+    ):
+        if panel is not None:
+            raise ValueError("invalid reserved comparison")
         return
     if not receipt.decision or receipt.decision.status != "eligible":
+        if panel is not None:
+            raise ValueError("invalid reserved comparison")
         if receipt.activated:
             raise ValueError("activation requires eligible validation")
         return
