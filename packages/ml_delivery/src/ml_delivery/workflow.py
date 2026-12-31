@@ -443,7 +443,9 @@ class Workflow:
         if spec.readiness in ("missing", "version_mismatch"):
             raise ProviderUnavailable("Install the declared provider version.")
         limitations: list[str] = [] if spec.readiness == "ready" else [spec.readiness]
-        if doc["mode"] in ("score", "monitor"):
+        if doc["mode"] in ("score", "monitor") or (
+            doc["mode"] == "compare" and doc["execution"].get("schedule") is not None
+        ):
             limitations.append("INSPECTION_UNAVAILABLE")
         action = (
             "Review settings only. Data inspection is unavailable for this design."
@@ -477,14 +479,22 @@ class Workflow:
         spec = self._design.spec()
         if spec.mode in ("score", "monitor"):
             raise InspectionUnavailable("Batch inspection requires pinned model evidence.")
+        if spec.execution.schedule is not None and not isinstance(spec.model, FitModel):
+            raise InspectionUnavailable("Only fit and evaluation workflows can be scheduled.")
         if self._design.readiness in ("missing", "version_mismatch"):
             raise ProviderUnavailable("Install the declared provider version.")
         source = self._inputs.read(spec.data.source, "data")
         if not isinstance(spec.model, FitModel) or spec.model.task != "classification":
             from .workflow_execution import _inspect
 
+            design = self._design
+            if spec.execution.schedule is not None:
+                # Inspect the same fit task that registration would stage, without registering.
+                document = design.document()
+                del document["execution"]["schedule"]
+                design = resolve(document)
             try:
-                counts = _inspect(self._design, source).counts
+                counts = _inspect(design, source).counts
             except (ValueError, ArithmeticError):
                 counts = {}
             return Receipt(

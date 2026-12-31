@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from ml_delivery import Workflow
 from ml_delivery.intake_example import init_decision
+from ml_delivery.workflow import InspectionUnavailable
 from tests.test_workflow_31 import DRAFT
 from tests.test_workflow_40 import observations, profile
 from tests.test_workflow_41 import sites
@@ -14,7 +15,10 @@ from tests.test_workflow_supplied import panel
 
 
 @pytest.mark.parametrize("name", ["clustering", "regression", "forecast", "pair"])
-def test_preflight(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+@pytest.mark.parametrize("scheduled", [False, True])
+def test_preflight(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, scheduled: bool
+) -> None:
     """Source validation cannot write a workspace or require an estimator for pairs."""
     monkeypatch.chdir(tmp_path)
     if name == "pair":
@@ -22,11 +26,29 @@ def test_preflight(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str) -
     else:
         doc = profile(name).model_dump(mode="json")
         raw = {"clustering": sites, "regression": observations, "forecast": source}[name]()
+    if scheduled:
+        doc["execution"]["schedule"] = dict(
+            timezone="UTC",
+            local_time="06:00",
+            frequency="daily",
+            input_cutoff="scheduled_instant",
+            missed="skip_recorded",
+        )
     workflow = Workflow.from_draft(doc, workspace="work")
+    if scheduled:
+        with pytest.raises(ValueError, match="UNSUPPORTED_OPERATION"):
+            workflow.submit(request_id="unscheduled")
+        if name == "pair":
+            assert "INSPECTION_UNAVAILABLE" in workflow.preview().limitations
+            with pytest.raises(InspectionUnavailable, match="schedule"):
+                workflow.check_data()
+            assert not Path("work").exists()
+            return
     path = Path(doc["data"]["source"])
     path.write_bytes(raw)
     assert "INSPECTION_UNAVAILABLE" not in workflow.preview().limitations
     checked = workflow.check_data().require_valid()
+    assert checked.config_id == workflow.preview().config_id
     assert sum(checked.details["split_counts"].values()) == doc["data"]["expected_rows"]
     path.write_bytes(raw + b"bad\n")
     assert not workflow.check_data().data_valid

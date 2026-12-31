@@ -229,6 +229,30 @@ def test_invalid_schedule_and_expiry_only_queue_notices(
     assert notify.notify.call_count == 2
 
 
+def test_tick_defers_remaining_planned_notices(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A receiver outage must leave later notices due and allow eligible jobs to run."""
+    agent = worker(tmp_path)
+    for name in ("first", "second", "third", "valid"):
+        agent.register(job(name))
+    with agent.journal._connect() as db:
+        db.execute("UPDATE schedules SET config='invalid' WHERE schedule_id!='valid'")
+    send = Mock(return_value="timeout")
+    monkeypatch.setattr(s, "deliver", send)
+    assert [row["state"] for row in agent.tick()] == ["succeeded"]
+    with agent.journal._connect() as db:
+        rows = db.execute(
+            "SELECT attempts FROM notices WHERE state='pending' "
+            "AND payload LIKE '%schedule_invalid%'"
+        ).fetchall()
+    assert sorted(rows) == [(0,), (0,), (1,)]
+    send.return_value = None
+    send.reset_mock()
+    assert worker(tmp_path).deliver_notices() == {}
+    assert send.call_count == 2
+
+
 def test_interrupted_plan_rolls_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     agent = worker(tmp_path)
     agent.register(job("first"))
