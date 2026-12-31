@@ -50,7 +50,7 @@ def serving_grid(
     fitted: set[str],
     history_end: pd.Timestamp,
 ) -> ForecastGrid:
-    """Reconcile the complete roster, then project only the evaluated series."""
+    """Reconcile the roster and check the timezone-aware history on the UTC grid."""
     cohort = frozenset(item.series_id for item in evaluation.folds[0].series)
     if requested != fitted or fitted != cohort.union(evaluation.excluded_zero_scale_series):
         raise ValueError(
@@ -61,6 +61,9 @@ def serving_grid(
     cutoffs = tuple(pd.Timestamp(f.trained_through or f.cutoff) for f in evaluation.folds)
     index, _ = _selection(cutoffs, origin, forecast, MAXIMUM_LEAD)
     fit = cutoffs[index].tz_convert("UTC")
+    if history_end.tzinfo is None:
+        raise ValueError("forecast history must be timezone-aware")
+    history_end = history_end.tz_convert("UTC")
     # validate_grid has already checked spacing, so compare one instant for phase.
     if forecast.frequency == "monthly":
         aligned = (
