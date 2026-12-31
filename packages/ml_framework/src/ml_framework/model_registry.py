@@ -15,7 +15,7 @@ defaults of its own:
   catalog calls it (``build_with_factory``) and checks that what it returns
   fits the task.
 - :func:`make_model` builds the model an ``AlgorithmSpec`` names for its task,
-  through the contract factories (Prophet through the catalog).
+  through the contract factories for supported providers.
 - :func:`get_registry` and :class:`AlgorithmRegistry` are deprecated views over
   the catalog, for code that used the registry object.
 """
@@ -254,13 +254,13 @@ def make_model(spec: AlgorithmSpec, dataset: DatasetSpec | None) -> Any:
     Classification, regression and clustering go through the contract
     factories (the dataset's preprocessor, then the catalog estimator with the
     contract's parameters over its defaults; or the registered factory). For
-    forecasting, Prophet is built by the catalog (``dataset`` is not used);
-    the other forecasters need a forecast contract: use
+    forecasting, registered providers can supply their own factory or defaults.
+    For built-in forecasters use
     :func:`ml_framework.forecast_models.make_forecaster`.
 
     Raises:
         ValueError: An unknown id, a contract that does not check out, or a
-            forecaster other than Prophet.
+            forecaster that needs a forecast contract or is unavailable.
         TypeError: A registered factory returned a model the task cannot use.
     """
     if spec.task == "forecasting":
@@ -270,7 +270,7 @@ def make_model(spec: AlgorithmSpec, dataset: DatasetSpec | None) -> Any:
         if algorithm_catalog.has_factory(algorithm_id, "forecasting"):
             check_implementation_version(spec, algorithm_id)
             return algorithm_catalog.build_with_factory(algorithm_id, "forecasting", spec, dataset)
-        # Prophet and any registered forecaster declare their defaults, so the
+        # Registered forecasters can declare their defaults, so the
         # catalog builds them; the other built-in forecasters need a forecast
         # contract and are make_forecaster's.
         if "forecasting" not in algorithm_catalog.get(algorithm_id).defaults:

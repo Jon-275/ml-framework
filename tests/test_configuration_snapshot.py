@@ -153,7 +153,17 @@ def test_registry_forecaster_receives_detached_overrides() -> None:
         with pytest.raises(ValueError, match="prophet.*unavailable"):
             make_model(spec, None)
         build.assert_not_called()
-    detached = spec.fit_copy().parameters
+    from dataclasses import replace
+
+    supported = spec.model_copy(update={"algorithm_id": "autoets"})
+    entry = replace(catalog.get("autoets"), defaults={"forecasting": {}})
+    with (
+        patch.object(catalog, "get", return_value=entry),
+        patch("ml_framework.algorithms.check_implementation_version"),
+        patch.object(catalog, "build_estimator") as build,
+    ):
+        make_model(supported, None)
+    detached = build.call_args.args[2]
     points = detached["changepoints"]
     assert isinstance(points, list)
     points.clear()

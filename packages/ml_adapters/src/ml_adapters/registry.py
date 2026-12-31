@@ -20,6 +20,7 @@ from ml_contracts import (
     canonical_digest,
 )
 from ml_contracts.base import Digest, Identifier
+from ml_framework.algorithm_catalog import require_supported
 from pydantic import Field, model_validator
 
 from . import authority, forecast_support
@@ -416,13 +417,16 @@ class ReleaseRegistry:
                 or receipt.reference_evaluation is not None
             ):
                 raise ValueError("rollback must restore the current predecessor")
-            return self.authorized_release(after.model_id, after.release_id, conn=conn)
+            previous = self.authorized_release(after.model_id, after.release_id, conn=conn)
+            require_supported(previous.model.algorithm.algorithm_id)
+            return previous
         candidate = receipt.candidate
         decision = receipt.decision
         reference = receipt.reference_evaluation
         if candidate is None or decision is None or reference is None or policy is None:
             raise ValueError("activation requires a candidate, policy and comparison evidence")
         model = candidate.model
+        require_supported(model.algorithm.algorithm_id)
         baseline = model.activation_baseline()
         if (
             after.release_id != candidate.release_id

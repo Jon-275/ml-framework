@@ -17,8 +17,8 @@ Earlier releases wrote other spellings (``random_forest``,
 forecasters ``statsforecast.autoets``, ``native.seasonal-naive``,
 ``mlforecast.random-forest`` and ``prophet.prophet``), and those are kept in
 model contracts, model registries and run records. They are aliases:
-:func:`resolve` and :func:`canonical_id` map them to the canonical id when a
-name is read, and only canonical ids are written. A spelling that named a task
+:func:`canonical_id` identifies historical names, including isolated providers.
+:func:`resolve` accepts only supported algorithms. A spelling that named a task
 (``...-regressor``, or any dotted forecasting id) only resolves for that task.
 
 Each entry also declares, once per task, whether it is tuned
@@ -42,9 +42,7 @@ pipeline that ends in it. The contract factories in :mod:`ml_framework`
 in ``gtm_models.algorithm_catalog`` and the ``ml-delivery`` scheduler all build
 through them, so an id with no explicit parameters is the same estimator,
 with the same parameters, everywhere. A caller's parameters override the
-defaults; scikit-learn's size names (``n_estimators``, ``max_depth``) are
-translated for CatBoost, and ``max_depth=None`` means each library's own
-"no limit" (or its own default depth, for XGBoost and CatBoost).
+defaults. A depth of ``None`` means no limit or the library default for XGBoost.
 
 Importing this module imports no estimator or tuning library:
 :func:`estimator_class` imports the estimator it is asked for, and
@@ -946,8 +944,7 @@ def resolve(name: str, task: str | None = None) -> tuple[Algorithm, Task]:
     name gives the algorithm's default (first) task.
 
     Raises:
-        ValueError: ``name`` is not an id or old spelling, or (with ``task``)
-            not one for that task.
+        ValueError: Unknown or isolated provider, or unsupported task.
     """
     require_supported(name)
     found = _lookup(name, task)

@@ -22,7 +22,10 @@ CatBoost and Prophet also stay outside the install because their plotting
 dependencies bring in Pillow. Never load untrusted model files.
 
 Create a fresh environment when upgrading. Keep old models and their
-evidence separate. Reusing a name does not convert a trained model.
+evidence separate. If an active model uses an unavailable provider, use a
+new model ID with a matching policy or start in a separate workspace.
+Validate the replacement and obtain approval before redirecting jobs.
+The old ID cannot be scored or replaced in place while that model is active.
 For tabular data, evaluate XGBoost or random forest with training-only
 preprocessing. For forecasts, compare AutoETS or AutoARIMA with seasonal
 naive over the same dates. Review errors and recalibrate before promotion.
