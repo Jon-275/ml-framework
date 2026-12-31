@@ -10,11 +10,14 @@ import functools
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import stat
 import sys
+import sysconfig
 import types
 from collections.abc import Iterator
+from configparser import ConfigParser, Error
 from dataclasses import dataclass
 from importlib.machinery import PathFinder
 from pathlib import Path
@@ -33,6 +36,61 @@ def _regular(root: Path, relative: Path) -> Path:
     return path
 
 
+def _verified(path: Path, expected: str, size: str) -> str:
+    """Compare a regular file with its recorded SHA-256 and byte count."""
+    with path.open("rb") as source:
+        digest = hashlib.file_digest(source, "sha256").digest()
+    actual = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+    if expected != "sha256=" + actual or size != str(path.stat().st_size):
+        raise ValueError("Installed payload differs from wheel inventory")
+    return actual
+
+
+class _EntryPoints(ConfigParser):
+    """Preserve case so a different launcher cannot match by folding its name."""
+
+    def optionxform(self, optionstr: str) -> str:
+        """Compare the exact installed command name."""
+        return optionstr
+
+
+def _check_launchers(root: Path, metadata: Path, rows: dict[str, tuple[str, str]]) -> None:
+    """Verify installer wrappers without admitting them as importable provider code."""
+    paths = sysconfig.get_paths()
+    directory = Path(paths["scripts"])
+    # macOS exposes the same virtual environment under /var and /private/var.
+    scripts = directory.parent.resolve(strict=True) / directory.name
+    if root not in {Path(paths[key]).resolve() for key in ("purelib", "platlib")}:
+        raise ValueError("Unexpected installation root")
+    entry = metadata / "entry_points.txt"
+    expected, size = rows.get(entry.as_posix(), ("", ""))
+    source = _regular(root, entry)
+    _verified(source, expected, size)
+    config = _EntryPoints(interpolation=None, delimiters=("=",))
+    try:
+        config.read_string(source.read_text(encoding="utf-8"))
+    except Error as exc:
+        raise ValueError("Invalid console script metadata") from exc
+    if config.defaults() or "console_scripts" not in config:
+        raise ValueError("Missing console script declarations")
+    allowed = {
+        Path(os.path.relpath(scripts / key, root)).as_posix(): key
+        for key, target in config["console_scripts"].items()
+        if re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]*", key)
+        and re.fullmatch(
+            r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*:[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*",
+            target,
+            re.ASCII,
+        )
+    }
+    for name, (expected, size) in rows.items():
+        if ".." not in Path(name).parts:
+            continue
+        if name not in allowed:
+            raise ValueError("Unexpected path outside wheel")
+        _verified(_regular(scripts, Path(allowed[name])), expected, size)
+
+
 def _measure(folder: Path) -> dict[Path, str]:
     """Verify the recorded payload against disk, including helpers and packaged data."""
     root = folder.parent.resolve(strict=True)
@@ -41,7 +99,7 @@ def _measure(folder: Path) -> dict[Path, str]:
     # Distribution.files silently omits missing files on Python 3.12.
     record = _regular(root, Path(folder.name) / "RECORD")
     payload: dict[Path, str] = {}
-    seen: set[str] = set()
+    rows: dict[str, tuple[str, str]] = {}
     with record.open(encoding="utf-8", newline="") as manifest:
         for name, expected, size in csv.reader(manifest, strict=True):
             relative = Path(name)
@@ -49,21 +107,23 @@ def _measure(folder: Path) -> dict[Path, str]:
                 not relative.parts
                 or relative.is_absolute()
                 or relative.as_posix() != name
-                or ".." in relative.parts
                 or "\\" in name
-                or name in seen
+                or name in rows
             ):
                 raise ValueError("Invalid wheel inventory")
-            seen.add(name)
-            if relative.parts[0] == folder.name or "__pycache__" in relative.parts:
-                continue
-            path = _regular(root, relative)
-            with path.open("rb") as source:
-                digest = hashlib.file_digest(source, "sha256").digest()
-            actual = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
-            if expected != "sha256=" + actual or size != str(path.stat().st_size):
-                raise ValueError("Installed payload differs from wheel inventory")
-            payload[path] = actual
+            rows[name] = expected, size
+    if any(".." in Path(name).parts for name in rows):
+        _check_launchers(root, Path(folder.name), rows)
+    for name, (expected, size) in rows.items():
+        relative = Path(name)
+        if (
+            ".." in relative.parts
+            or relative.parts[0] == folder.name
+            or "__pycache__" in relative.parts
+        ):
+            continue
+        path = _regular(root, relative)
+        payload[path] = _verified(path, expected, size)
     return payload
 
 
