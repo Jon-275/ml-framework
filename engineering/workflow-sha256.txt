@@ -1,5 +1,5 @@
-8f35eaae251fb79f10a4228504db4aca06b9b5fead381a938a98addc97c5b6d2  ml_adapters-1.5.2-py3-none-any.whl
-f824c0bb56337d1cae55ca3e48cbe0c4564078304648e0142182b17b657a4997  ml_adapters-1.5.2.tar.gz
+b3b1d80764ac70efaf1f0518c028b0b1233dee1f926d08d43a9bf5ac161a5527  ml_adapters-1.5.2-py3-none-any.whl
+d480bb94dd3024e53cd8dbc6bfb0dd4d569c30e82a5826a18c59c3aa329fb4db  ml_adapters-1.5.2.tar.gz
 6c188ccd7961e8f09ce899c0a01172af1ca816a6da06c35d13233947e9c65026  ml_contracts-1.5.2-py3-none-any.whl
 ac9ae5b557bbbef465268c4716f5fb110cedfcf012a2f549c20a09d5d6520450  ml_contracts-1.5.2.tar.gz
 4d987c6db4b1138e9e5087217ba5a9b7a13197d69ec4eae293a01adfc8d5de98  ml_delivery-1.5.2-py3-none-any.whl

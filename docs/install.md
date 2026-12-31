@@ -40,7 +40,7 @@ six source archives. Installation starts only after those checks pass.
 ```sh
 base=https://github.com/Jon-275/ml-framework/releases/download/v1.5.2
 curl -fsSL "$base/SHA256SUMS" -o SHA256SUMS &&
-printf '%s  SHA256SUMS\n' 'df07ca1258eb5d1077952136ddc316f082d1a8299b94081be3bc536a70970603' | shasum -a 256 -c - &&
+printf '%s  SHA256SUMS\n' 'faeaeb07dba61499c2f1a24f67b338e6c12ac1ee9ed9a4592b20421c97b49007' | shasum -a 256 -c - &&
 while read -r hash file; do
   curl -fsSL "$base/$file" -o "$file" || exit 1
 done < SHA256SUMS &&
