@@ -20,7 +20,7 @@ def add_workflow(sub: argparse._SubParsersAction[EnvelopeArgumentParser]) -> Non
     """Add a namespace without changing existing command signatures."""
     parser = sub.add_parser("workflow", help="design and check one workflow")
     parser.add_argument("--json", action="store_true", help="return workflow/response-1")
-    parser.add_argument("--grant-ref", help=argparse.SUPPRESS)
+    parser.add_argument("--grant-ref", help="reference to an approved grant for submission")
     verbs = parser.add_subparsers(dest="operation", required=True)
     for name, help_text in (
         ("validate", "validate settings without reading data"),
@@ -33,32 +33,59 @@ def add_workflow(sub: argparse._SubParsersAction[EnvelopeArgumentParser]) -> Non
             cmd.add_argument("--against", help="a saved design name in the same directory")
     for verb in ("run", "submit"):
         cmd = verbs.add_parser(verb, help="execute a fixed local renewal design")
-        cmd.add_argument("path")
-        cmd.add_argument("--request-id", required=True)
+        cmd.add_argument("path", help="local workflow YAML or JSON file")
+        cmd.add_argument(
+            "--request-id", required=True, help="unique ID for this request and its retries"
+        )
     schedule = verbs.add_parser(
         "schedule", help="register a daily workflow with operator permission"
     )
-    schedule.add_argument("path")
-    schedule.add_argument("--request-id", required=True)
+    schedule.add_argument("path", help="local workflow YAML or JSON file")
+    schedule.add_argument(
+        "--request-id", required=True, help="unique ID for this request and its retries"
+    )
     stop = verbs.add_parser("stop-schedule", help="stop future scheduled submissions")
-    stop.add_argument("--schedule-id", required=True)
-    stop.add_argument("--request-id", required=True)
+    stop.add_argument("--schedule-id", required=True, help="ID of the schedule to stop")
+    stop.add_argument(
+        "--request-id", required=True, help="unique ID for this request and its retries"
+    )
     pair = verbs.add_parser("compare", help="compare saved validation panels")
     for arg in ("--run-id", "--against", "--request-id"):
-        pair.add_argument(arg, required=True)
+        pair.add_argument(
+            arg,
+            required=True,
+            help={
+                "--run-id": "ID of the run to evaluate",
+                "--against": "ID of the comparison run",
+                "--request-id": "unique ID for this comparison",
+            }[arg],
+        )
     worker = verbs.add_parser("worker", help="serve the local queue until stopped")
-    worker.add_argument("--once", action="store_true")
+    worker.add_argument("--once", action="store_true", help="process the queue once and exit")
     for verb in ("wait", "cancel", "retry"):
-        cmd = verbs.add_parser(verb)
-        cmd.add_argument("--run-id" if verb == "retry" else "--job-id", required=True)
+        cmd = verbs.add_parser(
+            verb,
+            help={
+                "wait": "wait for a job to finish",
+                "cancel": "request cancellation",
+                "retry": "retry a saved run",
+            }[verb],
+        )
+        cmd.add_argument(
+            "--run-id" if verb == "retry" else "--job-id",
+            required=True,
+            help="saved run ID" if verb == "retry" else "accepted job ID",
+        )
         if verb == "wait":
-            cmd.add_argument("--timeout", type=int, default=600)
+            cmd.add_argument("--timeout", type=int, default=600, help="maximum wait in seconds")
         else:
-            cmd.add_argument("--request-id", required=True)
+            cmd.add_argument(
+                "--request-id", required=True, help="unique ID for this request and its retries"
+            )
     status = verbs.add_parser("status", help="reopen one accepted request")
     match = status.add_mutually_exclusive_group(required=True)
     for flag in ("--request-id", "--job-id", "--run-id", "--schedule-id"):
-        match.add_argument(flag)
+        match.add_argument(flag, help="look up the saved " + flag[2:-3] + " by ID")
     for verb in ("verify", "inspect", "report"):
         cmd = verbs.add_parser(
             verb,
@@ -66,9 +93,11 @@ def add_workflow(sub: argparse._SubParsersAction[EnvelopeArgumentParser]) -> Non
             if verb != "report"
             else "publish a presentation from saved evidence",
         )
-        cmd.add_argument("--run-id", required=True)
+        cmd.add_argument("--run-id", required=True, help="ID of the saved run")
         if verb == "report":
-            cmd.add_argument("--request-id", required=True)
+            cmd.add_argument(
+                "--request-id", required=True, help="unique ID for this request and its retries"
+            )
     draft = verbs.add_parser("draft", help="create a new private draft")
     group = draft.add_mutually_exclusive_group(required=True)
     group.add_argument("--template", choices=("renewal",), help="start with synthetic inputs")

@@ -17,8 +17,8 @@ Earlier releases wrote other spellings (``random_forest``,
 forecasters ``statsforecast.autoets``, ``native.seasonal-naive``,
 ``mlforecast.random-forest`` and ``prophet.prophet``), and those are kept in
 model contracts, model registries and run records. They are aliases:
-:func:`resolve` and :func:`canonical_id` map them to the canonical id when a
-name is read, and only canonical ids are written. A spelling that named a task
+:func:`canonical_id` identifies historical names, including isolated providers.
+:func:`resolve` accepts only supported algorithms. A spelling that named a task
 (``...-regressor``, or any dotted forecasting id) only resolves for that task.
 
 Each entry also declares, once per task, whether it is tuned
@@ -42,9 +42,7 @@ pipeline that ends in it. The contract factories in :mod:`ml_framework`
 in ``gtm_models.algorithm_catalog`` and the ``ml-delivery`` scheduler all build
 through them, so an id with no explicit parameters is the same estimator,
 with the same parameters, everywhere. A caller's parameters override the
-defaults; scikit-learn's size names (``n_estimators``, ``max_depth``) are
-translated for CatBoost, and ``max_depth=None`` means each library's own
-"no limit" (or its own default depth, for XGBoost and CatBoost).
+defaults. A depth of ``None`` means no limit or the library default for XGBoost.
 
 Importing this module imports no estimator or tuning library:
 :func:`estimator_class` imports the estimator it is asked for, and
@@ -251,7 +249,7 @@ _KMEANS_DEFAULTS: Mapping[str, Any] = {
 _ML_FRAMEWORK = ("ml-framework",)
 _SEASONAL_FORECASTER = "ml_framework.forecast_models:SeasonalForecaster"
 
-ALGORITHMS: tuple[Algorithm, ...] = (
+_KNOWN: tuple[Algorithm, ...] = (
     Algorithm(
         id="random-forest",
         library="scikit-learn",
@@ -504,11 +502,14 @@ ALGORITHMS: tuple[Algorithm, ...] = (
     ),
 )
 
-_BY_ID: dict[str, Algorithm] = {a.id: a for a in ALGORITHMS}
+# Reserve old names so a plugin cannot claim a historical model identity.
+ISOLATED_PROVIDERS = frozenset({"lightgbm", "catboost", "prophet"})
+ALGORITHMS = tuple(entry for entry in _KNOWN if entry.id not in ISOLATED_PROVIDERS)
+_BY_ID: dict[str, Algorithm] = {a.id: a for a in _KNOWN}
 # Every accepted spelling -> (algorithm, the task the spelling implies or None).
 _BY_NAME: dict[str, tuple[Algorithm, Task | None]] = {
-    **{a.id: (a, None) for a in ALGORITHMS},
-    **{alias: (a, task) for a in ALGORITHMS for alias, task in a.aliases.items()},
+    **{a.id: (a, None) for a in _KNOWN},
+    **{alias: (a, task) for a in _KNOWN for alias, task in a.aliases.items()},
 }
 
 
@@ -925,6 +926,17 @@ def canonical_id(name: str, task: str | None = None) -> str | None:
     return None if found is None else found[0].id
 
 
+def require_supported(name: str) -> None:
+    """Reject isolated providers before importing code or loading saved models."""
+    provider = canonical_id(name) or name
+    if provider in ISOLATED_PROVIDERS:
+        choices = "autoets or autoarima" if provider == "prophet" else "xgboost or random-forest"
+        raise ValueError(
+            f"{provider} is unavailable in this release. Keep the original environment "
+            f"for historical records. Train and validate a new candidate with {choices}."
+        )
+
+
 def resolve(name: str, task: str | None = None) -> tuple[Algorithm, Task]:
     """The algorithm and task ``name`` means; the one place names are normalised.
 
@@ -932,9 +944,9 @@ def resolve(name: str, task: str | None = None) -> tuple[Algorithm, Task]:
     name gives the algorithm's default (first) task.
 
     Raises:
-        ValueError: ``name`` is not an id or old spelling, or (with ``task``)
-            not one for that task.
+        ValueError: Unknown or isolated provider, or unsupported task.
     """
+    require_supported(name)
     found = _lookup(name, task)
     if found is None:
         allowed = algorithm_ids(task)

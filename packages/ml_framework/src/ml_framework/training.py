@@ -64,6 +64,9 @@ def fit_binary(frame: pd.DataFrame, contract: ModelContract) -> BinaryTraining:
 
 def score_binary(model: Classifier, frame: pd.DataFrame, contract: ModelContract) -> pd.DataFrame:
     """Return positive probabilities and labels in normalized key order."""
+    from .algorithm_catalog import require_supported
+
+    require_supported(contract.algorithm.algorithm_id)
     row_keys, columns = training_steps.scoring_inputs(frame, contract.dataset)
     scores = probabilities(model, columns)
     return pd.DataFrame(

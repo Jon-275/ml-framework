@@ -31,7 +31,7 @@ def test_install(tmp_path: Path) -> None:
         profiles(tmp_path)
 
 
-@pytest.mark.parametrize("version", ["1.4.0", "1.5.0.dev1", "1.5.0", "1.5.1"])
+@pytest.mark.parametrize("version", ["1.4.0", "1.5.0.dev1", "1.5.0", "1.5.1", "1.5.2"])
 def test_upgrade_probe(tmp_path: Path, version: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """Give the upgrade probe a complete command for either installed generation."""
     import json
@@ -72,3 +72,33 @@ def test_upgrade_probe(tmp_path: Path, version: str, monkeypatch: pytest.MonkeyP
             Path(probe[5]).read_bytes()
             == (Path(__file__).parent / "fixtures/workflow/forecast.yaml").read_bytes()
         )
+
+
+@pytest.mark.parametrize("version", ["1.4.0", "1.5.1", "1.5.2"])
+def test_inventory_replay(version: str) -> None:
+    """Only pinned historical releases may reproduce the older dependency set."""
+    import json
+    import resource
+    import sys
+    import time
+    from types import SimpleNamespace
+
+    expected = dict.fromkeys(installer.HISTORICAL_PACKAGES, version)
+    probe = str(installer.profile_probe(expected)[0])
+    md = SimpleNamespace(distributions=lambda: [SimpleNamespace(name="pillow", version="13.0.0")])
+    scope = dict(
+        md=md,
+        expected=expected,
+        json=json,
+        resource=resource,
+        sys=sys,
+        time=time,
+        start=time.perf_counter(),
+    )
+    fragment = probe[probe.index("inventory = {d.name") :]
+    if version == "1.5.2":
+        with pytest.raises(AssertionError):
+            exec(fragment, scope)
+    else:
+        exec(fragment, scope)
+        assert scope["inventory"] == {"pillow": "13.0.0"}

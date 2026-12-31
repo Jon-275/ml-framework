@@ -26,20 +26,13 @@ from .threads import single_threaded
 
 FREQUENCIES = {"hourly": "h", "daily": "D", "weekly": "7D", "monthly": "MS"}
 
-#: Catalog forecasting ids this adapter builds, in catalog order. Prophet is
-#: built by :func:`ml_framework.algorithm_catalog.build_estimator`, not here.
-FORECASTER_ALGORITHMS: tuple[str, ...] = tuple(
-    i for i in algorithm_catalog.algorithm_ids("forecasting") if i != "prophet"
-)
+#: Supported forecasting ids in catalog order.
+FORECASTER_ALGORITHMS: tuple[str, ...] = algorithm_catalog.algorithm_ids("forecasting")
 _STATSFORECAST = frozenset({"autoets", "autoarima"})
 _SEASONAL = frozenset({"naive", "seasonal-naive"})
 #: Where a model contract names its forecaster.
 ALGORITHM_FIELD = "algorithm.algorithm_id"
-#: How to build Prophet, which this adapter (and so ``ml-delivery``) does not.
-_PROPHET_ROUTE = (
-    "prophet is available only from Python, through the model registry: "
-    "ml_framework.model_registry.make_model(spec, dataset)"
-)
+_PROPHET_ROUTE = "prophet is unavailable in this release. Keep the original records."
 
 
 def _choices(conjunction: str = "") -> str:
@@ -75,7 +68,7 @@ def forecaster_id(name: str) -> str:
 
     Raises:
         UnknownForecasterError: ``name`` is not a forecasting id or old spelling
-            in the catalog, or it is Prophet, which the model registry builds.
+            in the catalog, or it is an isolated provider.
     """
     algorithm_id = algorithm_catalog.canonical_id(name, "forecasting")
     if algorithm_id == "prophet":
@@ -96,12 +89,14 @@ def forecaster_id(name: str) -> str:
 def alias_warning(name: str) -> str | None:
     """The deprecation note for an old spelling of a forecaster id, else ``None``.
 
-    An old spelling still builds the same forecaster, but a contract digest is
+    A supported old spelling still builds the same forecaster, but a contract digest is
     taken over the contract as written, so it differs from the same model under
     the catalog id. ``None`` for a catalog id, or for a name the catalog does
     not know (which :func:`forecaster_id` refuses).
     """
     algorithm_id = algorithm_catalog.canonical_id(name, "forecasting")
+    if algorithm_id in algorithm_catalog.ISOLATED_PROVIDERS:
+        return _PROPHET_ROUTE
     if algorithm_id is None or algorithm_id == name:
         return None
     return (
@@ -369,7 +364,7 @@ def make_forecaster(algorithm: AlgorithmSpec, forecast: ForecastSpec) -> Forecas
 
     Raises:
         UnknownForecasterError: The id is not a catalog forecaster this adapter
-            builds (Prophet is the model registry's).
+            builds.
         ValueError: The contract is not a forecasting one, uses external future
             covariates, records another library version than the one
             installed, or has invalid parameters.

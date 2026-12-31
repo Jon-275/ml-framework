@@ -46,10 +46,10 @@ def test_every_builtin_spelling_preserves_its_task_and_estimator() -> None:
             defaults.setdefault(name, task)
             assert task not in names.setdefault(name, {})
             names[name][task] = identifier
-    assert len(pairs) == 20
+    assert len(pairs) == 15
     assert pairs == {(a.id, task) for a in catalog.ALGORITHMS for task in a.tasks}
-    assert len(catalog.ALGORITHMS) == 16
-    assert len(names) == 16 + 25
+    assert len(catalog.ALGORITHMS) == 13
+    assert len(names) == 13 + 20
     assert set(names) == {name for a in catalog.ALGORITHMS for name in (a.id, *a.aliases)}
     for name, mapping in names.items():
         assert catalog.resolve(name)[1] == defaults[name]

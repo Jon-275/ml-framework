@@ -8,7 +8,7 @@ if TYPE_CHECKING:
     from .workflow import Session as Session
     from .workflow import Workflow as Workflow
 
-__version__ = "1.5.1"
+__version__ = "1.5.2"
 
 
 def __getattr__(name: str) -> type:

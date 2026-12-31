@@ -309,7 +309,7 @@ def test_prophet_says_where_it_runs(name: str) -> None:
     assert "make_forecaster" not in message
     assert message.startswith("prophet cannot be run by ml-delivery forecast-run")
     assert "use naive, seasonal-naive, autoets, autoarima or mlforecast-random-forest" in message
-    assert "ml_framework.model_registry.make_model" in message
+    assert "unavailable" in message
     assert raised.value.field == "algorithm.algorithm_id"
 
 

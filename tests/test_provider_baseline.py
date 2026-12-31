@@ -38,11 +38,15 @@ print(json.dumps([c.registered_fingerprint("probe-ridge","regression"),baseline,
 
 
 def test_canonical_inventory() -> None:
-    """All built-in names and aliases resolve to their original task and definition."""
+    """Preserve every historical name and task, including unavailable providers."""
     inventory: list[JsonValue] = []
-    for entry in catalog.all_algorithms():
+    for entry in catalog._KNOWN:
         for task, path in entry.estimators.items():
-            assert catalog.resolve(entry.id, task) == (entry, task)
+            if entry.id in catalog.ISOLATED_PROVIDERS:
+                with pytest.raises(ValueError, match="unavailable"):
+                    catalog.resolve(entry.id, task)
+            else:
+                assert catalog.resolve(entry.id, task) == (entry, task)
             inventory.append([entry.id, task, path])
         for alias, implied in entry.aliases.items():
             assert catalog.canonical_id(alias) == entry.id

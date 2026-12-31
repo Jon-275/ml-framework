@@ -4,18 +4,18 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ml-delivery"
-version = "1.5.1"
+version = "1.5.2"
 requires-python = ">=3.12,<3.13"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
-dependencies = ["ml-reporting==1.5.1", "ml-contracts==1.5.1", "ml-framework[tabular]==1.5.1", "ml-adapters[tabular]==1.5.1", "ml-http==1.5.1", "defusedxml>=0.7.1,<0.8", "pyyaml==6.0.3", "scikit-learn==1.9.1"]
+dependencies = ["ml-reporting==1.5.2", "ml-contracts==1.5.2", "ml-framework[tabular]==1.5.2", "ml-adapters[tabular]==1.5.2", "ml-http==1.5.2", "defusedxml>=0.7.1,<0.8", "pyyaml==6.0.3", "scikit-learn==1.9.1"]
 
 [project.scripts]
 ml-delivery = "ml_delivery.cli:main"
 ml-skills = "ml_delivery.skill_distribution:main"
 
 [project.optional-dependencies]
-forecast = ["ml-framework[forecast]==1.5.1"]
+forecast = ["ml-framework[forecast]==1.5.2"]
 notebook = ["notebook>=7,<8", "ipykernel>=6,<8", "nbformat>=5,<6", "nbclient>=0.10,<1"]
 
 [tool.uv.sources]

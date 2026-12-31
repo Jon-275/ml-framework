@@ -44,10 +44,6 @@ The base installation needs no extra. XGBoost uses `xgboost` on macOS and
 | `linear-regression` | regression | `linear`, `linear_regression` | sklearn.linear_model:LinearRegression | scikit-learn | tabular |
 | `xgboost` | classification | `xgboost.xgb-classifier` | xgboost:XGBClassifier | xgboost, xgboost-cpu | tabular |
 | `xgboost` | regression | `xgboost.xgb-regressor` | xgboost:XGBRegressor | xgboost, xgboost-cpu | tabular |
-| `lightgbm` | classification | `lightgbm.lgbm-classifier` | lightgbm:LGBMClassifier | lightgbm | tabular |
-| `lightgbm` | regression | `lightgbm.lgbm-regressor` | lightgbm:LGBMRegressor | lightgbm | tabular |
-| `catboost` | classification | `catboost.catboost-classifier` | catboost:CatBoostClassifier | catboost | tabular |
-| `catboost` | regression | `catboost.catboost-regressor` | catboost:CatBoostRegressor | catboost | tabular |
 | `kmeans` | clustering | `sklearn.kmeans` | sklearn.cluster:KMeans | scikit-learn | tabular |
 | `minibatch-kmeans` | clustering | `minibatch_kmeans`, `sklearn.minibatch-kmeans` | sklearn.cluster:MiniBatchKMeans | scikit-learn | tabular |
 | `naive` | forecasting | `native.naive` | ml_framework.forecast_models:SeasonalForecaster | ml-framework | base |
@@ -55,7 +51,6 @@ The base installation needs no extra. XGBoost uses `xgboost` on macOS and
 | `autoets` | forecasting | `statsforecast.autoets` | statsforecast.models:AutoETS | statsforecast | forecast |
 | `autoarima` | forecasting | `statsforecast.autoarima` | statsforecast.models:AutoARIMA | statsforecast | forecast |
 | `mlforecast-random-forest` | forecasting | `mlforecast.random-forest` | mlforecast:MLForecast | mlforecast | forecast |
-| `prophet` | forecasting | `prophet.prophet` | prophet:Prophet | prophet | forecast |
 
 ## Choose the input and construction route
 
@@ -65,16 +60,21 @@ The base installation needs no extra. XGBoost uses `xgboost` on macOS and
   Classification needs binary labels and both `predict` and `predict_proba`.
   Regression needs a complete numeric target and `predict`. Clustering uses
   features without a target and requires `cluster`.
-- **Forecasts except Prophet** use [make_forecaster](../packages/ml_framework/src/ml_framework/forecast_models.py)
+- **Forecasts** use [make_forecaster](../packages/ml_framework/src/ml_framework/forecast_models.py)
   with an algorithm spec and a forecast spec. Require `forecast`, regular
   ordered history by series (`unique_id`, `ds`, `y`) and no external future
   features. Naive repeats the last observation. Seasonal naive needs a full
   season per series. The pooled forest uses scikit-learn through MLForecast
   and needs at least two observations beyond the largest lag per series.
-- **Prophet** uses the Python [model registry](../packages/ml_framework/src/ml_framework/model_registry.py)
-  with a forecasting algorithm spec and `None` for the dataset. The caller
-  supplies the model's training frame. The delivery forecast adapter rejects
-  this route.
+
+## Historical providers
+
+LightGBM, CatBoost and Prophet identifiers and dotted aliases still identify
+saved records. Use `canonical_id(name, task)` for that lookup. The runtime
+refuses to build these estimators even when another application installed
+their libraries. Preserve the records and the original isolated environment.
+Compare a new model on the same holdout before any deployment decision.
+See [dependency advisories](../SECURITY.md#dependency-advisories).
 
 ## Check reproducibility
 

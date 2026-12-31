@@ -218,6 +218,9 @@ def score_regression(
     model: Regressor, frame: pd.DataFrame, contract: ModelContract
 ) -> pd.DataFrame:
     """Return predictions in normalized key order without refitting."""
+    from .algorithm_catalog import require_supported
+
+    require_supported(contract.algorithm.algorithm_id)
     row_keys, columns = training_steps.scoring_inputs(frame, contract.dataset)
     return pd.DataFrame(
         {
@@ -320,6 +323,9 @@ def score_clustering(
     model: Clusterer, frame: pd.DataFrame, contract: ModelContract
 ) -> pd.DataFrame:
     """Return cluster assignments in normalized key order without refitting."""
+    from .algorithm_catalog import require_supported
+
+    require_supported(contract.algorithm.algorithm_id)
     row_keys, columns = training_steps.scoring_inputs(frame, contract.dataset)
     return pd.DataFrame(
         {

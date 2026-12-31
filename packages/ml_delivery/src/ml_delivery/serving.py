@@ -18,6 +18,7 @@ from ml_adapters.tabular import TabularStore
 from ml_contracts import Contract, ForecastEvaluationRecord, canonical_digest
 from ml_contracts.base import Digest, Identifier
 from ml_contracts.errors import withheld_error
+from ml_framework.algorithm_catalog import require_supported
 from ml_framework.algorithms import Classifier
 from ml_framework.data import keys, scoring_spec
 from ml_framework.forecasting import ForecastArtifact, panel_from_dataset, validate_grid
@@ -141,6 +142,7 @@ def score_with_detail(
                 raise ValueError("batch ID already pins different scoring inputs")
             release = registry.authorized_release(model_id, active.release_id, conn=conn)
             model = release.model
+            require_supported(model.algorithm.algorithm_id)
             task = model.algorithm.task
             supervised = task in ("classification", "regression")
             if manifest.spec.digest() != model.dataset.digest() and not (

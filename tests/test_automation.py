@@ -98,6 +98,39 @@ def test_activate_compare_tie_rollback_and_batch_pin(tmp_path: Path) -> None:
         not tied.activated and tied.decision is not None and tied.decision.reason == "same_artifact"
     )
     assert ReleaseRegistry(tmp_path / "control.sqlite").active(strong.model_id) == second.active
+    # A direct registry call cannot reactivate an isolated predecessor.
+    from unittest.mock import patch
+
+    from ml_adapters.registry import ActiveModel, ReleaseReceipt
+    from ml_contracts import canonical_digest
+
+    registry = ReleaseRegistry(tmp_path / "control.sqlite")
+    prior = first.candidate
+    isolated = weak.algorithm.model_copy(update={"algorithm_id": "lightgbm.lgbm-regressor"})
+    blocked = prior.model_copy(update={"model": weak.model_copy(update={"algorithm": isolated})})
+    after = ActiveModel(
+        model_id=strong.model_id,
+        generation=3,
+        release_id=prior.release_id,
+        predecessor_id=second.active.release_id,
+    )
+    request = ReleaseReceipt(
+        operation_id="undo",
+        action="rollback",
+        decision=None,
+        active=after,
+        activated=True,
+        candidate=None,
+        reference_evaluation=None,
+    )
+    binding = canonical_digest({"model_id": strong.model_id, "action": "rollback"})
+    with (
+        patch.object(registry, "authorized_release", return_value=blocked),
+        pytest.raises(ValueError, match="lightgbm is unavailable"),
+    ):
+        registry.apply(request, binding, second.active)
+    assert registry.receipt("undo", binding) is None
+    assert registry.active(strong.model_id) == second.active
     restored = rollback(tmp_path, strong.model_id, "rollback-one")
     assert restored.active is not None
     assert restored.active.release_id == first.active.release_id

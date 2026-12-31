@@ -232,7 +232,7 @@ class DuckDBSource:
         settings = {"enable_external_access": False, "python_enable_replacements": False}
         try:
             with connect_duckdb(self.database, read_only=True, config=settings) as connection:
-                cursor = connection.execute(f"SELECT * FROM {table}")
+                cursor = connection.execute("SELECT * FROM query_table(?)", [table])
                 # DuckDB 1.4 exposes the Arrow reader under its earlier name.
                 read = getattr(cursor, "to_arrow_reader", None) or cursor.fetch_record_batch
                 with read(batch_size) as reader:

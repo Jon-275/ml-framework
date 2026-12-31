@@ -19,19 +19,17 @@ def check_scope(root: Path, key: str, *, stopped: bool = False) -> None:
         with closing(connect_sqlite(path, read_only=True, timeout=3)) as db, db:
             db.execute("BEGIN")
             ledger._version(db)
-            tables = {
-                "workflow_requests",
-                "workflow_events",
-                "workflow_commands",
-                "workflow_series",
+            checks = {
+                "workflow_requests": "SELECT 1 FROM workflow_requests WHERE workspace<>? LIMIT 1",
+                "workflow_events": "SELECT 1 FROM workflow_events WHERE workspace<>? LIMIT 1",
+                "workflow_commands": "SELECT 1 FROM workflow_commands WHERE workspace<>? LIMIT 1",
+                "workflow_series": "SELECT 1 FROM workflow_series WHERE workspace<>? LIMIT 1",
             }
             present = {
                 r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")
             }
-            for table in tables.intersection(present):
-                if db.execute(
-                    f"SELECT 1 FROM {table} WHERE workspace<>? LIMIT 1", (key,)
-                ).fetchone():
+            for table, query in checks.items():
+                if table in present and db.execute(query, (key,)).fetchone():
                     raise PermissionError("Reconcile the stopped workspace before submitting work.")
             if not stopped:
                 return

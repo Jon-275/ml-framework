@@ -10,8 +10,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 GUIDE = ROOT / "docs"
 ENGINEERING = ROOT / "engineering"
-VERSION = "1.5.1"
-TAG = "v1.5.1"
+VERSION = "1.5.2"
+TAG = "v1.5.2"
 CHECKOUT = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
 
 

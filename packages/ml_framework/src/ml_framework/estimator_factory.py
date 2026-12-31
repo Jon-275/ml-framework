@@ -21,15 +21,14 @@ def build_estimator(
     Args:
         algorithm_id: A canonical id or an old spelling.
         task: The task to build the estimator for.
-        params: Constructor arguments that override the defaults. CatBoost
-            also takes scikit-learn's ``n_estimators`` and ``max_depth``.
+        params: Constructor arguments that override the defaults.
         subclass: A subclass of the catalog's estimator class to build
             instead (``gtm_models``' class-balanced XGBoost, say), with the
             same defaults.
 
     Raises:
-        ValueError: An unknown id, no defaults for that task, CatBoost sizes
-            given twice, or a ``subclass`` that does not subclass the
+        ValueError: An unknown or unavailable id, no defaults for that task,
+            or a ``subclass`` that does not subclass the
             catalog's estimator class.
     """
     from .algorithm_catalog import _library_params, defaults, estimator_class, resolve

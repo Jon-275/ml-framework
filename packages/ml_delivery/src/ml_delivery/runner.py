@@ -161,7 +161,7 @@ def runtime_digest() -> str:
         )
     }
     # Every library behind a catalog classifier, regressor or clusterer the
-    # contract factories build (XGBoost, LightGBM, CatBoost as well as
+    # contract factories build (XGBoost as well as
     # scikit-learn, and any plug-in registered at runtime), so upgrading one
     # invalidates cached runs and old release evidence. A library is recorded
     # under the distribution that provides it (xgboost or xgboost-cpu); one

@@ -179,3 +179,14 @@ def test_csv_source_rejects_undeclared_encoding(tmp_path: Path) -> None:
     path.write_bytes(frame.to_csv(index=False).encode("cp1252"))
     with pytest.raises(ValueError, match="CSV_ENCODING"):
         FileSource(path).read(spec)
+
+
+def test_duckdb_keyword_table_round_trip(tmp_path: Path) -> None:
+    """Binding a table name preserves quoted names and the single-table contract."""
+    spec, frame = synthetic_dataset(100)
+    database = tmp_path / "source.duckdb"
+    replace_source(database, "order", frame, spec)
+    actual = DuckDBSource(database, "order").read(spec)
+    assert table_digest(actual, spec) == table_digest(frame, spec)
+    with pytest.raises(ValueError, match="invalid SQL identifier"):
+        DuckDBSource(database, "main.order").read(spec)

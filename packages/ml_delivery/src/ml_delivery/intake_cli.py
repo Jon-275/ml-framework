@@ -32,7 +32,10 @@ def add_intake_commands(sub: argparse._SubParsersAction[EnvelopeArgumentParser])
     cmd = sub.add_parser("profile-data", help="explore a frozen tabular training partition")
     cmd.add_argument("--snapshot", required=True, help="verified snapshot ID")
     cmd.add_argument(
-        "--task", required=True, choices=("classification", "regression", "clustering")
+        "--task",
+        required=True,
+        help="task to profile the data for",
+        choices=("classification", "regression", "clustering"),
     )
     cmd.add_argument(
         "--group-by",
