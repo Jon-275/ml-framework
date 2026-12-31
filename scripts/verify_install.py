@@ -89,6 +89,7 @@ if set(expected) == {"ml_contracts", "ml_framework"}:
 _INVENTORY = """
 inventory = {d.name: d.version for d in md.distributions()}
 assert not any(k.lower().startswith(("gtm-", "gtm_")) for k in inventory)
+assert not {"lightgbm","catboost","prophet","pillow"} & {name.lower() for name in inventory}
 print(json.dumps(dict(inventory=inventory, seconds=time.perf_counter()-start,
     peak_bytes=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss*(1 if sys.platform=="darwin" else 1024))))
 """

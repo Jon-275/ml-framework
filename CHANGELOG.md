@@ -1,5 +1,12 @@
 # Changes
 
+## 1.5.2
+
+- Removed LightGBM, CatBoost and Prophet from the installed providers.
+  This also removes the Pillow dependency. See the [upgrade guidance](SECURITY.md#dependency-advisories).
+- Retained historical identifiers and blocked execution under an unsupported provider.
+- Added the type marker to the reporting wheel.
+
 ## 1.5.1
 
 - Fixed portability issues in forecast checks and workspace restore validation.

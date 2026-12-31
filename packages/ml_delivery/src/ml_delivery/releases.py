@@ -36,6 +36,7 @@ from ml_contracts import (
     canonical_digest,
 )
 from ml_contracts.promotion import ForecastDependence, ForecastSupportRule
+from ml_framework.algorithm_catalog import require_supported
 from ml_framework.algorithms import Classifier, probabilities
 from ml_framework.data import (
     DatasetSplit,
@@ -95,6 +96,7 @@ def _verified_run(
     Raises:
         ValueError: the run, its lineage, outputs or artifacts do not match.
     """
+    require_supported(model.algorithm.algorithm_id)
     result = completed_run(workspace, run_id)
     expected_runtime = (
         forecast_runtime_digest() if model.algorithm.task == "forecasting" else runtime_digest()
@@ -771,6 +773,8 @@ def promote_run(
         incumbent = (
             registry.authorized_release(model.model_id, active.release_id) if active else None
         )
+        if incumbent is not None:
+            require_supported(incumbent.model.algorithm.algorithm_id)
         receipt, claims, reviewed_support = _review_promotion(
             workspace, model, policy, result, frame, operation_id, active, incumbent
         )
@@ -822,6 +826,7 @@ def rollback(
         if current is None or current.predecessor_id is None:
             raise ValueError("active model has no predecessor to restore")
         previous = registry.authorized_release(model_id, current.predecessor_id)
+        require_supported(previous.model.algorithm.algorithm_id)
         change = _permission(registry, previous.model, operation_id, None, reviewer)
         ArtifactStore(workspace / "artifacts").verify(previous.artifact_sha256)
         # Loadability is checked before changing the active reference.

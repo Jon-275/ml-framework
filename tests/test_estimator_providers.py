@@ -168,7 +168,7 @@ class Block:
             raise AssertionError(name)
 sys.meta_path.insert(0,Block())
 from ml_framework import algorithm_catalog as catalog, estimator_providers as points
-assert len(catalog.algorithm_ids()) == 16
+assert len(catalog.algorithm_ids()) == 13
 assert catalog.resolve("sklearn.random-forest-regressor")[1] == "regression"
 points.inspect_providers()
 assert not catalog.runtime_entries()
@@ -408,7 +408,7 @@ def test_pipeline_preflight_precedes_sklearn_import() -> None:
         patch.object(builtins, "__import__", wraps=builtins.__import__) as imports,
     ):
         with pytest.raises(metadata.PackageNotFoundError):
-            catalog.build_pipeline("catboost", "regression", [])
+            catalog.build_pipeline("xgboost", "regression", [])
     assert not any(call.args[0] == "sklearn.pipeline" for call in imports.call_args_list)
 
 

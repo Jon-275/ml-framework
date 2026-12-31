@@ -16,8 +16,17 @@ backups. See [workspace safety](docs/operations.md).
 
 ## Dependency advisories
 
-The tabular tools install [LightGBM](https://github.com/advisories/GHSA-fhjh-xqqj-cjf5).
-Train models locally and never load an untrusted model or checkpoint.
-The plotting dependencies also install [Pillow](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9).
-Avoid running ImageMath expressions on untrusted inputs. Review both
-advisories before using these packages in a shared environment.
+The supported install excludes [LightGBM](https://github.com/advisories/GHSA-fhjh-xqqj-cjf5)
+and [Pillow](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9).
+CatBoost and Prophet also stay outside the install because their plotting
+dependencies bring in Pillow. Never load untrusted model files.
+
+Create a fresh environment when upgrading. Keep old models and their
+evidence separate. Reusing a name does not convert a trained model.
+For tabular data, evaluate XGBoost or random forest with training-only
+preprocessing. For forecasts, compare AutoETS or AutoARIMA with seasonal
+naive over the same dates. Review errors and recalibrate before promotion.
+
+Keep experimental providers in a separate environment. Review the full
+dependency tree and audit the lock before testing one. Only a reviewed
+release can restore a blocked provider to the built-in catalog.

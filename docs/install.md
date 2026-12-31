@@ -1,4 +1,4 @@
-# Install and verify ML Framework 1.5.1
+# Install and verify ML Framework 1.5.2
 
 Read the [dependency advisories](../SECURITY.md#dependency-advisories) before
 installing. Use only trusted data, models and code.
@@ -7,7 +7,7 @@ Use Python 3.12 and uv on a machine you control. The examples assume a
 Bash or Zsh shell and a private directory on a local disk. On macOS,
 install OpenMP with `brew install libomp`. Choose one setup below.
 
-The GitHub tag is `v1.5.1`. All six Python packages use version `1.5.1`.
+The GitHub tag is `v1.5.2`. All six Python packages use version `1.5.2`.
 Choose the source checkout for the full set of examples and locked
 dependencies. Choose wheels for a smaller installation. Both support the
 [modular workflow](workflow.md), local jobs and verified reports.
@@ -17,8 +17,8 @@ dependencies. Choose wheels for a smaller installation. Both support the
 Use this option for the complete [user guide](README.md), including
 territory assignment, cash flow and forecasting. To get the matching
 source in a new directory, run
-`git clone --branch v1.5.1 --depth 1 https://github.com/Jon-275/ml-framework.git ml-framework-1.5.1`,
-then `cd ml-framework-1.5.1`. Run `uv sync --locked` to create the project
+`git clone --branch v1.5.2 --depth 1 https://github.com/Jon-275/ml-framework.git ml-framework-1.5.2`,
+then `cd ml-framework-1.5.2`. Run `uv sync --locked` to create the project
 environment in `.venv` with the tested dependencies. Each tutorial starts in this directory.
 Run `.venv/bin/ml-delivery --help` to check that the command is available.
 
@@ -28,7 +28,7 @@ For your first run, follow the [renewal example](../README.md#try-a-renewal-mode
 ## Install the command line from wheels
 
 Choose this option for tabular modeling without a source checkout. Use
-`curl` and `shasum` to download and check the [release files](https://github.com/Jon-275/ml-framework/releases/tag/v1.5.1).
+`curl` and `shasum` to download and check the [release files](https://github.com/Jon-275/ml-framework/releases/tag/v1.5.2).
 You also need a trusted dependency source or a prepared cache. The wheels
 pin the six framework packages. Use the source checkout to reproduce the
 exact dependency versions used in testing.
@@ -38,21 +38,21 @@ against the independent value below. The second verifies six wheels and
 six source archives. Installation starts only after those checks pass.
 
 ```sh
-base=https://github.com/Jon-275/ml-framework/releases/download/v1.5.1
+base=https://github.com/Jon-275/ml-framework/releases/download/v1.5.2
 curl -fsSL "$base/SHA256SUMS" -o SHA256SUMS &&
-printf '%s  SHA256SUMS\n' '39e39d01607e9a7f4856b32e21fdcd8f02968d765c4391db33435559b8146168' | shasum -a 256 -c - &&
+printf '%s  SHA256SUMS\n' 'bc9416eefefa166fef6e90290c45a011811d36a382220777b0e4fa26bb3b341e' | shasum -a 256 -c - &&
 while read -r hash file; do
   curl -fsSL "$base/$file" -o "$file" || exit 1
 done < SHA256SUMS &&
 shasum -a 256 -c SHA256SUMS &&
 uv venv --python 3.12 .venv &&
 uv pip install --python .venv/bin/python \
-  ./ml_adapters-1.5.1-py3-none-any.whl \
-  ./ml_contracts-1.5.1-py3-none-any.whl \
-  ./ml_delivery-1.5.1-py3-none-any.whl \
-  ./ml_framework-1.5.1-py3-none-any.whl \
-  ./ml_http-1.5.1-py3-none-any.whl \
-  ./ml_reporting-1.5.1-py3-none-any.whl &&
+  ./ml_adapters-1.5.2-py3-none-any.whl \
+  ./ml_contracts-1.5.2-py3-none-any.whl \
+  ./ml_delivery-1.5.2-py3-none-any.whl \
+  ./ml_framework-1.5.2-py3-none-any.whl \
+  ./ml_http-1.5.2-py3-none-any.whl \
+  ./ml_reporting-1.5.2-py3-none-any.whl &&
 uv pip check --python .venv/bin/python &&
 .venv/bin/ml-delivery --workspace trial demo --algorithm logistic-regression --run-id first &&
 .venv/bin/ml-delivery --workspace trial status --run-id first

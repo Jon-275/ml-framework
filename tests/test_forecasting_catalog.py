@@ -20,7 +20,6 @@ declaration.
 from __future__ import annotations
 
 import argparse
-import importlib.metadata
 import json
 from pathlib import Path
 
@@ -50,7 +49,6 @@ FORECASTING_IDS = (
     "autoets",
     "autoarima",
     "mlforecast-random-forest",
-    "prophet",
 )
 # Every dotted id a committed contract or an earlier release wrote, and its id now.
 DOTTED_IDS = {
@@ -176,7 +174,7 @@ def test_forecast_adapter_builds_exactly_the_catalog_forecasters() -> None:
     assert FORECASTER_ALGORITHMS == tuple(i for i in FORECASTING_IDS if i != "prophet")
     for algorithm_id in FORECASTER_ALGORITHMS:
         assert catalog.canonical_id(algorithm_id, "forecasting") == algorithm_id
-    with pytest.raises(ValueError, match="prophet.*model_registry.make_model"):
+    with pytest.raises(ValueError, match="prophet.*unavailable"):
         make_forecaster(_spec("prophet"), _forecast())
 
 
@@ -290,14 +288,9 @@ def test_cli_offers_the_catalog_forecasters() -> None:
     assert tuple(option.choices or ()) == FORECASTER_ALGORITHMS
 
 
-def test_prophet_builds_under_its_catalog_id_and_old_spelling() -> None:
-    """``prophet`` and ``prophet.prophet`` build the same Prophet from the catalog defaults."""
-    importlib.metadata.version("prophet")
-    new = catalog.build_estimator("prophet", "forecasting")
-    old = catalog.build_estimator("prophet.prophet", "forecasting")
-    expected = catalog.get("prophet").estimators["forecasting"].split(":")[1]
-    assert type(new).__name__ == type(old).__name__ == expected
-    assert (new.changepoint_prior_scale, new.yearly_seasonality) == (
-        old.changepoint_prior_scale,
-        old.yearly_seasonality,
-    )
+@pytest.mark.parametrize("name", ["prophet", "prophet.prophet"])
+def test_prophet_history_does_not_enable_execution(name: str) -> None:
+    """Both spellings identify the historical provider and fail before import."""
+    assert catalog.canonical_id(name) == "prophet"
+    with pytest.raises(ValueError, match="prophet.*unavailable"):
+        catalog.build_estimator(name, "forecasting")

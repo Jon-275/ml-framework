@@ -5,7 +5,7 @@ rule you use today, score new observations and reopen the evidence behind a
 decision. Work in Python, Jupyter or the command line using the same saved
 design and local workspace.
 
-[Install and verify ML Framework 1.5.1](docs/install.md) · [Dependency advisories](SECURITY.md#dependency-advisories) · [User guide](docs/README.md) · [Run a YAML workflow](docs/workflow.md)
+[Install and verify ML Framework 1.5.2](docs/install.md) · [Dependency advisories](SECURITY.md#dependency-advisories) · [User guide](docs/README.md) · [Run a YAML workflow](docs/workflow.md)
 
 Start with a decision. Would a model identify more accounts at risk of
 leaving than your current rule? Test both on the same accounts, compare

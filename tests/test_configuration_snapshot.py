@@ -145,12 +145,14 @@ def test_registry_forecaster_receives_detached_overrides() -> None:
     spec = AlgorithmSpec(
         algorithm_id="prophet",
         task="forecasting",
-        implementation_version=catalog.library_version("prophet"),
+        implementation_version="1.5.0",
         capabilities=("forecast",),
         parameters={"changepoints": ["2026-01-01"]},
     )
     with patch.object(catalog, "build_estimator") as build:
-        make_model(spec, None)
-    passed = build.call_args.args[2]
-    passed["changepoints"].clear()
+        with pytest.raises(ValueError, match="prophet.*unavailable"):
+            make_model(spec, None)
+        build.assert_not_called()
+    detached = spec.fit_copy().parameters
+    detached["changepoints"].clear()
     assert spec.parameters == {"changepoints": ["2026-01-01"]}

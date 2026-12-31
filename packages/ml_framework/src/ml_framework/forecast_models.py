@@ -35,11 +35,7 @@ _STATSFORECAST = frozenset({"autoets", "autoarima"})
 _SEASONAL = frozenset({"naive", "seasonal-naive"})
 #: Where a model contract names its forecaster.
 ALGORITHM_FIELD = "algorithm.algorithm_id"
-#: How to build Prophet, which this adapter (and so ``ml-delivery``) does not.
-_PROPHET_ROUTE = (
-    "prophet is available only from Python, through the model registry: "
-    "ml_framework.model_registry.make_model(spec, dataset)"
-)
+_PROPHET_ROUTE = "prophet is unavailable in this release. Keep the original records."
 
 
 def _choices(conjunction: str = "") -> str:

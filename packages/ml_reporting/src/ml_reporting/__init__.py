@@ -3,4 +3,4 @@
 from .io import ModelIO as ModelIO
 from .report import ModelReport as ModelReport
 
-__version__ = "1.5.1"
+__version__ = "1.5.2"
