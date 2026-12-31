@@ -3,8 +3,10 @@
 Read the [dependency advisories](../SECURITY.md#dependency-advisories) before
 installing. Use only trusted data, models and code.
 
-Use Python 3.12 and uv on a machine you control. The examples assume a
-Bash or Zsh shell and a private directory on a local disk. On macOS,
+Use Python 3.12 and uv on Linux or macOS with Bash or Zsh. Use a private
+directory on a local disk that supports POSIX file locking, hard links and
+atomic rename without overwriting existing files. Native Windows lacks the
+required file operations. On macOS,
 install OpenMP with `brew install libomp`. Choose one setup below.
 
 The GitHub tag is `v1.5.2`. All six Python packages use version `1.5.2`.
@@ -40,7 +42,7 @@ six source archives. Installation starts only after those checks pass.
 ```sh
 base=https://github.com/Jon-275/ml-framework/releases/download/v1.5.2
 curl -fsSL "$base/SHA256SUMS" -o SHA256SUMS &&
-printf '%s  SHA256SUMS\n' 'a32479d85b87ff896da01c0151a567fad18f285680be5d419a141d99325fea14' | shasum -a 256 -c - &&
+printf '%s  SHA256SUMS\n' '60570a26892bad45c0e06a8ee9b4633cd88bffec5b73ba4070f81a3ef19e4a7a' | shasum -a 256 -c - &&
 while read -r hash file; do
   curl -fsSL "$base/$file" -o "$file" || exit 1
 done < SHA256SUMS &&

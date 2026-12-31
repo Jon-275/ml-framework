@@ -261,9 +261,11 @@ def replace_source(database: Path, table: str, frame: pd.DataFrame, spec: Datase
 class SnapshotStore:
     """Freeze and read immutable input snapshots under a local directory."""
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, *, create: bool = True):
+        """Use create=False for readers that must leave a missing store untouched."""
         self.root = root.resolve()
-        self.root.mkdir(parents=True, exist_ok=True)
+        if create:
+            self.root.mkdir(parents=True, exist_ok=True)
 
     def _directory(self, snapshot_id: str) -> Path:
         if _SNAPSHOT_ID.fullmatch(snapshot_id) is None:

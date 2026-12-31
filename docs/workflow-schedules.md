@@ -73,6 +73,8 @@ An ordinary CLI worker cannot claim it. The operator must run a worker with
 the approved broker, for example `session.worker(once=True, broker=broker)`.
 The broker must still authorize the original project, source, configuration,
 request, audience and purpose at pickup and through execution. If authorization
-has expired or been withdrawn, the worker refuses the fit. Inspect the job and
-explicitly cancel it if it should no longer be queued. Never resubmit a brokered
-job from the CLI to get around a denied grant.
+has expired or been withdrawn at pickup, the worker stops. The request stays
+at the front of the queue and blocks later jobs. Check its status by job ID.
+Restore the original matching approval if it is still valid, or explicitly
+cancel the queued job. Restart the worker and check the next job. Never
+resubmit a brokered job from the CLI to get around a denied grant.

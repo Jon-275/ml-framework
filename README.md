@@ -13,7 +13,7 @@ the results and keep the evidence for review.
 
 ## Try a renewal model
 
-Start in a clean source checkout with Python 3.12 and uv. On macOS, install
+Start in a clean Linux or macOS checkout with Python 3.12 and uv. On macOS, install
 OpenMP with `brew install libomp`. The commands below fit a classifier
 to synthetic accounts and save the run in `work/demo`.
 

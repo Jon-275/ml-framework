@@ -276,3 +276,49 @@ def test_missing_dependency_keeps_error_code(
     with patch("pandas.DataFrame.to_parquet", side_effect=ImportError("PRIVATE", name="PRIVATE")):
         assert cli(tmp_path, "freeze-data", capsys, 2)["code"] == "MISSING_DEPENDENCY"
     assert not list((tmp_path / "snapshots").iterdir())
+
+
+@pytest.mark.parametrize("verbose", [False, True])
+def test_profile_unknown_snapshot_is_private_and_read_only(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], verbose: bool
+) -> None:
+    """A missing manifest has a specific error, unlike invalid IDs or damaged bytes."""
+    source, mapping = starter(tmp_path)
+    root = tmp_path / "snapshots"
+
+    def check(snapshot: str, code: str) -> None:
+        """Verify repeatable, private diagnostics and unchanged workspace contents."""
+        args = ["--workspace", str(tmp_path)] + (["--verbose"] if verbose else [])
+        args.extend(["profile-data", "--snapshot", snapshot, "--task", "classification"])
+        before = {p: p.read_bytes() if p.is_file() else None for p in tmp_path.rglob("*")}
+        for _ in range(2):
+            assert main(args) == 2
+            out, err = capsys.readouterr()
+            assert not out and len(err.splitlines()) == 1
+            assert all(x not in err for x in ("Traceback", "private-", str(tmp_path), "PRIVATE"))
+            error = json.loads(err)
+            assert error["code"] == code
+            if code == "SNAPSHOT_NOT_FOUND":
+                assert error["field"] == "snapshot"
+        assert before == {p: p.read_bytes() if p.is_file() else None for p in tmp_path.rglob("*")}
+
+    check("private-request", "SNAPSHOT_NOT_FOUND")
+    check("../private-invalid", "INVALID_INPUT")
+    root.write_text("PRIVATE")
+    check("private-request", "INVALID_INPUT")
+    root.unlink()
+    root.mkdir()
+    check("private-request", "SNAPSHOT_NOT_FOUND")
+    freeze_data(tmp_path, source, mapping, "private-sibling")
+    check("private-request", "SNAPSHOT_NOT_FOUND")
+    folder = root / "private-sibling"
+    data = folder / "data.parquet"
+    original = data.read_bytes()
+    data.unlink()
+    check("private-sibling", "INVALID_INPUT")
+    data.write_bytes(original)
+    manifest = folder / "manifest.json"
+    manifest.write_bytes(b"PRIVATE")
+    check("private-sibling", "INVALID_INPUT")
+    manifest.unlink()
+    check("private-sibling", "SNAPSHOT_NOT_FOUND")
