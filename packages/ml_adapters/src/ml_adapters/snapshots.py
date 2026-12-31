@@ -258,12 +258,11 @@ def replace_source(database: Path, table: str, frame: pd.DataFrame, spec: Datase
         connection.execute(f"CREATE OR REPLACE TABLE {table_sql} AS SELECT * FROM _source_frame")  # nosec B608 - validated by identifier()
 
 
-class SnapshotStore:
-    """Freeze and read immutable input snapshots under a local directory."""
+class SnapshotReader:
+    """Read verified snapshots without creating a workspace or its storage directory."""
 
     def __init__(self, root: Path):
         self.root = root.resolve()
-        self.root.mkdir(parents=True, exist_ok=True)
 
     def _directory(self, snapshot_id: str) -> Path:
         if _SNAPSHOT_ID.fullmatch(snapshot_id) is None:
@@ -323,6 +322,14 @@ class SnapshotStore:
         if sha256_file(path) != reference.content_sha256:
             raise ValueError("snapshot bytes do not match manifest")
         return manifest
+
+
+class SnapshotStore(SnapshotReader):
+    """Freeze and read immutable input snapshots under a local directory."""
+
+    def __init__(self, root: Path):
+        super().__init__(root)
+        self.root.mkdir(parents=True, exist_ok=True)
 
     def freeze(
         self,

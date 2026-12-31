@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -186,6 +188,22 @@ class SearchStopped(ValueError):
         self.digest = digest
 
 
+def _stop_group(proc: subprocess.Popen[bytes]) -> None:
+    """Stop interrupted workers while the unreaped leader still reserves the group ID.
+
+    If the leader independently exited and was reaped, surviving helpers cannot
+    safely be signalled by the old group ID.
+    """
+    if proc.returncode is not None:
+        return
+    with suppress(ProcessLookupError):
+        os.killpg(proc.pid, signal.SIGTERM)
+        # The leader can exit immediately while helpers ignore TERM. Keep its PID reserved.
+        sleep(0.1)
+        os.killpg(proc.pid, signal.SIGKILL)
+    proc.wait(timeout=5)
+
+
 def supervise(
     root: Path, claimed: ledger.RequestReceipt, *, guard: Callable[[], None] | None = None
 ) -> ledger.ExecutionInventory:
@@ -210,7 +228,7 @@ def supervise(
             "1",
         ),
     }
-    with subprocess.Popen(
+    proc = subprocess.Popen(
         [
             sys.executable,
             "-BI",
@@ -225,43 +243,43 @@ def supervise(
         stderr=subprocess.DEVNULL,
         env=env,
         start_new_session=True,
-    ) as proc:
-        try:
-            while proc.poll() is None:
-                if guard:
-                    guard()
-                _check_time(claimed, deadline)
-                if current(root, job_id=claimed.job_id) != claimed:
-                    raise ledger.StaleClaim("execution cancelled")
-                if _memory(proc.pid) > limit:
-                    raise MemoryError("workflow memory exhausted")
-                try:
-                    proc.wait(timeout=0.1)
-                except subprocess.TimeoutExpired:
-                    pass
+    )
+    try:
+        while proc.poll() is None:
+            if guard:
+                guard()
             _check_time(claimed, deadline)
-            if proc.returncode or not proc.stdout:
-                raise ValueError("isolated renewal execution failed")
-            raw = proc.stdout.read(4096)
-            if raw.startswith(b"stopped:"):
-                digest = raw[8:].strip().decode("ascii")
-                io = _ports(root, claimed.binding.workspace)
-                saved = json.loads(io.read("inventory.json", digest))
-                if (saved["binding"], saved["attempt"]) != (
-                    claimed.binding.digest(),
-                    claimed.attempt_id,
-                ):
-                    raise ValueError("changed failure evidence")
-                raise SearchStopped(digest)
-            return ledger.ExecutionInventory.model_validate_json(raw)
-        finally:
-            if proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait(timeout=5)
+            if current(root, job_id=claimed.job_id) != claimed:
+                raise ledger.StaleClaim("execution cancelled")
+            if _memory(proc.pid) > limit:
+                raise MemoryError("workflow memory exhausted")
+            try:
+                proc.wait(timeout=0.1)
+            except subprocess.TimeoutExpired:
+                pass
+        _check_time(claimed, deadline)
+        if proc.returncode or not proc.stdout:
+            raise ValueError("isolated renewal execution failed")
+        # A helper may still hold the write end after the leader exits.
+        os.set_blocking(proc.stdout.fileno(), False)
+        raw = proc.stdout.read(4096)
+        if not raw:
+            raise ValueError("missing isolated execution result")
+        if raw.startswith(b"stopped:"):
+            digest = raw[8:].strip().decode("ascii")
+            io = _ports(root, claimed.binding.workspace)
+            saved = json.loads(io.read("inventory.json", digest))
+            if (saved["binding"], saved["attempt"]) != (
+                claimed.binding.digest(),
+                claimed.attempt_id,
+            ):
+                raise ValueError("changed failure evidence")
+            raise SearchStopped(digest)
+        return ledger.ExecutionInventory.model_validate_json(raw)
+    finally:
+        if proc.stdout:
+            proc.stdout.close()
+        _stop_group(proc)
 
 
 def _stage(root: Path, job: str, attempt: str) -> None:

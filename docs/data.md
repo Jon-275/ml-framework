@@ -50,6 +50,11 @@ run even if the source file changes.
 "$tool" --workspace "$w" profile-data --snapshot train --task classification
 ```
 
+If `profile-data` returns `SNAPSHOT_NOT_FOUND`, check the workspace and
+snapshot ID. A missing manifest can mean an incomplete snapshot. Preserve
+the files for inspection. A damaged manifest or missing data file under a
+valid manifest returns `INVALID_INPUT`.
+
 Inspect training coverage, missing features and class counts. Resolve
 blockers first. The two commands below fit the model and write a private
 export. Stop if the fit fails.

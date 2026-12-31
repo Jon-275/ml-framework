@@ -1640,7 +1640,8 @@ class Scheduler:
             at = self._scope(at, schedule_id)
             self.deliver_notices()
             for key in self._plan(at, schedule_id):
-                self._send(key)
+                if self._send(key) is not None:
+                    break  # Remaining notices are durable and due on the next pass.
             return self._work(self._select(at, schedule_id), stop_when_disabled, stop_requested)
 
     def _timeout_outcome(self, lease: Lease) -> dict[str, object]:

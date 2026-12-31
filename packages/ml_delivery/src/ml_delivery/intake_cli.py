@@ -64,7 +64,7 @@ def execute_intake(args: argparse.Namespace) -> None:
                 "mapping": str(folder / "fields.json"),
             }
         elif args.command == "profile-data":
-            from ml_adapters.snapshots import SnapshotStore
+            from ml_adapters.snapshots import SnapshotNotFoundError, SnapshotReader
             from ml_framework.coverage import InvalidGroup
             from ml_framework.profile import training_profile
 
@@ -72,15 +72,16 @@ def execute_intake(args: argparse.Namespace) -> None:
                 raise CLIError("INVALID_INPUT", "Choose only one grouping feature.")
             root = args.workspace / "snapshots"
             try:
-                if not root.is_dir():
-                    raise ValueError("no snapshots")
-                manifest, frame = SnapshotStore(root).load(args.snapshot)
+                manifest, frame = SnapshotReader(root).load(args.snapshot)
                 output = training_profile(
                     frame,
                     manifest.spec,
                     args.task,
                     group_by=args.group_by[0] if args.group_by else None,
                 )
+            except SnapshotNotFoundError:
+                # Use the private error envelope below, even in verbose mode.
+                raise
             except InvalidGroup:
                 raise CLIError(
                     "INVALID_INPUT",

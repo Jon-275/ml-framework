@@ -92,20 +92,23 @@ def _metric(
 def partitions(
     rows: tuple[AssignmentPair, ...], rule: Evaluation, digest: str, *, min_cell: int = 1
 ) -> tuple[MetricRecord, ...]:
-    """ARI matches equivalent partitions without relying on arbitrary cluster names."""
+    """Measure label agreement independently of the shared coordinates needed for silhouette."""
     from sklearn.metrics import adjusted_rand_score, silhouette_score
 
     first = [r.candidate for r in rows]
     second = [r.reference for r in rows]
-    support = Support(rows=len(rows), units=len(rows), events=None, series=None, groups=1)
+    support = Support(
+        rows=len(rows), units=len(rows), events=None, series=None, groups=1 if rows else 0
+    )
     values = None
-    enough = all(
+    enough = bool(rows) and all(
         min(Counter(vals).values()) >= max(rule.min_group_units, min_cell)
         for vals in (first, second)
     )
     if (
         enough
         and rows[0].coordinates
+        and all(len(r.coordinates) == len(rows[0].coordinates) for r in rows)
         and all(1 < len(set(labels)) < len(rows) for labels in (first, second))
     ):
         x = [r.coordinates for r in rows]
@@ -137,7 +140,9 @@ def grid(rows: tuple[ForecastPair, ...], rule: Evaluation, digest: str) -> tuple
     series: dict[str, list[ForecastPair]] = defaultdict(list)
     for row in rows:
         series[row.entity].append(row)
-    support = Support(rows=len(rows), units=len(series), events=None, series=len(series), groups=1)
+    support = Support(
+        rows=len(rows), units=len(series), events=None, series=len(series), groups=1 if rows else 0
+    )
 
     def loss(field: str, scaled: bool) -> float:
         """Average errors within a series before averaging over series."""
@@ -150,7 +155,7 @@ def grid(rows: tuple[ForecastPair, ...], rule: Evaluation, digest: str) -> tuple
         )
 
     values = None
-    if all(r.scale is not None and r.scale > 0 for r in rows):
+    if rows and all(r.scale is not None and r.scale > 0 for r in rows):
         values = (loss("candidate", True), loss("reference", True))
     scope = "Matched hourly targets, equal weight per series"
     return (
@@ -166,7 +171,7 @@ def grid(rows: tuple[ForecastPair, ...], rule: Evaluation, digest: str) -> tuple
         ),
         _metric(
             "mae",
-            (loss("candidate", False), loss("reference", False)),
+            (loss("candidate", False), loss("reference", False)) if rows else None,
             scope=scope,
             support=support,
             source=digest,

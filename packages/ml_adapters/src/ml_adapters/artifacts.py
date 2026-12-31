@@ -17,6 +17,10 @@ from ml_framework.algorithms import Classifier
 class ArtifactStore:
     def __init__(self, root: Path):
         """Use only a private directory controlled by the operator."""
+        if os.name != "posix" or not all(
+            hasattr(os, flag) for flag in ("O_NOFOLLOW", "O_NONBLOCK", "link")
+        ):
+            raise RuntimeError("Artifact storage requires POSIX file flags and hard links.")
         if root.is_symlink():
             raise ValueError("linked artifact directory")
         self.root = root
