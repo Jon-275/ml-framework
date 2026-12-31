@@ -64,7 +64,7 @@ def execute_intake(args: argparse.Namespace) -> None:
                 "mapping": str(folder / "fields.json"),
             }
         elif args.command == "profile-data":
-            from ml_adapters.snapshots import SnapshotNotFoundError, SnapshotStore
+            from ml_adapters.snapshots import SnapshotNotFoundError, SnapshotReader
             from ml_framework.coverage import InvalidGroup
             from ml_framework.profile import training_profile
 
@@ -72,7 +72,7 @@ def execute_intake(args: argparse.Namespace) -> None:
                 raise CLIError("INVALID_INPUT", "Choose only one grouping feature.")
             root = args.workspace / "snapshots"
             try:
-                manifest, frame = SnapshotStore(root, create=False).load(args.snapshot)
+                manifest, frame = SnapshotReader(root).load(args.snapshot)
                 output = training_profile(
                     frame,
                     manifest.spec,
