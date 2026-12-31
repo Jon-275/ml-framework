@@ -154,5 +154,7 @@ def test_registry_forecaster_receives_detached_overrides() -> None:
             make_model(spec, None)
         build.assert_not_called()
     detached = spec.fit_copy().parameters
-    detached["changepoints"].clear()
+    points = detached["changepoints"]
+    assert isinstance(points, list)
+    points.clear()
     assert spec.parameters == {"changepoints": ["2026-01-01"]}
