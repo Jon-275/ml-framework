@@ -73,3 +73,38 @@ def test_reaped_leader_never_receives_group_signals(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(os, "killpg", send)
     jobs._stop_group(Mock(returncode=1))
     send.assert_not_called()
+
+
+def test_result_pipe_is_nonblocking_after_exit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An open writer in another process must not stall the supervisor after exit."""
+    import os
+
+    now = datetime.now(UTC)
+    claim = ledger.RequestReceipt(
+        binding=SEALED,
+        job_id="job",
+        attempt_id="attempt",
+        state="running",
+        created_at=now,
+        updated_at=now,
+        lease_until=now + timedelta(seconds=30),
+    )
+    read_fd, write_fd = os.pipe()
+    with os.fdopen(read_fd, "rb") as reader, os.fdopen(write_fd, "wb"):
+        stream = Mock(wraps=reader)
+
+        def read(limit: int) -> bytes | None:
+            """Fail before a blocking read can hang the test."""
+            assert not os.get_blocking(read_fd)
+            return reader.read(limit)
+
+        stream.read.side_effect = read
+        done = Mock(stdout=stream, returncode=0)
+        done.poll.return_value = 0
+        monkeypatch.setattr(subprocess, "Popen", Mock(return_value=done))
+        monkeypatch.setattr(jobs, "_budget", Mock(return_value=Mock(memory_mib=1)))
+        with pytest.raises(ValueError, match="missing isolated execution result"):
+            jobs.supervise(tmp_path, claim)
+        assert reader.closed
