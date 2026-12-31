@@ -71,7 +71,9 @@ def test_installed_launcher(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
         _measure(folder)
     script.unlink()
     script.write_bytes(b"valid")
-    entry.write_text("[console_scripts]\nother = provider:main\n")
+    record.write_text(row(launcher) + payload + row(metadata))
+    assert _measure(folder) == before
+    entry.write_text("[console_scripts]\nmy-command = provider:next\n")
     with pytest.raises(ValueError):
         _measure(folder)
     for bad_metadata in (
